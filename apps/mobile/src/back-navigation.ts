@@ -51,7 +51,27 @@ const navigation = new BackNavigation(async (handler) => {
 	};
 });
 
-/** Register only while a screen is mounted; no listener on Home leaves native exit intact. */
-export function useBack(handler: () => void, priority = 0): void {
-	onMount(() => navigation.add(handler, priority));
+/**
+ * Register only while a screen is mounted; no listener on Home leaves native exit intact.
+ * The returned switch lets go early and takes it back (a sheet animating out, then reopened).
+ */
+export function useBack(handler: () => void, priority = 0): (active: boolean) => void {
+	let remove: (() => void) | undefined;
+	let mounted = false;
+	const set = (active: boolean) => {
+		if (active && mounted && !remove) remove = navigation.add(handler, priority);
+		if (!active) {
+			remove?.();
+			remove = undefined;
+		}
+	};
+	onMount(() => {
+		mounted = true;
+		set(true);
+		return () => {
+			mounted = false;
+			set(false);
+		};
+	});
+	return set;
 }

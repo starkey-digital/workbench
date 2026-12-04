@@ -5,6 +5,7 @@
 	import { useBack } from './back-navigation';
 	import type { PaneEntry } from './panes.ts';
 	import { paneTitle } from './panes.ts';
+	import Spinner from './Spinner.svelte';
 	import type { PaneKind } from '@workbench/types';
 
 	/**
@@ -55,7 +56,14 @@
 		<span class="truncate text-[14px] font-semibold">{title}</span>
 	</header>
 	<main class="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+		{#if starting || pane?.status === 'starting'}
+			<Spinner class="size-6 text-wb-accent" />
+		{/if}
 		<p class="text-[13.5px] text-wb-ink-mute" role="status">{message}</p>
+		{#if starting}
+			<button type="button" class={button} onclick={client.closeScreen}>Back to Home</button>
+			<p class="text-xs text-wb-ink-soft">It still opens on the host if it starts.</p>
+		{/if}
 		{#if pane?.error}<p class="text-xs text-wb-err" role="alert">{pane.error}</p>{/if}
 		{#if client.notice}<p class="text-xs text-wb-err" role="alert">{client.notice}</p>{/if}
 		{#if entry && pane}

@@ -44,6 +44,12 @@ Composer drafts are separated by machine, agent, account and conversation. Text 
 
 Claude and Codex usage pills show their percentages around the border. Tapping a plan limit shows the remaining time and reset date/time in the phone's timezone; a CLI reset with no usable timezone stays as its original text. The context pill shows its percentage, and tapping shows used/max tokens. Markdown links in both agents' chats use the native system URL handler, outside the chat webview.
 
+## Native feel
+
+Home's search, open project rows and scroll position live on `MobileClient.home` (`home-view.svelte.ts`), because `App.svelte` unmounts Home while a pane is open; Back lands where Home was left. Pane screens slide in (`.screen-in` in `app.css`), sheets slide up and back down (Svelte `fly`, off under reduced motion) and close from a drag on their handle (`sheet-drag.ts`). `app.css` turns off the tap flash, long-press selection on controls and overscroll chaining. Home's Allow/Deny holds a request in `answering` until the host clears it (15 s at most), so a second tap can't send twice. The terminal never focuses itself (that raised the keyboard on every re-attach); its keys row works with the keyboard closed, and its Ctrl applies to the next typed character (`terminal-keys.ts`). A fast drag on the terminal keeps scrolling and slows down (`touch-scroll.ts`).
+
+The status and navigation bars follow the app's theme, not the system's: `MainActivity.kt` adds a `WorkbenchSystemBars` JavaScript interface whose `setDark` recolours them to `--wb-rail`, called from `themePrefs.follow` in `main.ts`; `themes.xml` starts them, and the window background, in the default dark colours so the first frame doesn't flash. Keep those colours in step with `packages/theme/theme.css`.
+
 ## Android voice input
 
 The microphone button in Claude and Codex chat opens Android's native speech input dialog. Recognized text is inserted at the draft's selection, with the rest of the draft and attachments kept; review or edit it and tap Send. Cancel leaves the draft alone. The device's speech recognition app owns microphone access and may need a network connection; Workbench receives only text. A missing recognizer or failed recognition shows an error in the composer. The local Android-only `speech-input` plugin uses `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` and Tauri's activity callback, with no audio recording or speech API keys in Workbench. Leaving the conversation discards late results.

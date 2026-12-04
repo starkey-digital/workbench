@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { AgentIcon } from '@workbench/ui/agent-icon';
+	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
+	import { cn } from '@workbench/ui';
 	import type { Attachment } from 'svelte/attachments';
 	import { Terminal } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
@@ -11,9 +12,11 @@
 	import { untrack } from 'svelte';
 	import { touchScroll } from './touch-scroll.ts';
 	import ViewSwitch from './ViewSwitch.svelte';
+	import { ctrlApplies, TERMINAL_KEYS, withCtrl } from './terminal-keys.ts';
 	import {
 		reconnectDelay,
 		statusForTextFrame,
+		statusLabel,
 		statusOnClose,
 		type TerminalStatus
 	} from './terminal-status.ts';
@@ -43,18 +46,8 @@
 	/** Re-attach after a takeover, kicking the device that holds the terminal now. */
 	let takeControl = () => {};
 
-	// Android soft keyboards lack arrows / Esc / Tab / Ctrl — provide them here.
-	const KEYS: { label: string; seq: string }[] = [
-		{ label: 'Esc', seq: '\x1b' },
-		{ label: 'Tab', seq: '\t' },
-		{ label: '⇧Tab', seq: '\x1b[Z' },
-		{ label: '^C', seq: '\x03' },
-		{ label: '^D', seq: '\x04' },
-		{ label: '←', seq: '\x1b[D' },
-		{ label: '↑', seq: '\x1b[A' },
-		{ label: '↓', seq: '\x1b[B' },
-		{ label: '→', seq: '\x1b[C' }
-	];
+	/** Ctrl from the keys row: held for the next character typed on the soft keyboard. */
+	let ctrl = $state(false);
 
 	function send(data: string) {
 		if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'i', d: data }));
@@ -119,7 +112,7 @@
 				breadcrumb('terminal.ws', 'open', { attempt });
 				status = 'open';
 				attempt = 0;
-				term.focus();
+				// No focus here: it would raise the keyboard on every open and re-attach. A tap does.
 				socket.send(JSON.stringify({ t: 'r', c: term.cols, r: term.rows }));
 			};
 			socket.onmessage = (ev) => {
@@ -163,7 +156,13 @@
 		};
 		document.addEventListener('visibilitychange', resume);
 
-		term.onData((d) => send(d));
+		// Only a typed character takes the latch: xterm's own replies (focus, mouse, cursor reports)
+		// pass through and leave it armed.
+		term.onData((d) => {
+			if (!ctrl || !ctrlApplies(d)) return send(d);
+			ctrl = false;
+			send(withCtrl(d));
+		});
 		term.onResize(({ cols, rows }) => {
 			if (ws && ws.readyState === WebSocket.OPEN)
 				ws.send(JSON.stringify({ t: 'r', c: cols, r: rows }));
@@ -198,52 +197,45 @@
 
 <div class="flex h-full flex-col bg-wb-bg">
 	<header
-		class="flex shrink-0 items-center gap-2 border-b border-wb-hair bg-wb-rail px-2"
-		style="padding-top: env(safe-area-inset-top); height: calc(2.5rem + env(safe-area-inset-top));"
+		class="flex shrink-0 items-center gap-2 border-b border-wb-hair bg-wb-rail pr-2 pl-1"
+		style="padding-top: env(safe-area-inset-top); min-height: calc(3rem + env(safe-area-inset-top));"
 	>
 		<button
-			class="rounded px-2 py-1 text-[11px] text-wb-ink-mute transition-colors hover:bg-wb-panel2 hover:text-wb-ink"
+			type="button"
+			class="grid size-9 shrink-0 place-items-center rounded-lg text-wb-ink-mute active:bg-wb-panel2"
+			aria-label="Back"
 			onclick={onClose}
 		>
-			← Back
+			<ChevronLeftIcon class="size-5" />
 		</button>
-		<span class="min-w-0 flex-1 truncate font-mono text-[11px] text-wb-ink">{name}</span>
+		<div class="flex min-w-0 flex-1 flex-col">
+			<span class="truncate font-mono text-[13px] font-semibold">{name}</span>
+			<span class="flex items-center gap-1.5 truncate text-[10.5px] text-wb-ink-soft" role="status">
+				<span
+					class={cn(
+						'size-1.5 shrink-0 rounded-full',
+						status === 'open' && 'bg-wb-ok',
+						(status === 'connecting' || status === 'reconnecting') && 'animate-pulse bg-wb-warn',
+						status === 'taken_over' && 'bg-wb-warn',
+						(status === 'revoked' || status === 'exited') && 'bg-wb-err'
+					)}
+				></span>
+				{statusLabel(status)}
+			</span>
+		</div>
 		{#if status === 'taken_over'}
-			<span class="text-[10px] text-wb-warn">Opened on another device</span>
 			<button
-				class="rounded bg-wb-panel2 px-2 py-1 text-[11px] text-wb-ink active:bg-wb-panel"
+				type="button"
+				class="h-9 shrink-0 rounded-lg bg-wb-panel2 px-3 text-[12px] font-medium text-wb-ink active:bg-wb-panel"
 				onclick={() => takeControl()}
 			>
 				Take control
 			</button>
-		{:else}
-			<span
-				class="text-[10px] uppercase"
-				class:text-wb-ok={status === 'open'}
-				class:text-wb-ink-soft={status === 'connecting' || status === 'reconnecting'}
-				class:text-wb-err={status === 'revoked' || status === 'exited'}
-			>
-				{status}
-			</span>
 		{/if}
 		{#if onShowChat}
 			<ViewSwitch view="terminal" onSwitch={onShowChat} />
 		{/if}
 	</header>
-	{#if onShowChat}
-		<div
-			class="flex shrink-0 items-center gap-3 border-b border-wb-hair-soft bg-wb-panel px-3 py-2 text-xs text-wb-ink-mute"
-		>
-			<AgentIcon agent="claude" class="size-4" />Same conversation in the Claude CLI
-			<button
-				type="button"
-				class="ml-auto rounded-lg border border-wb-hair bg-wb-panel2 px-3 py-1.5 font-medium text-wb-ink active:bg-wb-bg"
-				onclick={onShowChat}
-			>
-				Back to chat
-			</button>
-		</div>
-	{/if}
 	{#if notice}
 		<p
 			class="shrink-0 border-b border-wb-err/30 bg-wb-err/10 px-3 py-2 text-xs text-wb-err"
@@ -255,20 +247,55 @@
 
 	<div
 		{@attach mountTerminal}
-		{@attach touchScroll}
+		{@attach (el) =>
+			touchScroll(
+				el,
+				() =>
+					view?.term.buffer.active.type === 'normal' && view.term.modes.mouseTrackingMode === 'none'
+			)}
 		class="min-h-0 flex-1 overflow-hidden p-1"
 		style:background={palette.background}
 	></div>
 
-	<!-- Extra keys row — sits above the soft keyboard. pointerdown+preventDefault
-	     keeps focus on the terminal so tapping a key doesn't dismiss the keyboard. -->
-	<div class="flex shrink-0 gap-1 overflow-x-auto border-t border-wb-hair bg-wb-rail px-2 py-1.5">
-		{#each KEYS as k (k.label)}
+	<!-- Above the soft keyboard. pointerdown+preventDefault keeps focus where it is, so a key
+	     neither dismisses the keyboard nor raises it. -->
+	<div
+		class="flex shrink-0 gap-1 overflow-x-auto overscroll-contain border-t border-wb-hair bg-wb-rail px-2 pt-1.5"
+		style="padding-bottom: calc(0.375rem + env(safe-area-inset-bottom));"
+	>
+		<button
+			type="button"
+			class={cn(
+				'h-9 min-w-11 shrink-0 rounded-md border px-2.5 font-mono text-[13px]',
+				ctrl
+					? 'border-wb-accent bg-wb-accent text-wb-accent-ink'
+					: 'border-wb-hair bg-wb-panel2 text-wb-ink active:bg-wb-panel'
+			)}
+			aria-label="Control, for the next key typed"
+			aria-pressed={ctrl}
+			onpointerdown={(e) => {
+				e.preventDefault();
+				ctrl = !ctrl;
+			}}
+			onclick={(e) => {
+				// Keyboard or switch access: no pointerdown came first.
+				if (e.detail === 0) ctrl = !ctrl;
+			}}
+		>
+			Ctrl
+		</button>
+		{#each TERMINAL_KEYS as k (k.label)}
 			<button
-				class="shrink-0 rounded border border-wb-hair bg-wb-panel2 px-3 py-1.5 font-mono text-xs text-wb-ink active:bg-wb-panel"
+				type="button"
+				class="h-9 min-w-11 shrink-0 rounded-md border border-wb-hair bg-wb-panel2 px-2.5 font-mono text-[13px] text-wb-ink active:bg-wb-panel"
+				aria-label={k.name}
 				onpointerdown={(e) => {
 					e.preventDefault();
+					ctrl = false;
 					send(k.seq);
+				}}
+				onclick={(e) => {
+					if (e.detail === 0) send(k.seq);
 				}}
 			>
 				{k.label}

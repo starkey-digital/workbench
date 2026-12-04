@@ -172,6 +172,19 @@ describe('AppUpdater', () => {
 		expect(updater.state).toEqual({ kind: 'installing', update: UPDATE });
 	});
 
+	it('a manual check keeps an offered or downloaded update', async () => {
+		const SHA = 'a'.repeat(64);
+		const updater = await available({
+			downloadAndInstall: vi.fn(() =>
+				Promise.resolve({ status: 'ready_to_install' as const, sha256: SHA })
+			)
+		});
+		expect(updater.canCheck).toBe(false);
+		await updater.install();
+		await updater.check();
+		expect(updater.state).toEqual({ kind: 'ready', update: UPDATE, sha256: SHA });
+	});
+
 	it('stays ready when installing the download is still backgrounded', async () => {
 		const SHA = 'b'.repeat(64);
 		const ready = { status: 'ready_to_install' as const, sha256: SHA };

@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { AgentIcon } from '@workbench/ui/agent-icon';
+	import { Switch } from '@workbench/ui/switch';
 	import { onMount } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import XIcon from '@lucide/svelte/icons/x';
@@ -16,6 +18,7 @@
 	} from '@workbench/chat-ui';
 	import { cn } from '@workbench/ui';
 	import type { RunningTasks } from '@workbench/types';
+	import { updateStatus, type AppUpdater } from './app-updater.svelte.ts';
 	import type { MobileClient } from './client.svelte.ts';
 	import {
 		age,
@@ -29,10 +32,11 @@
 	import ProjectList from './ProjectList.svelte';
 	import RunningList from './RunningList.svelte';
 	import Sheet from './Sheet.svelte';
+	import Spinner from './Spinner.svelte';
 	import ProjectReviewSheet from './ProjectReviewSheet.svelte';
 	import type { ReviewFolder } from './project-review.svelte';
 
-	let { client }: { client: MobileClient } = $props();
+	let { client, updater }: { client: MobileClient; updater: AppUpdater } = $props();
 
 	const store = $derived(client.store!);
 	let settingsOpen = $state(false);
@@ -52,6 +56,17 @@
 	const machineName = $derived(client.machine?.name ?? client.connection?.url ?? '');
 	const status = $derived(
 		client.connecting ? 'switching' : client.online ? 'connected' : 'not responding'
+	);
+
+	/** Back from a session lands where Home was left. */
+	const keepScroll: Attachment<HTMLElement> = (el) => {
+		el.scrollTop = client.home.scrollTop;
+		const save = () => (client.home.scrollTop = el.scrollTop);
+		el.addEventListener('scroll', save, { passive: true });
+		return () => el.removeEventListener('scroll', save);
+	};
+	const updateLine = $derived(
+		updater.state.kind === 'idle' ? null : updateStatus(updater.state, updater.version)
 	);
 
 	/** Re-render relative times without refetching. */
@@ -92,7 +107,7 @@
 	</h2>
 {/snippet}
 
-<div class="flex h-full flex-col bg-wb-bg text-wb-ink">
+<div class="screen-fade flex h-full flex-col bg-wb-bg text-wb-ink">
 	<header
 		class="flex shrink-0 items-center gap-2 border-b border-wb-hair bg-wb-rail pr-2 pl-4"
 		style="padding-top: env(safe-area-inset-top); min-height: calc(3rem + env(safe-area-inset-top));"
@@ -136,7 +151,10 @@
 		</button>
 	</header>
 
-	<main class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3.5 py-4">
+	<main
+		{@attach keepScroll}
+		class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-3.5 py-4"
+	>
 		{#if store.error || client.notice}
 			<div
 				class="flex items-start gap-2 rounded-lg border border-wb-err/40 bg-wb-err/10 py-1 pr-1 pl-3 text-xs text-wb-err"
@@ -163,6 +181,7 @@
 					{@const pane = entry.pane}
 					{@const waiting = pane.waiting!}
 					{@const sessionId = pane.sessionId!}
+					{@const answered = client.answering.get(waiting.id)}
 					<div
 						class="flex flex-col gap-2.5 rounded-xl border border-wb-warn/35 bg-wb-warn/[0.07] p-3"
 					>
@@ -195,9 +214,11 @@
 							{#if answerableFromHome(waiting)}
 								<button
 									type="button"
-									class="h-9 flex-1 rounded-lg bg-wb-accent text-[13px] font-semibold text-wb-accent-ink active:brightness-90"
+									class="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-wb-accent text-[13px] font-semibold text-wb-accent-ink active:brightness-90 disabled:opacity-60"
+									disabled={!!answered}
 									onclick={() => client.answer(sessionId, waiting.id, 'allow')}
 								>
+									{#if answered === 'allow'}<Spinner class="size-3.5" />{/if}
 									Allow
 								</button>
 							{/if}
@@ -211,9 +232,11 @@
 							{#if answerableFromHome(waiting)}
 								<button
 									type="button"
-									class="h-9 rounded-lg border border-wb-hair bg-wb-panel px-3.5 text-[13px] font-semibold text-wb-err active:bg-wb-panel2"
+									class="flex h-9 items-center gap-1.5 rounded-lg border border-wb-hair bg-wb-panel px-3.5 text-[13px] font-semibold text-wb-err active:bg-wb-panel2 disabled:opacity-60"
+									disabled={!!answered}
 									onclick={() => client.answer(sessionId, waiting.id, 'deny')}
 								>
+									{#if answered === 'deny'}<Spinner class="size-3.5" />{/if}
 									Deny
 								</button>
 							{/if}
@@ -311,14 +334,14 @@
 				{/each}
 			</div>
 			{#if client.notifications.supported}
-				<label class="flex items-center gap-3 text-[13px] font-semibold">
-					<input
-						type="checkbox"
-						checked={client.notifications.enabled}
-						onchange={(e) => client.notifications.setEnabled(e.currentTarget.checked)}
-						class="size-4 accent-wb-accent"
-					/>
+				<label class="flex min-h-10 items-center justify-between gap-3 text-[13px] font-semibold">
 					Approval and completion notifications
+					<Switch
+						bind:checked={
+							() => client.notifications.enabled, (on) => client.notifications.setEnabled(on)
+						}
+						class="h-6 w-10 [&>span]:size-5"
+					/>
 				</label>
 				<p class="text-xs text-wb-ink-mute">
 					Watch every session on the connected machine while the app is in the background. Android
@@ -341,6 +364,30 @@
 						>{/each}
 				</select>
 			</label>
+			{#if updater.supported}
+				<div class="flex items-center gap-3">
+					<div class="flex min-w-0 flex-1 flex-col gap-0.5">
+						<span class="text-[13px] font-semibold">Workbench {updater.version ?? ''}</span>
+						{#if updateLine}
+							<span
+								class={[
+									'text-xs break-words',
+									updater.state.kind === 'error' ? 'text-wb-err' : 'text-wb-ink-mute'
+								]}
+								role="status">{updateLine}</span
+							>
+						{/if}
+					</div>
+					<button
+						type="button"
+						class="h-10 shrink-0 rounded-lg border border-wb-hair bg-wb-panel2 px-3 text-[13px] font-medium active:bg-wb-panel disabled:opacity-50"
+						disabled={!updater.canCheck}
+						onclick={() => updater.check()}
+					>
+						Check for updates
+					</button>
+				</div>
+			{/if}
 			<div class="flex flex-col gap-1">
 				<span class="text-[13px] font-semibold">Server</span>
 				<span class="font-mono text-xs break-all text-wb-ink-mute">{client.connection?.url}</span>
@@ -380,22 +427,3 @@
 		onClose={() => (reviewFolder = null)}
 	/>
 {/if}
-
-<style>
-	.spinner {
-		border-radius: 50%;
-		border: 1.5px solid var(--wb-accent-soft);
-		border-top-color: var(--wb-accent);
-		animation: spin 0.8s linear infinite;
-	}
-	@keyframes spin {
-		to {
-			transform: rotate(1turn);
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.spinner {
-			animation: none;
-		}
-	}
-</style>

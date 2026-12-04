@@ -106,14 +106,13 @@ jobs:
           # quota and evicts main's. Save from main only; PRs restore main's.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # Runners are fresh VMs, so plain apt re-downloads ~73 MB of GTK/WebKit
-      # from a mirror that crawls at times (1-5 min). Cached, it restores in
-      # seconds; bump `version` to force a fresh install.
+      # Plain apt, as in `e2e`: cache-apt-pkgs-action installed from a stale index
+      # (404s on the runner image's amd64v3 .debs), reported success with nothing
+      # installed, and the build then failed on a missing glib-2.0.
       - name: Install system dependencies
-        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
-        with:
-          packages: libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-          version: 1
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - name: Run Rust tests
         run: cargo test --workspace

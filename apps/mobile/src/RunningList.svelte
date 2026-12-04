@@ -9,6 +9,7 @@
 	import type { MobileClient } from './client.svelte.ts';
 	import { age } from './home-format.ts';
 	import { paneTitle, workspaceLabel, type PaneEntry } from './panes.ts';
+	import Spinner from './Spinner.svelte';
 
 	/** Home's Running section: the host's workspaces, their sessions, and closing them. */
 	let {
@@ -141,7 +142,7 @@
 								class="ml-auto flex shrink-0 flex-col items-end gap-1 font-mono text-[11px] text-wb-ink-soft"
 							>
 								{#if pane.busy && pane.busySince}
-									<span class="spinner size-3"></span>
+									<Spinner class="size-3 text-wb-accent" />
 									<Elapsed since={pane.busySince} />
 								{:else if pane.turnEndedAt}
 									{age(pane.turnEndedAt, now)}

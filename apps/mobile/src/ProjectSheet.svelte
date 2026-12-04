@@ -18,6 +18,7 @@
 	} from './project-sheet.svelte';
 	import RepoPicker from './RepoPicker.svelte';
 	import Sheet from './Sheet.svelte';
+	import Spinner from './Spinner.svelte';
 
 	/** Adds a project (an existing host folder, a new one, or a clone) or edits `project`. */
 	let {
@@ -277,7 +278,7 @@
 					onclick={() => make(flow.cloneHere())}
 				>
 					{#if flow.busy}
-						<span class="spinner size-3.5"></span>Cloning…
+						<Spinner class="size-3.5" />Cloning…
 					{:else}
 						<DownloadIcon class="size-4" />Clone into {hereName}
 					{/if}
