@@ -68,8 +68,14 @@ export class AppUpdater {
 		await this.check(true);
 	}
 
+	/** False while busy, or while an update is offered or downloaded: a check would drop it. */
+	get canCheck(): boolean {
+		const { kind } = this.state;
+		return !this.busy && !['available', 'ready', 'installing', 'needs-permission'].includes(kind);
+	}
+
 	async check(silent = false): Promise<void> {
-		if (!this.supported || this.busy) return;
+		if (!this.supported || !this.canCheck) return;
 		this.state = { kind: 'checking' };
 		try {
 			this.version ??= await this.deps.getVersion();

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MobileClient } from './client.svelte.ts';
+import { ANSWER_HOLD_MS, MobileClient } from './client.svelte.ts';
 import { openExternal } from './open-external.ts';
 import { CAMERA_DENIED, NOT_A_PAIRING_CODE, type QrScanner } from './qr-scan.svelte.ts';
 import {
@@ -50,6 +50,55 @@ describe('MobileClient', () => {
 		await vi.waitFor(() => expect(c.hostUpdate?.status?.available).toBe('1.1.0'));
 		c.disconnect();
 		expect(c.hostUpdate).toBeNull();
+	});
+
+	describe('answering an approval from Home', () => {
+		it('holds the request as answered, once, until the hold runs out', async () => {
+			const c = await connected();
+			vi.useFakeTimers();
+			const send = vi.spyOn(c.agents, 'send').mockResolvedValue(undefined);
+
+			await c.answer('s1', 'r1', 'allow');
+			await c.answer('s1', 'r1', 'deny');
+
+			expect(send).toHaveBeenCalledTimes(1);
+			expect(c.answering.get('r1')).toBe('allow');
+			vi.advanceTimersByTime(ANSWER_HOLD_MS);
+			expect(c.answering.has('r1')).toBe(false);
+			vi.useRealTimers();
+		});
+
+		it('holds only from a delivered answer, and forgets it with the machine', async () => {
+			const c = await connected();
+			vi.useFakeTimers();
+			let deliver!: () => void;
+			vi.spyOn(c.agents, 'send').mockImplementation(
+				() => new Promise<void>((done) => (deliver = done))
+			);
+
+			const answering = c.answer('s1', 'r1', 'allow');
+			// A slow POST stays held past the hold: the hold starts once it is delivered.
+			vi.advanceTimersByTime(ANSWER_HOLD_MS);
+			expect(c.answering.get('r1')).toBe('allow');
+			deliver();
+			await answering;
+			c.home.query = 'api';
+			c.disconnect();
+
+			expect(c.answering.size).toBe(0);
+			expect(c.home.query).toBe('');
+			vi.useRealTimers();
+		});
+
+		it('frees the request at once when the answer fails', async () => {
+			const c = await connected();
+			vi.spyOn(c.agents, 'send').mockRejectedValue(new Error('offline'));
+
+			await c.answer('s1', 'r1', 'deny');
+
+			expect(c.answering.has('r1')).toBe(false);
+			expect(c.notice).toContain('offline');
+		});
 	});
 
 	it('connect() normalizes the url and sets the store and the workspace remote', async () => {

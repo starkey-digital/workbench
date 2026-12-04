@@ -1,5 +1,6 @@
 import { agentClient, agentName, commandTabLabel } from '@workbench/chat-ui';
 import { ControlPlaneStore, HostUpdate } from '@workbench/control-plane-ui';
+import { SvelteMap } from 'svelte/reactivity';
 import { setExtendedDiagnostics } from '@workbench/telemetry';
 import { createHttpTransport, type OpenEventSource } from '@workbench/transport';
 import type {
@@ -16,6 +17,7 @@ import { defaultAccountName, paneNotices } from '@workbench/types';
 import { errorText } from './error-text.ts';
 import { pathKey } from './home-format.ts';
 import { hostOf, normalizeUrl, SavedMachines } from './machines.svelte.ts';
+import { HomeView } from './home-view.svelte.ts';
 import { findPane, paneEntries, paneTitle, type PaneEntry } from './panes.ts';
 import { PaneScreens } from './pane-screens.svelte.ts';
 import { PairingScan, type QrScanner } from './qr-scan.svelte.ts';
@@ -31,6 +33,8 @@ import type { ChatRef, ClaudeView } from './types.ts';
 const LS_VIEW = 'wb.claudeView';
 /** While a host restarts into its update, check when it is back. */
 const UPDATE_CHECK_MS = 4000;
+/** How long an approval answered from Home stays disabled waiting for the host to clear it. */
+export const ANSWER_HOLD_MS = 15_000;
 
 export type Folder = Pick<ReviewFolder, 'projectPath' | 'worktreePath'>;
 
@@ -71,6 +75,12 @@ export class MobileClient {
 	notice = $state<string | null>(null);
 	/** The open screen and a start in flight; it closes when its pane leaves the host's model. */
 	screens = $state.raw(this.newScreens());
+	/** Home's search, open rows and scroll on this machine; kept while a pane's screen is up. */
+	home = $state.raw(new HomeView());
+	/** Approvals answered from Home, by request id, until the host clears them (or `ANSWER_HOLD_MS`). */
+	readonly answering = new SvelteMap<string, ApprovalDecision>();
+	/** The hold timers behind `answering`; not reactive. */
+	private answerHolds: Record<string, ReturnType<typeof setTimeout>> = {};
 	private controlPlane: ReturnType<typeof createHttpTransport> | null = null;
 	/** Spawn notices already shown, by pane and spawn. */
 	private shownNotices: Record<string, true> = {};
@@ -315,6 +325,10 @@ export class MobileClient {
 		this.screens.close();
 		this.screens = this.newScreens();
 		this.notice = null;
+		this.home = new HomeView();
+		for (const hold of Object.values(this.answerHolds)) clearTimeout(hold);
+		this.answerHolds = {};
+		this.answering.clear();
 	}
 
 	setDefaultView(view: ClaudeView): void {
@@ -520,15 +534,26 @@ export class MobileClient {
 
 	/** Answer an approval from the home screen, without opening the chat. */
 	async answer(sessionId: string, requestId: string, decision: ApprovalDecision): Promise<void> {
+		if (this.answering.has(requestId)) return;
 		const live = this.live();
 		const kind = findPane(this.panes, { sessionId })?.pane.kind;
 		this.notice = null;
+		this.answering.set(requestId, decision);
 		try {
 			await this.agents.send(sessionId, { t: 'approve', requestId, decision });
 		} catch (e) {
-			if (live())
-				this.notice = `Couldn't answer ${agentName(kind === 'codex' ? 'codex' : 'claude')}: ${errorText(e)}`;
+			if (!live()) return;
+			this.answering.delete(requestId);
+			this.notice = `Couldn't answer ${agentName(kind === 'codex' ? 'codex' : 'claude')}: ${errorText(e)}`;
+			return;
 		}
+		if (!live()) return;
+		// The card leaves when the host clears the request; if it never does, let it be answered again.
+		const hold = setTimeout(() => {
+			delete this.answerHolds[requestId];
+			this.answering.delete(requestId);
+		}, ANSWER_HOLD_MS);
+		this.answerHolds[requestId] = hold;
 	}
 
 	/** Reload the projects, the workspaces and the host's update. */

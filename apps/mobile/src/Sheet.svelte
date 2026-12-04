@@ -1,8 +1,12 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { cubicIn, quintOut } from 'svelte/easing';
+	import { prefersReducedMotion } from 'svelte/motion';
+	import { fade, fly } from 'svelte/transition';
 	import { useBack } from './back-navigation';
+	import { sheetDrag } from './sheet-drag.ts';
 
-	/** A bottom sheet over the current screen; `onClose` makes the backdrop and Esc dismiss it. */
+	/** A bottom sheet over the current screen; `onClose` makes the backdrop, Esc and a drag down dismiss it. */
 	let {
 		label,
 		onClose,
@@ -13,6 +17,9 @@
 		children: Snippet;
 	} = $props();
 	useBack(() => onClose?.(), 1);
+
+	// Svelte transitions run on the Web Animations API, which the reduced-motion media query doesn't reach.
+	const still = $derived(prefersReducedMotion.current);
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onClose?.()} />
@@ -20,48 +27,34 @@
 <div class="fixed inset-0 z-40 flex flex-col justify-end">
 	<button
 		type="button"
-		class="scrim absolute inset-0 bg-black/60"
+		class="absolute inset-0 bg-black/60"
 		aria-label="Close"
 		tabindex="-1"
 		disabled={!onClose}
 		onclick={onClose}
+		transition:fade={{ duration: still ? 0 : 160 }}
 	></button>
 	<div
 		role="dialog"
 		aria-modal="true"
 		aria-label={label}
-		class="panel relative flex max-h-[85%] flex-col rounded-t-2xl border-t border-wb-hair bg-wb-panel shadow-2xl"
+		class="relative flex max-h-[85%] flex-col rounded-t-2xl border-t border-wb-hair bg-wb-panel shadow-2xl"
 		style="padding-bottom: env(safe-area-inset-bottom)"
+		in:fly={{ y: '100%', duration: still ? 0 : 280, easing: quintOut }}
+		out:fly={{ y: '100%', duration: still ? 0 : 200, easing: cubicIn }}
 	>
-		<span class="mx-auto mt-2 mb-2 h-1 w-9 shrink-0 rounded-full bg-wb-hair"></span>
-		<div class="min-h-0 overflow-y-auto px-4 pb-4">
+		{#if onClose}
+			<div
+				class="flex h-6 shrink-0 touch-none items-center justify-center"
+				{@attach sheetDrag(onClose)}
+			>
+				<span class="h-1 w-9 rounded-full bg-wb-hair"></span>
+			</div>
+		{:else}
+			<span class="mx-auto mt-2 mb-2 h-1 w-9 shrink-0 rounded-full bg-wb-hair"></span>
+		{/if}
+		<div class="min-h-0 overflow-y-auto overscroll-contain px-4 pb-4">
 			{@render children()}
 		</div>
 	</div>
 </div>
-
-<style>
-	.scrim {
-		animation: fade 160ms ease-out;
-	}
-	.panel {
-		animation: rise 260ms var(--wb-ease-drawer);
-	}
-	@keyframes fade {
-		from {
-			opacity: 0;
-		}
-	}
-	@keyframes rise {
-		from {
-			transform: translateY(24px);
-			opacity: 0;
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.scrim,
-		.panel {
-			animation: none;
-		}
-	}
-</style>

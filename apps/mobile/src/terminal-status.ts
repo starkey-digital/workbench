@@ -27,6 +27,18 @@ export function statusOnClose(current: TerminalStatus): TerminalStatus {
 		: 'reconnecting';
 }
 
+/** The terminal header's word for a status. */
+export function statusLabel(status: TerminalStatus): string {
+	return {
+		connecting: 'Connecting…',
+		open: 'Connected',
+		reconnecting: 'Reconnecting…',
+		taken_over: 'Opened on another device',
+		exited: 'Exited',
+		revoked: 'Access revoked'
+	}[status];
+}
+
 /** Backoff between re-attach attempts: 0.5s, 1s, 2s … capped at 10s. */
 export function reconnectDelay(attempt: number): number {
 	return Math.min(500 * 2 ** attempt, 10_000);

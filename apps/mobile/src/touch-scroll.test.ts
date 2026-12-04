@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { touchScroll } from './touch-scroll.ts';
 
 // jsdom has no Touch constructor, so build plain events carrying a `touches` list.
@@ -70,6 +70,61 @@ describe('touchScroll', () => {
 
 		expect(wheel).not.toHaveBeenCalled();
 		expect(move.defaultPrevented).toBe(false);
+	});
+
+	describe('fling', () => {
+		beforeEach(() => {
+			vi.useFakeTimers({
+				toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance']
+			});
+		});
+		afterEach(() => vi.useRealTimers());
+
+		/** A swipe up of `px` over `ms`, in 10 moves, then lift. */
+		function swipe(px: number, ms: number, pauseBeforeLift = 0) {
+			touch(screen, 'touchstart', [500]);
+			for (let i = 1; i <= 10; i++) {
+				vi.advanceTimersByTime(ms / 10);
+				touch(screen, 'touchmove', [500 - (px * i) / 10]);
+			}
+			vi.advanceTimersByTime(pauseBeforeLift);
+			touch(screen, 'touchend', []);
+		}
+
+		it('keeps scrolling after a fast swipe, slowing to a stop', () => {
+			swipe(200, 100);
+			const during = wheel.mock.calls.length;
+			vi.advanceTimersByTime(100);
+			const early = wheel.mock.calls.length - during;
+			vi.advanceTimersByTime(5000);
+			const total = wheel.mock.calls.length - during;
+
+			expect(early).toBeGreaterThan(0);
+			expect(total).toBeGreaterThan(early);
+			expect(deltas().every((d) => d === 16)).toBe(true);
+			vi.advanceTimersByTime(5000);
+			expect(wheel.mock.calls.length - during).toBe(total);
+		});
+
+		it('does not fling a slow drag, or one that paused before lifting', () => {
+			swipe(60, 1000);
+			const slow = wheel.mock.calls.length;
+			vi.advanceTimersByTime(1000);
+			expect(wheel.mock.calls.length).toBe(slow);
+
+			swipe(200, 100, 200);
+			const paused = wheel.mock.calls.length;
+			vi.advanceTimersByTime(1000);
+			expect(wheel.mock.calls.length).toBe(paused);
+		});
+
+		it('stops when the finger touches down again', () => {
+			swipe(200, 100);
+			touch(screen, 'touchstart', [300]);
+			const caught = wheel.mock.calls.length;
+			vi.advanceTimersByTime(1000);
+			expect(wheel.mock.calls.length).toBe(caught);
+		});
 	});
 
 	it('stops listening once disposed', () => {

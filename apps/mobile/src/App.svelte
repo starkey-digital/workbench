@@ -55,13 +55,15 @@
 {:else if c.activePane && c.store}
 	<!-- The screen closes by itself when its pane leaves the host's model (an End anywhere). -->
 	{#key c.activePane.pane.id}
-		<PaneScreen client={c} entry={c.activePane} />
+		<div class="screen-in h-full"><PaneScreen client={c} entry={c.activePane} /></div>
 	{/key}
 {:else if c.screens.starting && c.store}
-	<PaneWaiting client={c} starting={c.screens.starting.kind} />
+	<div class="screen-in h-full">
+		<PaneWaiting client={c} starting={c.screens.starting.kind} />
+	</div>
 {:else if c.store}
 	<div class="flex h-full flex-col">
-		<div class="min-h-0 flex-1"><Home client={c} /></div>
+		<div class="min-h-0 flex-1"><Home client={c} {updater} /></div>
 		<UpdateBanner {updater} />
 	</div>
 {:else}
@@ -146,6 +148,6 @@
 				</div>
 			</div>
 		</main>
-		<UpdateBanner {updater} />
+		<UpdateBanner {updater} persistent />
 	</div>
 {/if}

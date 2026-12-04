@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { SvelteSet } from 'svelte/reactivity';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import SearchIcon from '@lucide/svelte/icons/search';
@@ -24,15 +23,14 @@
 
 	const store = $derived(client.store!);
 	const prefs = $derived(client.projectPrefs);
-	let query = $state('');
 	/** The open add (no project) or edit sheet. */
 	let sheet = $state<{ project?: ProjectConfig } | null>(null);
 	/** The open new-worktree (no `worktree`) or remove-worktree sheet. */
 	let worktreeSheet = $state.raw<{ project: ProjectConfig; worktree?: WorktreeInfo } | null>(null);
-	/** Kept here so a row stays open when starring or searching remounts it. */
-	const expanded = new SvelteSet<string>();
-	const searching = $derived(query.trim() !== '');
-	const sections = $derived(projectSections(store.projects, prefs.favourites, query));
+	/** On the client, so the search and open rows outlive Home while a session is open. */
+	const home = $derived(client.home);
+	const searching = $derived(home.query.trim() !== '');
+	const sections = $derived(projectSections(store.projects, prefs.favourites, home.query));
 	const live = $derived.by(() => {
 		const counts: Record<string, number> = {};
 		for (const { workspace, pane } of client.panes) {
@@ -50,7 +48,7 @@
 		>
 			<SearchIcon class="size-4 shrink-0" />
 			<input
-				bind:value={query}
+				bind:value={home.query}
 				type="search"
 				aria-label="Search projects"
 				placeholder="Search {store.projects.length} projects"
@@ -59,13 +57,13 @@
 				spellcheck={false}
 				class="min-w-0 flex-1 bg-transparent text-[13.5px] text-wb-ink placeholder:text-wb-ink-soft focus:outline-none [&::-webkit-search-cancel-button]:hidden"
 			/>
-			{#if query}
+			{#if home.query}
 				<button
 					type="button"
 					class="grid size-8 shrink-0 place-items-center rounded-lg active:bg-wb-panel2"
 					aria-label="Clear search"
 					onpointerdown={(e) => e.preventDefault()}
-					onclick={() => (query = '')}
+					onclick={() => (home.query = '')}
 				>
 					<XIcon class="size-4" />
 				</button>
@@ -83,7 +81,7 @@
 	{#if store.projects.length === 0}
 		<p class="px-1 text-xs text-wb-ink-soft">No projects on this server yet. Add one with +.</p>
 	{:else if sections.length === 0}
-		<p class="px-1 text-xs text-wb-ink-soft">No projects match “{query}”.</p>
+		<p class="px-1 text-xs text-wb-ink-soft">No projects match “{home.query}”.</p>
 	{:else if !searching && sections[0].kind !== 'favourites'}
 		<p class="px-1 text-xs text-wb-ink-soft">Star a project to pin it to the top.</p>
 	{/if}
@@ -120,11 +118,9 @@
 						{project}
 						favourite={section.kind === 'favourites'}
 						live={live[project.path] ?? 0}
-						highlight={query}
-						open={expanded.has(project.path)}
-						onToggle={() => {
-							if (!expanded.delete(project.path)) expanded.add(project.path);
-						}}
+						highlight={home.query}
+						open={home.expanded.has(project.path)}
+						onToggle={() => home.toggle(project.path)}
 						{onReview}
 						onEdit={() => (sheet = { project })}
 						onNewWorktree={() => (worktreeSheet = { project })}
@@ -158,7 +154,7 @@
 		project={sheet.project}
 		onClose={() => (sheet = null)}
 		onRemoved={(path) => {
-			expanded.delete(path);
+			home.expanded.delete(path);
 			prefs.forget(path);
 		}}
 	/>

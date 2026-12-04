@@ -5,7 +5,8 @@ import App from './App.svelte';
 import { initSentry } from './sentry';
 
 // Before mount, so the first paint is already in the chosen theme.
-themePrefs.follow();
+// Android's status and navigation bars take the app's theme, not the system's (MainActivity.kt).
+themePrefs.follow((theme) => window.WorkbenchSystemBars?.setDark(theme === 'dark'));
 
 async function boot() {
 	initSentry();

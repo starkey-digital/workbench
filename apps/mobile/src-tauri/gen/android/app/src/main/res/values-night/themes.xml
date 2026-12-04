@@ -1,6 +1,9 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
+    <!-- Base application theme. The app's default dark chrome (--wb-bg / --wb-rail) from the
+         first frame; MainActivity recolours the bars when the page picks its theme. -->
     <style name="Theme.workbench_mobile" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+        <item name="android:windowBackground">@color/wb_bg</item>
+        <item name="android:statusBarColor">@color/wb_rail</item>
+        <item name="android:navigationBarColor">@color/wb_rail</item>
     </style>
 </resources>

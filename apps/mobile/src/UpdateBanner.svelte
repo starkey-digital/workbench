@@ -2,9 +2,17 @@
 	import { onMount } from 'svelte';
 	import type { AppUpdater } from './app-updater.svelte.ts';
 
-	let { updater }: { updater: AppUpdater } = $props();
+	/**
+	 * Shows only when there is something to act on or watch; `persistent` keeps the idle row
+	 * and its Check button (the connect screen, which has no Settings).
+	 */
+	let { updater, persistent = false }: { updater: AppUpdater; persistent?: boolean } = $props();
 
 	const current = $derived(updater.state);
+	const shown = $derived(
+		persistent || !['idle', 'up-to-date', 'checking'].includes(updater.state.kind)
+	);
+	const button = 'h-8 shrink-0 rounded-lg px-3 font-medium';
 	const percent = $derived(
 		current.kind === 'downloading' && current.progress !== null
 			? Math.round(current.progress * 100)
@@ -16,14 +24,14 @@
 	});
 </script>
 
-{#if updater.supported}
+{#if updater.supported && shown}
 	{#if percent !== null}
 		<div class="h-0.5 shrink-0 bg-wb-hair">
 			<div class="h-full bg-wb-accent transition-[width]" style:width="{percent}%"></div>
 		</div>
 	{/if}
 	<div
-		class="flex shrink-0 items-center gap-2 border-t border-wb-hair bg-wb-rail px-3 py-1.5 text-[11px] text-wb-ink-mute"
+		class="flex shrink-0 items-center gap-2 border-t border-wb-hair bg-wb-rail px-3 py-1.5 text-[12px] text-wb-ink-mute"
 		style="padding-bottom: calc(0.375rem + env(safe-area-inset-bottom));"
 	>
 		<span class="min-w-0 flex-1 truncate" role="status">
@@ -50,33 +58,33 @@
 
 		{#if current.kind === 'available'}
 			<button
-				class="rounded bg-wb-accent px-2 py-0.5 font-medium text-wb-bg"
+				type="button"
+				class="{button} bg-wb-accent text-wb-accent-ink active:brightness-90"
 				onclick={() => updater.install()}
 			>
 				Update
 			</button>
-			<button class="rounded px-1.5 py-0.5 hover:text-wb-ink" onclick={() => updater.dismiss()}>
+			<button type="button" class="{button} active:bg-wb-panel2" onclick={() => updater.dismiss()}>
 				Later
 			</button>
 		{:else if current.kind === 'ready'}
 			<button
-				class="rounded bg-wb-accent px-2 py-0.5 font-medium text-wb-bg"
+				type="button"
+				class="{button} bg-wb-accent text-wb-accent-ink active:brightness-90"
 				onclick={() => updater.installDownloaded()}
 			>
 				Install
 			</button>
 		{:else if current.kind === 'needs-permission' || current.kind === 'installing' || (current.kind === 'error' && current.update)}
 			<button
-				class="rounded px-2 py-0.5 text-wb-ink hover:bg-wb-panel2"
+				type="button"
+				class="{button} text-wb-ink active:bg-wb-panel2"
 				onclick={() => updater.install()}
 			>
 				Retry
 			</button>
 		{:else if current.kind === 'idle' || current.kind === 'up-to-date' || current.kind === 'error'}
-			<button
-				class="rounded px-2 py-0.5 hover:bg-wb-panel2 hover:text-wb-ink"
-				onclick={() => updater.check()}
-			>
+			<button type="button" class="{button} active:bg-wb-panel2" onclick={() => updater.check()}>
 				Check for updates
 			</button>
 		{/if}
