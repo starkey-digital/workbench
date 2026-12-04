@@ -18,7 +18,7 @@
 	} from '@workbench/chat-ui';
 	import { cn } from '@workbench/ui';
 	import type { RunningTasks } from '@workbench/types';
-	import type { AppUpdater } from './app-updater.svelte.ts';
+	import { updateStatus, type AppUpdater } from './app-updater.svelte.ts';
 	import type { MobileClient } from './client.svelte.ts';
 	import {
 		age,
@@ -65,14 +65,9 @@
 		el.addEventListener('scroll', save, { passive: true });
 		return () => el.removeEventListener('scroll', save);
 	};
-	const updateStatus = $derived.by(() => {
-		const state = updater.state;
-		if (state.kind === 'checking') return 'Checking…';
-		if (state.kind === 'up-to-date') return 'Up to date';
-		if (state.kind === 'error') return state.message;
-		if ('update' in state) return `v${state.update.version} available`;
-		return null;
-	});
+	const updateLine = $derived(
+		updater.state.kind === 'idle' ? null : updateStatus(updater.state, updater.version)
+	);
 
 	/** Re-render relative times without refetching. */
 	let now = $state(Date.now());
@@ -373,13 +368,13 @@
 				<div class="flex items-center gap-3">
 					<div class="flex min-w-0 flex-1 flex-col gap-0.5">
 						<span class="text-[13px] font-semibold">Workbench {updater.version ?? ''}</span>
-						{#if updateStatus}
+						{#if updateLine}
 							<span
 								class={[
 									'text-xs break-words',
 									updater.state.kind === 'error' ? 'text-wb-err' : 'text-wb-ink-mute'
 								]}
-								role="status">{updateStatus}</span
+								role="status">{updateLine}</span
 							>
 						{/if}
 					</div>

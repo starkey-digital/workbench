@@ -12,7 +12,7 @@
 	import { untrack } from 'svelte';
 	import { touchScroll } from './touch-scroll.ts';
 	import ViewSwitch from './ViewSwitch.svelte';
-	import { TERMINAL_KEYS, withCtrl } from './terminal-keys.ts';
+	import { ctrlApplies, TERMINAL_KEYS, withCtrl } from './terminal-keys.ts';
 	import {
 		reconnectDelay,
 		statusForTextFrame,
@@ -156,8 +156,10 @@
 		};
 		document.addEventListener('visibilitychange', resume);
 
+		// Only a typed character takes the latch: xterm's own replies (focus, mouse, cursor reports)
+		// pass through and leave it armed.
 		term.onData((d) => {
-			if (!ctrl) return send(d);
+			if (!ctrl || !ctrlApplies(d)) return send(d);
 			ctrl = false;
 			send(withCtrl(d));
 		});
@@ -245,7 +247,12 @@
 
 	<div
 		{@attach mountTerminal}
-		{@attach touchScroll}
+		{@attach (el) =>
+			touchScroll(
+				el,
+				() =>
+					view?.term.buffer.active.type === 'normal' && view.term.modes.mouseTrackingMode === 'none'
+			)}
 		class="min-h-0 flex-1 overflow-hidden p-1"
 		style:background={palette.background}
 	></div>
@@ -270,6 +277,10 @@
 				e.preventDefault();
 				ctrl = !ctrl;
 			}}
+			onclick={(e) => {
+				// Keyboard or switch access: no pointerdown came first.
+				if (e.detail === 0) ctrl = !ctrl;
+			}}
 		>
 			Ctrl
 		</button>
@@ -280,7 +291,11 @@
 				aria-label={k.name}
 				onpointerdown={(e) => {
 					e.preventDefault();
+					ctrl = false;
 					send(k.seq);
+				}}
+				onclick={(e) => {
+					if (e.detail === 0) send(k.seq);
 				}}
 			>
 				{k.label}

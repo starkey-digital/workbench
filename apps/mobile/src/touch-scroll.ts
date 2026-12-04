@@ -18,7 +18,11 @@ const FLING_STOP = 0.03;
 // A finger that paused before lifting doesn't fling.
 const FLING_IDLE_MS = 80;
 
-export function touchScroll(el: HTMLElement): () => void {
+/**
+ * `canFling` says whether momentum may follow a release: only while wheel events scroll the
+ * scrollback, since in a full-screen or mouse-tracking app each one is a key or a report.
+ */
+export function touchScroll(el: HTMLElement, canFling: () => boolean = () => true): () => void {
 	let startY: number | undefined;
 	let lastY = 0;
 	let lastT = 0;
@@ -97,7 +101,10 @@ export function touchScroll(el: HTMLElement): () => void {
 	const onEnd = () => {
 		const speed = velocity;
 		const flings =
-			dragging && Math.abs(speed) >= FLING_MIN && performance.now() - lastT < FLING_IDLE_MS;
+			dragging &&
+			Math.abs(speed) >= FLING_MIN &&
+			performance.now() - lastT < FLING_IDLE_MS &&
+			canFling();
 		reset();
 		if (flings) fling(speed);
 	};

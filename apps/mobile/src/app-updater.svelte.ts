@@ -47,6 +47,30 @@ const defaultDeps: UpdaterDeps = {
 	clearDownloads: () => invoke('plugin:apk-updater|clear_downloads')
 };
 
+/** One line for the updater's state, shared by the banner and Settings. */
+export function updateStatus(state: UpdaterState, version: string | null): string {
+	switch (state.kind) {
+		case 'idle':
+			return `Workbench ${version ?? ''}`.trim();
+		case 'checking':
+			return 'Checking for updates…';
+		case 'up-to-date':
+			return `Workbench ${version ?? ''} is up to date`;
+		case 'available':
+			return `Update to v${state.update.version}`;
+		case 'downloading':
+			return `Downloading v${state.update.version}${state.progress === null ? '…' : ` ${Math.round(state.progress * 100)}%`}`;
+		case 'ready':
+			return `Downloaded v${state.update.version}`;
+		case 'installing':
+			return 'Confirm the install in the Android prompt';
+		case 'needs-permission':
+			return 'Allow Workbench to install apps, then retry';
+		case 'error':
+			return state.message;
+	}
+}
+
 /** Sideloaded-APK self-update: GitHub release check → download with progress → system installer. */
 export class AppUpdater {
 	state = $state.raw<UpdaterState>({ kind: 'idle' });

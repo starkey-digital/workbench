@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { AppUpdater } from './app-updater.svelte.ts';
+	import { updateStatus, type AppUpdater } from './app-updater.svelte.ts';
 
 	/**
 	 * Shows only when there is something to act on or watch; `persistent` keeps the idle row
@@ -34,27 +34,15 @@
 		class="flex shrink-0 items-center gap-2 border-t border-wb-hair bg-wb-rail px-3 py-1.5 text-[12px] text-wb-ink-mute"
 		style="padding-bottom: calc(0.375rem + env(safe-area-inset-bottom));"
 	>
-		<span class="min-w-0 flex-1 truncate" role="status">
-			{#if current.kind === 'checking'}
-				Checking for updates…
-			{:else if current.kind === 'up-to-date'}
-				Workbench {updater.version} is up to date
-			{:else if current.kind === 'available'}
-				<span class="text-wb-ink">Update to v{current.update.version}</span>
-			{:else if current.kind === 'downloading'}
-				Downloading v{current.update.version}{percent === null ? '…' : ` ${percent}%`}
-			{:else if current.kind === 'ready'}
-				<span class="text-wb-ink">Downloaded v{current.update.version}</span>
-			{:else if current.kind === 'installing'}
-				Confirm the install in the Android prompt
-			{:else if current.kind === 'needs-permission'}
-				<span class="text-wb-warn">Allow Workbench to install apps, then retry</span>
-			{:else if current.kind === 'error'}
-				<span class="text-wb-err">{current.message}</span>
-			{:else}
-				Workbench {updater.version ?? ''}
-			{/if}
-		</span>
+		<span
+			class={[
+				'min-w-0 flex-1 truncate',
+				(current.kind === 'available' || current.kind === 'ready') && 'text-wb-ink',
+				current.kind === 'needs-permission' && 'text-wb-warn',
+				current.kind === 'error' && 'text-wb-err'
+			]}
+			role="status">{updateStatus(current, updater.version)}</span
+		>
 
 		{#if current.kind === 'available'}
 			<button

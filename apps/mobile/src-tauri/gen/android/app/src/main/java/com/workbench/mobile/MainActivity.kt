@@ -1,6 +1,5 @@
 package com.workbench.mobile
 
-import android.graphics.Color
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -19,9 +18,9 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(SystemBars(), "WorkbenchSystemBars")
   }
 
-  /** The bars take the app's header colour (`--wb-rail`) for its theme. */
+  /** The bars take the app's header colour (`--wb-rail`, in colors.xml) for its theme. */
   private fun applySystemBars(dark: Boolean) {
-    val color = Color.parseColor(if (dark) "#0a0c10" else "#e8ebef")
+    val color = getColor(if (dark) R.color.wb_rail else R.color.wb_rail_light)
     window.statusBarColor = color
     window.navigationBarColor = color
     WindowCompat.getInsetsController(window, window.decorView).apply {

@@ -4,6 +4,8 @@ import type { Attachment } from 'svelte/attachments';
 export const CLOSE_PX = 80;
 /** So does a flick faster than this, in px/ms, however short. */
 export const CLOSE_VELOCITY = 0.5;
+/** A finger still for this long before lifting has no flick left. */
+const IDLE_MS = 80;
 
 export const shouldClose = (dy: number, velocity: number): boolean =>
 	dy > CLOSE_PX || velocity > CLOSE_VELOCITY;
@@ -41,6 +43,7 @@ export function sheetDrag(onClose: () => void): Attachment<HTMLElement> {
 			if (startY === null) return;
 			const dy = Math.max(0, e.clientY - startY);
 			startY = null;
+			if (e.timeStamp - lastT > IDLE_MS) velocity = 0;
 			if (e.type === 'pointerup' && shouldClose(dy, velocity)) return onClose();
 			panel.style.transition = 'transform 200ms var(--wb-ease-drawer)';
 			panel.style.transform = '';

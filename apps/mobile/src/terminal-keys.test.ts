@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { withCtrl } from './terminal-keys.ts';
+import { ctrlApplies, withCtrl } from './terminal-keys.ts';
 
 describe('withCtrl', () => {
 	it('turns letters of either case into control codes', () => {
@@ -18,5 +18,15 @@ describe('withCtrl', () => {
 		expect(withCtrl('1')).toBe('1');
 		expect(withCtrl('ab')).toBe('ab');
 		expect(withCtrl('\x1b[A')).toBe('\x1b[A');
+		// Upper-casing these would land on ^S and ^I.
+		expect(withCtrl('ß')).toBe('ß');
+		expect(withCtrl('ı')).toBe('ı');
+	});
+
+	it('applies only to one typed character, not to xterm reports', () => {
+		expect(ctrlApplies('c')).toBe(true);
+		expect(ctrlApplies('\x1b[I')).toBe(false);
+		expect(ctrlApplies('\r')).toBe(false);
+		expect(ctrlApplies('hello')).toBe(false);
 	});
 });

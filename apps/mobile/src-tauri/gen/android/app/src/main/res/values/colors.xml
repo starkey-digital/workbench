@@ -9,4 +9,5 @@
     <color name="white">#FFFFFFFF</color>
     <color name="wb_bg">#FF0F1115</color>
     <color name="wb_rail">#FF0A0C10</color>
+    <color name="wb_rail_light">#FFE8EBEF</color>
 </resources>

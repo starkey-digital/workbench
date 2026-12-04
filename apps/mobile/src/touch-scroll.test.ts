@@ -118,6 +118,15 @@ describe('touchScroll', () => {
 			expect(wheel.mock.calls.length).toBe(paused);
 		});
 
+		it("doesn't fling where wheel events are keys (full-screen or mouse-tracking apps)", () => {
+			dispose();
+			dispose = touchScroll(host, () => false);
+			swipe(200, 100);
+			const lifted = wheel.mock.calls.length;
+			vi.advanceTimersByTime(1000);
+			expect(wheel.mock.calls.length).toBe(lifted);
+		});
+
 		it('stops when the finger touches down again', () => {
 			swipe(200, 100);
 			touch(screen, 'touchstart', [300]);
