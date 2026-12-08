@@ -82,6 +82,8 @@ jobs:
           cd apps/desktop/src-tauri
           sed -i '' "s/\"version\": \".*\"/\"version\": \"${VERSION}\"/" tauri.conf.json
           echo "Set tauri.conf.json version to ${VERSION}"
+          # The build embeds it: the plugin version this release launches Claude with.
+          sed -i '' "s/\"version\": \".*\"/\"version\": \"${VERSION}\"/" ../../../plugins/workbench/.claude-plugin/plugin.json
 
       - name: Sync version from tag (windows)
         if: runner.os == 'Windows'
@@ -92,6 +94,10 @@ jobs:
           $conf = $conf -replace '"version": ".*?"', "`"version`": `"$version`""
           Set-Content apps/desktop/src-tauri/tauri.conf.json -Value $conf -NoNewline
           Write-Host "Set tauri.conf.json version to $version"
+          # The build embeds it: the plugin version this release launches Claude with.
+          $plugin = Get-Content plugins/workbench/.claude-plugin/plugin.json -Raw
+          $plugin = $plugin -replace '"version": ".*?"', "`"version`": `"$version`""
+          Set-Content plugins/workbench/.claude-plugin/plugin.json -Value $plugin -NoNewline
 
       # The Tauri CLI reads APPLE_* from the environment and imports the certificate
       # into a throwaway keychain itself, so nothing here touches `security`.
@@ -394,6 +400,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # A released Workbench launches Claude only with the plugin version it was released
+      # with (`workbench_core::claude_plugin::published`). The `release` branch is the
+      # marketplace it and organizations install from: this tag, with that version stamped
+      # into `plugin.json`. Moved only once the release is out, so no plugin is offered
+      # before the app that runs it.
+      - name: Publish the Claude plugin
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          git checkout --detach "$GITHUB_REF_NAME"
+          sed -i "s/\"version\": \".*\"/\"version\": \"${VERSION}\"/" plugins/workbench/.claude-plugin/plugin.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qam "chore(plugin): publish the Workbench plugin ${VERSION}"
+          git push --force origin HEAD:refs/heads/release
+          git checkout -q "$GITHUB_REF_NAME"
 
       # A PR that fixes a Sentry issue starts a line of its body with `Fixes WORKBENCH-X`,
       # which Kodiak's squash puts in the commit. Once the release is out, resolve every

@@ -18,7 +18,22 @@ Open the `.dmg` and drag Workbench to your Applications folder.
 
 ### Claude Code plugin
 
-Workbench tracks Claude session activity with its own Claude Code plugin ([`plugins/workbench`](plugins/workbench)), which it loads into every Claude process it starts, so there's nothing to install. It isn't published as a marketplace plugin: Workbench always injects the current copy, and at startup uninstalls an older marketplace install (`workbench@workbench`) with `claude plugin uninstall` and `claude plugin marketplace remove`.
+Workbench tracks Claude session activity and runs its chats with its own Claude Code plugin ([`plugins/workbench`](plugins/workbench)), published with each release on this repo's `release` branch (a Claude Code marketplace). Workbench installs it itself (`claude plugin marketplace add starkey-digital/workbench#release`, then `claude plugin install workbench@workbench`) and updates it with the app, and starts Claude only with the plugin version it was released with, so there's nothing to install by hand.
+
+**Team and Enterprise organizations:** Claude Code's built-in `cc-plugin-sec-default` passes every classic hook over plugins a person installs, which costs Workbench its chat approvals, titles and more. List the plugin in the organization's managed settings (claude.ai admin settings → Claude Code → managed settings) instead, so it runs in the organization's tier:
+
+```json
+{
+	"extraKnownMarketplaces": {
+		"workbench": {
+			"source": { "source": "github", "repo": "starkey-digital/workbench", "ref": "release" }
+		}
+	},
+	"enabledPlugins": { "workbench@workbench": true }
+}
+```
+
+Leave `autoUpdate` off: Workbench updates the plugin when it updates, so a newer plugin never reaches an older app.
 
 ## Features
 

@@ -47,12 +47,14 @@ pub struct ClaudeSessionLaunch {
 }
 
 /// What a new terminal types once its shell starts: `command`, or Claude on
-/// `session` under the host's saved settings and projects (never both).
+/// `session` under the host's saved settings and projects (never both), its
+/// account's config dir `account_dir` (`None`: the default).
 pub fn startup_command(
     command: Option<String>,
     session: Option<&ClaudeSessionLaunch>,
     settings: &WorkbenchSettings,
     projects: &[ProjectConfig],
+    account_dir: Option<&Path>,
 ) -> Result<Option<String>> {
     match (command, session) {
         (Some(_), Some(_)) => bail!("send either command or claudeSession, not both"),
@@ -63,7 +65,8 @@ pub fn startup_command(
             } else {
                 crate::sandbox_runtime::settings_path()
             };
-            terminal_command(session, settings, &sandbox).map(Some)
+            let extra = crate::claude_plugin::dev_launch_settings(account_dir);
+            terminal_command_with(session, settings, &sandbox, extra).map(Some)
         }
         (command, None) => Ok(command),
     }
@@ -94,6 +97,16 @@ pub fn terminal_command(
     settings: &WorkbenchSettings,
     sandbox_settings: &Path,
 ) -> Result<String> {
+    terminal_command_with(session, settings, sandbox_settings, None)
+}
+
+/// [`terminal_command`], with `extra_settings` JSON for Claude's `--settings`.
+fn terminal_command_with(
+    session: &ClaudeSessionLaunch,
+    settings: &WorkbenchSettings,
+    sandbox_settings: &Path,
+    extra_settings: Option<&str>,
+) -> Result<String> {
     if !is_uuid(&session.id) {
         bail!("session id must be a UUID");
     }
@@ -116,6 +129,10 @@ pub fn terminal_command(
     match std::env::var("WORKBENCH_CLAUDE_BIN") {
         Ok(bin) if !bin.is_empty() => cmd.push_str(&launch_prompt::shell_quote(&bin)),
         _ => cmd.push_str("claude"),
+    }
+    if let Some(json) = extra_settings {
+        cmd.push_str(" --settings ");
+        cmd.push_str(&launch_prompt::shell_quote(json));
     }
     if let Some(mode) = launch_mode(session.permission_mode.as_deref(), settings) {
         cmd.push_str(&format!(" --permission-mode {mode}"));
@@ -262,15 +279,15 @@ mod tests {
         let s = settings("default", false);
         let shell = Some("ls".to_string());
         assert_eq!(
-            startup_command(shell.clone(), None, &s, &[]).unwrap(),
+            startup_command(shell.clone(), None, &s, &[], None).unwrap(),
             shell
         );
-        assert!(startup_command(shell, Some(&launch(true)), &s, &[]).is_err());
+        assert!(startup_command(shell, Some(&launch(true)), &s, &[], None).is_err());
         let bad = ClaudeSessionLaunch {
             id: "not-a-uuid".into(),
             ..launch(true)
         };
-        assert!(startup_command(None, Some(&bad), &s, &[]).is_err());
+        assert!(startup_command(None, Some(&bad), &s, &[], None).is_err());
     }
 
     #[test]
@@ -444,6 +461,7 @@ mod tests {
             Some(&launch(true)),
             &settings("default", true),
             &projects,
+            None,
         )
         .unwrap()
         .unwrap();

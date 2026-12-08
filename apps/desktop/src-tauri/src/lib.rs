@@ -237,7 +237,7 @@ pub fn run() {
                     log::warn!("failed to remove the old Claude hook script: {e}");
                 }
             });
-            claude_plugin::disable_marketplace_install_at_startup();
+            claude_plugin::ensure_installed_at_startup();
             let git_watcher = GitWatcher::new(handle);
             app.manage(git_watcher);
             let github_poller = GitHubPoller::new(app.handle().clone());
