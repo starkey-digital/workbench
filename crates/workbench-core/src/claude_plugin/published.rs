@@ -472,7 +472,14 @@ fn fix(
         let rows = ask(claude, account_dir, project, READ_DEADLINE)?;
         Ok(match project {
             Some(_) => rows,
-            None => rows.into_iter().map(|p| Listed { enabled: true, ..p }).collect(),
+            // The organization turning its own copy off is its call, not a folder's.
+            None => rows
+                .into_iter()
+                .map(|p| Listed {
+                    enabled: p.enabled || p.scope != "managed",
+                    ..p
+                })
+                .collect(),
         })
     };
     let now = look()?;
