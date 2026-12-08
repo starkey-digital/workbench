@@ -47,7 +47,7 @@ export function toastLine(uuid: string, plugin: string, text: string): Line {
 
 /** `tree`, or `null` past the size the chat takes. */
 export function sized(tree: unknown): unknown {
-	return JSON.stringify(tree ?? null).length > MAX_TREE_BYTES ? null : tree;
+	return server.utf8Bytes(JSON.stringify(tree ?? null)) > MAX_TREE_BYTES ? null : tree;
 }
 
 /** Whether a drawing holds anything to show: not a bare empty Box. */
@@ -149,7 +149,9 @@ export const register: Register = (on) => {
 	on('ui.close', async ($, e, next) => {
 		const result = await next(e);
 		// A hook beneath that answered itself kept the pane open: the trace stops short of the engine.
-		if (!next.trace.some((link) => link.plugin === 'engine')) return result;
+		// An unload drops the pane before the close is raised, whatever a hook answers.
+		if (e.origin.kind !== 'unload' && !next.trace.some((link) => link.plugin === 'engine'))
+			return result;
 		// Ids are their opener's: the closing mod's own, else the one mod holding it.
 		const holders = [...openPanes].filter(([, ids]) => ids.has(e.id)).map(([p]) => p);
 		const plugin = holders.includes(next.origin.plugin)

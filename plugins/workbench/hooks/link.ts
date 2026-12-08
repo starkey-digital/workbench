@@ -98,8 +98,8 @@ const isDelta = (line: Line) =>
 
 /**
  * Lines that stand until replaced (other mods' status lines and views): said
- * again after every hello that loaded the session afresh, whose state starts
- * without them, and after the first, which lines from before it missed.
+ * again after every hello, so a session the server loaded afresh, or lines
+ * from before the first hello, still get them.
  */
 const standing = new Map<string, Line>();
 
@@ -130,13 +130,42 @@ function push(line: Line, key?: string) {
 
 type Batch = { seq?: number; seqs?: number[]; lines: Line[] };
 
-/** Every unconfirmed line, as a request carries them. */
+/** A request carries at most this much of the queue (the server takes 2 MiB of JSON). */
+const BATCH_BYTES = 1024 * 1024;
+
+/** `text`'s size as UTF-8, as the server measures a request. */
+export function utf8Bytes(text: string): number {
+	let bytes = 0;
+	for (let i = 0; i < text.length; i++) {
+		const c = text.charCodeAt(i);
+		if (c < 0x80) bytes += 1;
+		else if (c < 0x800) bytes += 2;
+		else if (c >= 0xd800 && c < 0xdc00) {
+			bytes += 4;
+			i++;
+		} else bytes += 3;
+	}
+	return bytes;
+}
+
+/**
+ * The oldest unconfirmed lines, as a request carries them: up to
+ * `BATCH_BYTES`, and always the first; the rest go with the next.
+ */
 function unconfirmed(): Batch & { epoch: string } {
+	let bytes = 0;
+	let count = 0;
+	for (const e of outbox) {
+		bytes += utf8Bytes(JSON.stringify(e.line));
+		if (count > 0 && bytes > BATCH_BYTES) break;
+		count++;
+	}
+	const taken = outbox.slice(0, count);
 	return {
 		epoch,
-		seq: outbox[0]?.seq,
-		seqs: outbox.map((e) => e.seq),
-		lines: outbox.map((e) => e.line)
+		seq: taken[0]?.seq,
+		seqs: taken.map((e) => e.seq),
+		lines: taken.map((e) => e.line)
 	};
 }
 
@@ -239,10 +268,10 @@ export async function attach(fetch: Fetch, again: boolean, after?: After): Promi
 	// counts from the newest this worker (or the one before it) acknowledged.
 	inSeq = reply.loaded ? reply.inSeq : Math.max(inSeq, reply.inSeq);
 	if (again && reply.loaded) outbox = outbox.filter((e) => e.seq > queued || !inHistory(e.line));
-	if (reply.loaded) {
-		outbox = outbox.filter((e) => e.key === undefined);
-		for (const [key, line] of standing) push(line, key);
-	}
+	// Said again at every hello: one that loaded the session afresh starts it
+	// without them, and the first may have been lost after the server took it.
+	outbox = outbox.filter((e) => e.key === undefined);
+	for (const [key, line] of standing) push(line, key);
 	return true;
 }
 

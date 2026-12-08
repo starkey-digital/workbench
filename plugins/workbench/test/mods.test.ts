@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { drawsSomething, send, toastLine, TOAST_ROW } from '../hooks/mods';
+import { utf8Bytes } from '../hooks/link';
+import { drawsSomething, send, sized, toastLine, TOAST_ROW } from '../hooks/mods';
 
 test('a toast goes to the chat in the shape the session file stores it', () => {
 	expect(toastLine('u1', 'second-look', 'Review passed')).toEqual({
@@ -31,4 +32,14 @@ test('a status or view goes once per change, at most every 500ms, its latest las
 	expect(send('status\np', line('a'), false, 10_100)).toBe(true); // unchanged: nothing to send
 	expect(send('status\np', line('b'), false, 10_200)).toBe(false); // too soon: waits for the flush
 	expect(send('status\np', line('c'), false, 10_600)).toBe(true);
+});
+
+test('drawings are measured as the server measures requests: UTF-8 bytes', () => {
+	expect(utf8Bytes('ab')).toBe(2);
+	expect(utf8Bytes('é')).toBe(2);
+	expect(utf8Bytes('漢')).toBe(3);
+	expect(utf8Bytes('😀')).toBe(4);
+	const wide = { type: 'Text', children: ['漢'.repeat(6000)] };
+	expect(sized(wide)).toBeNull(); // 6000 chars, but 18 KB
+	expect(sized({ type: 'Text', children: ['a'.repeat(6000)] })).not.toBeNull();
 });
