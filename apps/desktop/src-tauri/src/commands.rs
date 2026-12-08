@@ -214,7 +214,7 @@ pub fn save_workbench_settings(mut settings: WorkbenchSettings) -> Result<bool, 
         .filter(|(id, _)| id.as_ref().is_some_and(|id| !known.contains(id)))
         .collect();
     if !added.is_empty() {
-        crate::claude_plugin::spawn_disable_marketplace_install(added);
+        crate::claude_plugin::spawn_ensure_installed(added);
     }
     Ok(true)
 }

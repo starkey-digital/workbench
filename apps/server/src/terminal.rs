@@ -539,6 +539,17 @@ pub struct CreateTerminalBody {
     /// Shown by a renderer in this process (the desktop's native view), never
     /// another device's xterm: a restart can't move it to a new terminal.
     pub native: bool,
+    /// The plugin check the caller already ran (a chat restart, before it
+    /// stopped the running `claude`); it counts only if this launch resolves to
+    /// the same config dir and folder.
+    pub plugin_checked: Option<PluginChecked>,
+}
+
+/// Where a plugin check ran: a Claude config dir (`None`: the default) and a folder.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginChecked {
+    pub config_dir: Option<std::path::PathBuf>,
+    pub cwd: String,
 }
 
 /// A Claude session's command, or any command in a pane with an account (its
@@ -594,6 +605,16 @@ fn create(
 ) -> anyhow::Result<TerminalMeta> {
     let claude_config_dir =
         workbench_core::claude_accounts::config_dir(settings, body.claude_account_id.as_deref())?;
+    // A released Workbench runs Claude only with the plugin it was released with.
+    let checked = body.plugin_checked.as_ref().is_some_and(|c| {
+        c.config_dir == claude_config_dir && c.cwd == cwd
+    });
+    if body.claude_session.is_some() && !checked {
+        workbench_core::claude_plugin::ensure_for_launch(
+            claude_config_dir.as_deref(),
+            Some(std::path::Path::new(&cwd)),
+        )?;
+    }
     // Resume whatever has a transcript, as a chat start does: a client can't
     // know whether its session ever got a message written.
     if let Some(session) = body.claude_session.as_mut() {
@@ -618,6 +639,8 @@ fn create(
             body.claude_session.as_ref(),
             settings,
             projects,
+            claude_config_dir.as_deref(),
+            Some(std::path::Path::new(&cwd)),
         )?,
     };
     let command = under_account(

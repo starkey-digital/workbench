@@ -82,6 +82,8 @@ jobs:
           cd apps/desktop/src-tauri
           sed -i '' "s/\"version\": \".*\"/\"version\": \"${VERSION}\"/" tauri.conf.json
           echo "Set tauri.conf.json version to ${VERSION}"
+          # The build embeds it: the plugin version this release launches Claude with.
+          sed -i '' "s/\"version\": \".*\"/\"version\": \"${VERSION}\"/" ../../../plugins/workbench/.claude-plugin/plugin.json
 
       - name: Sync version from tag (windows)
         if: runner.os == 'Windows'
@@ -92,6 +94,10 @@ jobs:
           $conf = $conf -replace '"version": ".*?"', "`"version`": `"$version`""
           Set-Content apps/desktop/src-tauri/tauri.conf.json -Value $conf -NoNewline
           Write-Host "Set tauri.conf.json version to $version"
+          # The build embeds it: the plugin version this release launches Claude with.
+          $plugin = Get-Content plugins/workbench/.claude-plugin/plugin.json -Raw
+          $plugin = $plugin -replace '"version": ".*?"', "`"version`": `"$version`""
+          Set-Content plugins/workbench/.claude-plugin/plugin.json -Value $plugin -NoNewline
 
       # The Tauri CLI reads APPLE_* from the environment and imports the certificate
       # into a throwaway keychain itself, so nothing here touches `security`.
@@ -386,14 +392,62 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload ${{ github.ref_name }} dist-android/* --clobber --repo ${{ github.repository }}
 
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # A released Workbench launches Claude only with the plugin version it was released
+      # with (`workbench_core::claude_plugin::published`), installed from this repo's
+      # marketplace at the tag `plugin-v<version>`: this release's tag with that version
+      # stamped into `plugin.json`. Pushed before the release is published, so no app
+      # ships without its plugin; a re-run finds it there and leaves it.
+      - name: Tag the Claude plugin
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          TAG="plugin-v${VERSION}"
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "${TAG} is already published"; exit 0
+          fi
+          git checkout -q --detach "$GITHUB_REF_NAME"
+          sed -i "s/\"version\": \".*\"/\"version\": \"${VERSION}\"/" plugins/workbench/.claude-plugin/plugin.json
+          grep -q "\"version\": \"${VERSION}\"" plugins/workbench/.claude-plugin/plugin.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qam "chore(plugin): publish the Workbench plugin ${VERSION}"
+          git tag "$TAG"
+          git push origin "refs/tags/${TAG}"
+          git checkout -q "$GITHUB_REF_NAME"
+
+      # Organizations list the marketplace at the `release` branch in managed settings: the
+      # newest release's plugin. Moved forward only (a re-run or an older patch release
+      # leaves it), never to a prerelease. Two releases publishing at once race on it, so a
+      # rejected push fetches and compares again. Before the release is published, and
+      # blocking it: an organization's Workbench refuses a plugin that isn't its version, so
+      # the app must never be out before its plugin. Older apps keep theirs until they
+      # refresh, which they do only when their own plugin is wrong.
+      - name: Move the release branch to this plugin
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          case "$VERSION" in *-*) echo "Prerelease: release stays"; exit 0;; esac
+          for attempt in 1 2 3; do
+            git fetch -q origin '+refs/heads/release:refs/remotes/origin/release' || true
+            OLD=$(git rev-parse -q --verify refs/remotes/origin/release || true)
+            if [ -n "$OLD" ]; then
+              CURRENT=$(git show "$OLD:plugins/workbench/.claude-plugin/plugin.json" | jq -r .version)
+              NEWEST=$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -n1)
+              if [ "$CURRENT" = "$VERSION" ] || [ "$NEWEST" != "$VERSION" ]; then
+                echo "release has ${CURRENT}; leaving it"; exit 0
+              fi
+            fi
+            git push --force-with-lease="refs/heads/release:${OLD}" origin \
+              "refs/tags/plugin-v${VERSION}^{commit}:refs/heads/release" && exit 0
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not move release to the ${VERSION} plugin"; exit 1
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit ${{ github.ref_name }} --draft=false --repo ${{ github.repository }}
-
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       # A PR that fixes a Sentry issue starts a line of its body with `Fixes WORKBENCH-X`,
       # which Kodiak's squash puts in the commit. Once the release is out, resolve every
@@ -406,7 +460,7 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: |
           api=https://sentry.starkeydigital.com/api/0
-          prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
           ids=$(git log ${prev:+"$prev.."}"$GITHUB_REF_NAME" --format=%B \
             | grep -oiE '^ *(fix(es|ed)?|close[sd]?|resolve[sd]?):? +WORKBENCH-[0-9A-Z]+' \
             | tr '[:lower:]' '[:upper:]' | grep -oE 'WORKBENCH-[0-9A-Z]+' | sort -u || true)

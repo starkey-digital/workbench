@@ -1,13 +1,20 @@
 //! The `workbench` Claude Code plugin (`plugins/workbench`) reports session
-//! activity to the desktop's hook bridge. Workbench loads an embedded copy into
-//! every process it starts through `CLAUDE_CODE_PLUGIN_DIRS`, the only route:
-//! the repo used to be a marketplace too, and that frozen install is disabled
-//! at startup (`disable_marketplace_install`).
+//! activity to the desktop's hook bridge and makes a terminal `claude` a chat.
+//!
+//! A released Workbench runs the plugin published with it (`published`: this
+//! repo's marketplace at the release's `plugin-v<version>` tag, installed by
+//! Workbench, or at the `release` branch, listed by an organization) and
+//! launches Claude only with the version it was released with.
+//! A build from source (`plugin.json` at [`DEV_VERSION`]) loads its embedded
+//! copy into every process it starts through `CLAUDE_CODE_PLUGIN_DIRS`.
+
+mod published;
 
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::Value;
@@ -112,10 +119,53 @@ fn with_dir(existing: Option<OsString>, dir: &Path) -> Option<OsString> {
     std::env::join_paths(dirs).ok()
 }
 
-/// `CLAUDE_CODE_PLUGIN_DIRS` for a process Workbench starts: the plugin, then
-/// this process's other dirs. `None` if the plugin couldn't be written.
+/// `plugin.json`'s version in a build from source; the release workflow
+/// stamps the tag's over it.
+pub const DEV_VERSION: &str = "0.0.0-dev";
+
+/// The plugin version this build was released with ([`DEV_VERSION`] from source).
+pub fn version() -> &'static str {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION.get_or_init(|| {
+        serde_json::from_str::<Value>(FILES[0].1)
+            .ok()
+            .and_then(|m| m.get("version")?.as_str().map(String::from))
+            .unwrap_or_else(|| DEV_VERSION.to_string())
+    })
+}
+
+/// Whether this build runs the published plugin rather than its own copy.
+pub fn uses_published_plugin() -> bool {
+    version() != DEV_VERSION
+}
+
+/// `CLAUDE_CODE_PLUGIN_DIRS` for a process Workbench starts: from source, the
+/// embedded plugin, then this process's other dirs (`None` if the plugin
+/// couldn't be written); released, just the other dirs.
 pub fn plugin_dirs_env() -> Option<OsString> {
-    with_dir(std::env::var_os(PLUGIN_DIRS_ENV), &plugin_dir()?)
+    let existing = std::env::var_os(PLUGIN_DIRS_ENV);
+    if uses_published_plugin() {
+        return existing.as_deref().and_then(without_workbench_dirs);
+    }
+    with_dir(existing, &plugin_dir()?)
+}
+
+/// Before a Claude launch under `account_dir` (`None`: the default
+/// `~/.claude`) in `project`: Ok once that config dir has the plugin this
+/// build was released with, turned on there, installing or updating it first;
+/// else why not. Blocking (it may run the CLI); always Ok from source.
+pub fn ensure_for_launch(account_dir: Option<&Path>, project: Option<&Path>) -> Result<()> {
+    if !uses_published_plugin() {
+        return Ok(());
+    }
+    let (account_dir, claude_dir) = published::dirs_for(account_dir);
+    published::ensure_in(
+        &crate::claude_accounts::claude_binary(),
+        account_dir.as_deref(),
+        &claude_dir,
+        project,
+        version(),
+    )
 }
 
 const MARKETPLACE: &str = "workbench";
@@ -143,87 +193,89 @@ fn is_our_source(source: &Value) -> bool {
     github_repo(source).is_some_and(|repo| MARKETPLACE_REPOS.contains(&repo.as_str()))
 }
 
-/// Read-only: whether Claude Code's marketplace registry in `claude_dir` has
-/// this repo as `workbench`.
-fn has_our_marketplace(claude_dir: &Path) -> bool {
-    fs::read_to_string(claude_dir.join("plugins").join("known_marketplaces.json"))
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|known| known.get(MARKETPLACE)?.get("source").cloned())
-        .is_some_and(|source| is_our_source(&source))
-}
+/// How long a `claude plugin` call that changes something may take (it clones
+/// from GitHub) before it's killed, so a stalled network can't hold a fix.
+const CLI_DEADLINE: Duration = Duration::from_secs(60);
+/// How long one that only reads may take: a launch waits on it.
+const READ_DEADLINE: Duration = Duration::from_secs(10);
 
-fn run_claude(claude: &Path, account_dir: Option<&Path>, cwd: &Path, args: &[&str]) -> bool {
-    let mut cmd = crate::shell::command(claude);
-    cmd.args(args).current_dir(cwd).stdin(Stdio::null());
+/// Runs `claude <args>` under `account_dir`'s config, in `cwd` (else the temp
+/// dir: an account's folder may not exist yet, and no project's settings
+/// should apply), killed past `deadline`; its stdout when it succeeds.
+fn run_claude(
+    claude: &Path,
+    account_dir: Option<&Path>,
+    cwd: Option<&Path>,
+    args: &[&str],
+    deadline: Duration,
+) -> Option<String> {
+    let mut cmd = crate::shell::tool(claude);
+    cmd.args(args)
+        .current_dir(cwd.map_or_else(std::env::temp_dir, Path::to_path_buf));
     match account_dir {
         Some(dir) => cmd.env(crate::claude_accounts::CONFIG_DIR_ENV, dir),
         None => cmd.env_remove(crate::claude_accounts::CONFIG_DIR_ENV),
     };
-    match cmd.output() {
-        Ok(out) if out.status.success() => true,
+    let shown = args.join(" ");
+    match crate::shell::run_with_timeout(&mut cmd, deadline) {
+        Ok(out) if out.status.success() => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
         Ok(out) => {
             log::warn!(
-                "`claude {}` failed ({}): {}",
-                args.join(" "),
+                "`claude {shown}` failed ({}): {}",
                 out.status,
                 String::from_utf8_lossy(&out.stderr).trim()
             );
-            false
+            None
         }
         Err(e) => {
-            log::warn!("couldn't run `claude {}`: {e}", args.join(" "));
-            false
+            log::warn!("`claude {shown}`: {e}");
+            None
         }
     }
 }
 
-/// Uninstalls a marketplace install of the plugin and drops the marketplace,
-/// through Claude Code's CLI (it owns those files and every settings scope),
-/// only when the registry says the `workbench` marketplace is this repo.
-fn disable_marketplace_install_in(claude: &Path, account_dir: Option<&Path>, claude_dir: &Path) {
-    if !has_our_marketplace(claude_dir) {
-        return;
+/// From source, the `--settings` file that turns the published plugin off
+/// where it applies in `cwd` (the released Workbench on this machine put it
+/// there), so a launch runs the embedded copy alone. `None` when released, not
+/// installed, or the file couldn't be written. An organization's listing can't
+/// be turned off: there both run.
+pub fn dev_launch_settings(account_dir: Option<&Path>, cwd: Option<&Path>) -> Option<PathBuf> {
+    if uses_published_plugin() {
+        return None;
     }
-    let uninstalled = run_claude(
-        claude,
-        account_dir,
-        claude_dir,
-        &["plugin", "uninstall", MARKETPLACE_PLUGIN],
-    );
-    let removed = run_claude(
-        claude,
-        account_dir,
-        claude_dir,
-        &["plugin", "marketplace", "remove", MARKETPLACE],
-    );
-    if uninstalled || removed {
-        log::info!(
-            "removed the marketplace-installed workbench plugin from {}",
-            claude_dir.display()
-        );
+    let (_, claude_dir) = published::dirs_for(account_dir);
+    if !published::is_installed(&claude_dir, cwd) {
+        return None;
     }
+    let file = paths::workbench_config_dir()
+        .join("claude-plugin")
+        .join("dev-settings.json");
+    paths::atomic_write(&file, r#"{"enabledPlugins":{"workbench@workbench":false}}"#)
+        .map_err(|e| log::warn!("[claude_plugin] Failed to write {}: {e}", file.display()))
+        .ok()
+        .map(|()| file)
 }
 
-/// In the background, removes a marketplace install of the plugin (frozen at
-/// its version, colliding with the injected copy) from each of `dirs`, as
-/// [`crate::claude_accounts::config_dirs`] lists them.
-pub fn spawn_disable_marketplace_install(dirs: Vec<(Option<String>, PathBuf)>) {
-    std::thread::spawn(move || disable_marketplace_installs(dirs));
+/// In the background, brings each of `dirs` ([`crate::claude_accounts::config_dirs`]
+/// as it lists them) to the published plugin, so a first launch rarely waits
+/// on the CLI. Nothing from source.
+pub fn spawn_ensure_installed(dirs: Vec<(Option<String>, PathBuf)>) {
+    if !uses_published_plugin() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for (id, dir) in dirs {
+            let account_dir = id.is_some().then_some(dir.as_path());
+            if let Err(e) = ensure_for_launch(account_dir, None) {
+                log::warn!("[claude_plugin] {e:#}");
+            }
+        }
+    });
 }
 
 /// Startup entry point (desktop and standalone server): every saved account.
-pub fn disable_marketplace_install_at_startup() {
-    std::thread::spawn(
-        || disable_marketplace_installs(crate::claude_accounts::saved_config_dirs()),
-    );
-}
-
-fn disable_marketplace_installs(dirs: Vec<(Option<String>, PathBuf)>) {
-    let claude = crate::claude_accounts::claude_binary();
-    for (id, dir) in dirs {
-        disable_marketplace_install_in(&claude, id.is_some().then_some(dir.as_path()), &dir);
-    }
+pub fn ensure_installed_at_startup() {
+    spawn_ensure_installed(crate::claude_accounts::saved_config_dirs());
 }
 
 #[cfg(test)]
@@ -326,57 +378,10 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
-    fn removes_the_marketplace_install_with_the_cli_only_when_it_is_ours() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let log = tmp.path().join("argv.log");
-        let claude = tmp.path().join("claude");
-        fs::write(
-            &claude,
-            format!(
-                "#!/bin/sh\necho \"${{CLAUDE_CONFIG_DIR:-default}}|$*\" >> '{}'\n",
-                log.display()
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let registry = |name: &str, repo: &str| {
-            let dir = tmp.path().join(name);
-            fs::create_dir_all(dir.join("plugins")).unwrap();
-            let known = serde_json::json!({
-                "workbench": { "source": { "source": "github", "repo": repo } },
-                "other": { "source": { "source": "github", "repo": "someone/other" } }
-            });
-            fs::write(
-                dir.join("plugins").join("known_marketplaces.json"),
-                known.to_string(),
-            )
-            .unwrap();
-            dir
-        };
-        let default = registry("default", "datstarkey/workbench");
-        let account = registry("account", "Starkey-Digital/workbench");
-        let fork = registry("fork", "someone/workbench");
-        let empty = tmp.path().join("empty");
-
-        disable_marketplace_install_in(&claude, None, &default);
-        disable_marketplace_install_in(&claude, Some(&account), &account);
-        disable_marketplace_install_in(&claude, Some(&fork), &fork);
-        disable_marketplace_install_in(&claude, Some(&empty), &empty);
-
-        let a = account.display();
-        assert_eq!(
-            fs::read_to_string(&log).unwrap(),
-            format!(
-                "default|plugin uninstall workbench@workbench\n\
-                 default|plugin marketplace remove workbench\n\
-                 {a}|plugin uninstall workbench@workbench\n\
-                 {a}|plugin marketplace remove workbench\n"
-            )
-        );
+    fn a_build_from_source_uses_its_own_copy() {
+        assert_eq!(version(), DEV_VERSION);
+        assert!(!uses_published_plugin());
+        assert!(ensure_for_launch(None, None).is_ok());
     }
 }
