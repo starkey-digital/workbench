@@ -758,13 +758,16 @@ export const register: Register = (on) => {
 			return next(e);
 		}
 		if (link) {
-			// One request, inside the short bound an exit gets.
-			const bye = server.init('POST', server.takeOutbox());
+			// Inside the short bound an exit gets: what's queued, in bounded bodies, the last with the bye.
+			const bodies = server.takeOutbox().map((body) => server.init('POST', body));
+			const bye = bodies.pop();
 			server.open(null);
 			const left = Math.max(0, next.budget.remainingMs - 100);
 			await Promise.race([
 				(async () => {
 					await server.flush((u, i) => $.http.fetch(u, i));
+					for (const body of bodies)
+						await $.http.fetch(`${link.url}/mod/out`, body).catch(() => {});
 					await $.http.fetch(`${link.url}/mod/bye`, bye).catch(() => {});
 				})(),
 				$.clock.sleep(left)
