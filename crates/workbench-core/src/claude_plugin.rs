@@ -275,7 +275,7 @@ mod tests {
     fn writes_the_plugin_and_rewrites_a_stale_file() {
         let tmp = tempfile::tempdir().unwrap();
         ensure_in(tmp.path()).unwrap();
-        let module = tmp.path().join("hooks/register.ts");
+        let module = tmp.path().join("hooks/bridge.ts");
         assert!(fs::read_to_string(&module)
             .unwrap()
             .contains("WORKBENCH_HOOK_SOCKET"));
