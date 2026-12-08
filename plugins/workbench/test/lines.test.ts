@@ -4,6 +4,7 @@ import {
 	asksInTerminalOnly,
 	commandRowOutput,
 	feedbackDraftLine,
+	promptCacheLine,
 	queuedPrompt
 } from '../hooks/lines';
 
@@ -81,4 +82,19 @@ test('a prompt folded into a running turn reads as sent, in either frame', () =>
 		)
 	).toBe('look\n\nAttached files (read each with the Read tool):\n- /tmp/a.png');
 	expect(queuedPrompt('<system-reminder>\nSomething else\n</system-reminder>')).toBeUndefined();
+});
+
+test('the prompt cache is told with its lifetime in seconds, and no expiry once cold', () => {
+	expect(promptCacheLine({ isWarm: true, expiresAt: 1_000, ttl: '1h' })).toEqual({
+		type: 'workbench_prompt_cache',
+		ttl: 3600,
+		expiresAt: 1_000
+	});
+	expect(promptCacheLine({ isWarm: false, ttl: '5m' })).toEqual({
+		type: 'workbench_prompt_cache',
+		ttl: 300,
+		expiresAt: null
+	});
+	expect(promptCacheLine({ isWarm: true, expiresAt: 1_000, ttl: '30m' as '5m' })).toBeUndefined();
+	expect(promptCacheLine(undefined)).toBeUndefined();
 });
