@@ -26,7 +26,7 @@ import json, os, sys
 args = sys.argv[1:]
 sid = next(args[i + 1] for i, a in enumerate(args) if a in ("--session-id", "--resume"))
 keys = ["WORKBENCH_MOD_URL", "WORKBENCH_MOD_TOKEN", "WORKBENCH_PANE_ID",
-        "WORKBENCH_HOOK_SOCKET", "CLAUDE_CODE_PLUGIN_DIRS"]
+        "WORKBENCH_HOOK_SOCKET", "CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"]
 with open(os.path.join(os.environ["FAKE_CLAUDE_LINKS"], sid + ".json"), "w") as f:
     json.dump({k: os.environ.get(k) for k in keys}, f)
 for line in sys.stdin:
@@ -102,6 +102,10 @@ async fn a_terminal_token_reaches_only_its_own_session() {
         link["WORKBENCH_PANE_ID"],
         panes[0].as_str(),
         "its own pane, not the parent's"
+    );
+    assert_eq!(
+        link["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"], "1",
+        "the host moves sessions between accounts: no dialog may stop the chat"
     );
     let hook = link["WORKBENCH_HOOK_SOCKET"].as_str().unwrap_or_default();
     assert!(
