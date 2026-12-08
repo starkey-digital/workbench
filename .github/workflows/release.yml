@@ -424,22 +424,29 @@ jobs:
 
       # Organizations list the marketplace at the `release` branch in managed settings: the
       # newest release's plugin. Moved forward only (a re-run or an older patch release
-      # leaves it), never to a prerelease. The release is out by now, so a failure here
-      # only fails this step.
+      # leaves it), never to a prerelease. Two releases publishing at once race on it, so a
+      # rejected push fetches and compares again. The release is out by now, so a failure
+      # here only fails this step.
       - name: Move the release branch to this plugin
         continue-on-error: true
         run: |
           VERSION=${GITHUB_REF_NAME#v}
           case "$VERSION" in *-*) echo "Prerelease: release stays"; exit 0;; esac
-          OLD=$(git rev-parse -q --verify refs/remotes/origin/release || true)
-          if [ -n "$OLD" ]; then
-            CURRENT=$(git show "$OLD:plugins/workbench/.claude-plugin/plugin.json" | jq -r .version)
-            NEWEST=$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -n1)
-            if [ "$CURRENT" = "$VERSION" ] || [ "$NEWEST" != "$VERSION" ]; then
-              echo "release has ${CURRENT}; leaving it"; exit 0
+          for attempt in 1 2 3; do
+            git fetch -q origin '+refs/heads/release:refs/remotes/origin/release' || true
+            OLD=$(git rev-parse -q --verify refs/remotes/origin/release || true)
+            if [ -n "$OLD" ]; then
+              CURRENT=$(git show "$OLD:plugins/workbench/.claude-plugin/plugin.json" | jq -r .version)
+              NEWEST=$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -n1)
+              if [ "$CURRENT" = "$VERSION" ] || [ "$NEWEST" != "$VERSION" ]; then
+                echo "release has ${CURRENT}; leaving it"; exit 0
+              fi
             fi
-          fi
-          git push --force-with-lease="refs/heads/release:${OLD}" origin "refs/tags/plugin-v${VERSION}^{commit}:refs/heads/release"
+            git push --force-with-lease="refs/heads/release:${OLD}" origin \
+              "refs/tags/plugin-v${VERSION}^{commit}:refs/heads/release" && exit 0
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not move release to the ${VERSION} plugin"; exit 1
 
       # A PR that fixes a Sentry issue starts a line of its body with `Fixes WORKBENCH-X`,
       # which Kodiak's squash puts in the commit. Once the release is out, resolve every

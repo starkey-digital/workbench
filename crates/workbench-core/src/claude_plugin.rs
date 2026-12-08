@@ -12,11 +12,9 @@ mod published;
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::Value;
@@ -153,10 +151,10 @@ pub fn plugin_dirs_env() -> Option<OsString> {
 }
 
 /// Before a Claude launch under `account_dir` (`None`: the default
-/// `~/.claude`): Ok once that config dir has the plugin this build was
-/// released with, installing or updating it first; else why not. Blocking (it
-/// may run the CLI); always Ok from source.
-pub fn ensure_for_launch(account_dir: Option<&Path>) -> Result<()> {
+/// `~/.claude`) in `project`: Ok once that config dir has the plugin this
+/// build was released with, turned on there, installing or updating it first;
+/// else why not. Blocking (it may run the CLI); always Ok from source.
+pub fn ensure_for_launch(account_dir: Option<&Path>, project: Option<&Path>) -> Result<()> {
     if !uses_published_plugin() {
         return Ok(());
     }
@@ -165,6 +163,7 @@ pub fn ensure_for_launch(account_dir: Option<&Path>) -> Result<()> {
         &crate::claude_accounts::claude_binary(),
         account_dir.as_deref(),
         &claude_dir,
+        project,
         version(),
     )
 }
@@ -198,61 +197,30 @@ fn is_our_source(source: &Value) -> bool {
 /// it's killed, so a stalled network can't hold a launch.
 const CLI_DEADLINE: Duration = Duration::from_secs(60);
 
-fn run_claude(claude: &Path, account_dir: Option<&Path>, cwd: &Path, args: &[&str]) -> bool {
-    let mut cmd = crate::shell::command(claude);
-    cmd.args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+/// Runs `claude <args>` under `account_dir`'s config. From the temp dir: an
+/// account's folder may not exist yet, and no project's settings should apply.
+fn run_claude(claude: &Path, account_dir: Option<&Path>, args: &[&str]) -> bool {
+    let mut cmd = crate::shell::tool(claude);
+    cmd.args(args).current_dir(std::env::temp_dir());
     match account_dir {
         Some(dir) => cmd.env(crate::claude_accounts::CONFIG_DIR_ENV, dir),
         None => cmd.env_remove(crate::claude_accounts::CONFIG_DIR_ENV),
     };
     let shown = args.join(" ");
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(e) => {
-            log::warn!("couldn't run `claude {shown}`: {e}");
-            return false;
-        }
-    };
-    // Read on its own thread: a full pipe would stall the child.
-    let stderr = child.stderr.take().map(|mut pipe| {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = pipe.read_to_string(&mut text);
-            text
-        })
-    });
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() < CLI_DEADLINE => {
-                std::thread::sleep(Duration::from_millis(100))
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                log::warn!("`claude {shown}` took over {CLI_DEADLINE:?}; stopped it");
-                break None;
-            }
-            Err(e) => {
-                log::warn!("waiting on `claude {shown}`: {e}");
-                break None;
-            }
-        }
-    };
-    match status {
-        Some(status) if status.success() => true,
-        // Only once it exited: a killed CLI's child (git) may hold the pipe.
-        Some(status) => {
-            let stderr = stderr.and_then(|t| t.join().ok()).unwrap_or_default();
-            log::warn!("`claude {shown}` failed ({status}): {}", stderr.trim());
+    match crate::shell::run_with_timeout(&mut cmd, CLI_DEADLINE) {
+        Ok(out) if out.status.success() => true,
+        Ok(out) => {
+            log::warn!(
+                "`claude {shown}` failed ({}): {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
             false
         }
-        None => false,
+        Err(e) => {
+            log::warn!("`claude {shown}`: {e}");
+            false
+        }
     }
 }
 
@@ -280,7 +248,7 @@ pub fn spawn_ensure_installed(dirs: Vec<(Option<String>, PathBuf)>) {
     std::thread::spawn(move || {
         for (id, dir) in dirs {
             let account_dir = id.is_some().then_some(dir.as_path());
-            if let Err(e) = ensure_for_launch(account_dir) {
+            if let Err(e) = ensure_for_launch(account_dir, None) {
                 log::warn!("[claude_plugin] {e:#}");
             }
         }
@@ -396,6 +364,6 @@ mod tests {
     fn a_build_from_source_uses_its_own_copy() {
         assert_eq!(version(), DEV_VERSION);
         assert!(!uses_published_plugin());
-        assert!(ensure_for_launch(None).is_ok());
+        assert!(ensure_for_launch(None, None).is_ok());
     }
 }

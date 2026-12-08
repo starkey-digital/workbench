@@ -596,7 +596,10 @@ fn create(
         workbench_core::claude_accounts::config_dir(settings, body.claude_account_id.as_deref())?;
     // A released Workbench runs Claude only with the plugin it was released with.
     if body.claude_session.is_some() {
-        workbench_core::claude_plugin::ensure_for_launch(claude_config_dir.as_deref())?;
+        workbench_core::claude_plugin::ensure_for_launch(
+            claude_config_dir.as_deref(),
+            Some(std::path::Path::new(&cwd)),
+        )?;
     }
     // Resume whatever has a transcript, as a chat start does: a client can't
     // know whether its session ever got a message written.
