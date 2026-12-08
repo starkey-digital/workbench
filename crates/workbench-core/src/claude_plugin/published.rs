@@ -77,37 +77,59 @@ pub(super) fn is_installed(claude_dir: &Path) -> bool {
         })
 }
 
-/// One `workbench@workbench` row of `claude plugin list --json`.
-#[derive(Debug, Deserialize, PartialEq)]
+/// One row of `claude plugin list --json`.
+#[derive(Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
 struct Listed {
     id: String,
-    #[serde(default)]
     scope: String,
-    #[serde(default)]
     version: String,
-    #[serde(default)]
     enabled: bool,
+    /// A `project` or `local` install's folder.
+    project_path: Option<PathBuf>,
+    /// Why Claude Code couldn't load it (kept loose: an unexpected shape
+    /// mustn't fail the whole list).
+    errors: Value,
+}
+
+/// The installs of the plugin that apply to a launch in `project`: the
+/// organization's and the person's everywhere, a folder's only in that folder.
+fn applicable(all: Vec<Listed>, project: Option<&Path>) -> Vec<Listed> {
+    all.into_iter()
+        .filter(|p| p.id == MARKETPLACE_PLUGIN)
+        .filter(|p| match p.scope.as_str() {
+            "managed" | "user" => true,
+            "project" | "local" => match (project, &p.project_path) {
+                (Some(here), Some(there)) => crate::claude_plugins::same_dir(here, there),
+                _ => false,
+            },
+            _ => false,
+        })
+        .collect()
 }
 
 /// Claude Code's own view of the plugin for a launch in `project`, with the
 /// settings that apply there already weighed; `None` when the CLI can't say.
 fn listed(claude: &Path, account_dir: Option<&Path>, project: Option<&Path>) -> Option<Vec<Listed>> {
     let out = run_claude(claude, account_dir, project, &["plugin", "list", "--json"])?;
-    let all: Vec<Listed> = serde_json::from_str(&out).ok()?;
-    Some(all.into_iter().filter(|p| p.id == MARKETPLACE_PLUGIN).collect())
+    Some(applicable(serde_json::from_str(&out).ok()?, project))
 }
 
-/// The CLI lists a `workbench` marketplace the account didn't declare: an
-/// organization's managed settings did, even before Claude fetched it.
+/// An organization's managed settings declare the `workbench` marketplace,
+/// maybe not fetched yet: the CLI lists it from this repo, but the account
+/// neither declared it nor has it pinned to a release tag, as Workbench's own
+/// `marketplace add` leaves it.
 fn org_declared(claude: &Path, account_dir: Option<&Path>, claude_dir: &Path) -> bool {
-    if declared_by_account(claude_dir) {
+    let pinned = matches!(marketplace(claude_dir), Marketplace::Ours(Some(r)) if r.starts_with("plugin-v"));
+    if pinned || declared_by_account(claude_dir) {
         return false;
     }
     run_claude(claude, account_dir, None, &["plugin", "marketplace", "list", "--json"])
         .and_then(|out| serde_json::from_str::<Vec<Value>>(&out).ok())
         .is_some_and(|all| {
-            all.iter()
-                .any(|m| m.get("name").and_then(Value::as_str) == Some(MARKETPLACE))
+            all.iter().any(|m| {
+                m.get("name").and_then(Value::as_str) == Some(MARKETPLACE) && is_our_source(m)
+            })
         })
 }
 
@@ -137,19 +159,36 @@ enum Verdict {
     Wrong(String),
 }
 
-/// Whether a launch can go ahead with what `claude plugin list` shows: an
-/// enabled install at `want`, the organization's (`managed`) when it has one.
+/// Scopes from the one that wins down, as Claude Code loads them.
+const PRECEDENCE: [&str; 4] = ["managed", "local", "project", "user"];
+
+/// Whether a launch can go ahead with the installs that apply to it: the
+/// enabled one that wins loads, and must be `want` without load errors.
 fn verdict(listed: &[Listed], want: &str) -> Verdict {
-    let on: Vec<&Listed> = listed.iter().filter(|p| p.enabled).collect();
-    if !listed.is_empty() && on.is_empty() {
+    let rank = |p: &&Listed| {
+        PRECEDENCE
+            .iter()
+            .position(|s| *s == p.scope)
+            .unwrap_or(PRECEDENCE.len())
+    };
+    let errors = |p: &Listed| p.errors.as_array().cloned().unwrap_or_default();
+    let loads = listed.iter().filter(|p| p.enabled).min_by_key(rank);
+    if loads.is_none() && !listed.is_empty() {
         return Verdict::TurnedOff;
     }
-    let managed: Vec<&Listed> = on.iter().copied().filter(|p| p.scope == "managed").collect();
-    let deciding = if managed.is_empty() { on } else { managed };
-    if deciding.iter().any(|p| p.version == want) {
+    if loads.is_some_and(|p| p.version == want && errors(p).is_empty()) {
         return Verdict::Ready;
     }
-    Verdict::Wrong(match deciding.first() {
+    Verdict::Wrong(match loads {
+        Some(p) if !errors(p).is_empty() => format!(
+            "Claude Code couldn't load its Workbench plugin ({}): {}",
+            p.version,
+            errors(p)
+                .iter()
+                .map(|e| e.as_str().map_or_else(|| e.to_string(), String::from))
+                .collect::<Vec<_>>()
+                .join("; ")
+        ),
         None => format!(
             "Claude Code's Workbench plugin isn't installed, and installing it failed \
              (`claude plugin install {MARKETPLACE_PLUGIN}`). This Workbench needs version {want}."
@@ -168,38 +207,43 @@ fn verdict(listed: &[Listed], want: &str) -> Verdict {
 }
 
 /// Installs or updates the plugin in `claude_dir` through the CLI, as far as
-/// it can; the caller asks the CLI again for the result.
+/// it can; the caller asks the CLI again for the result. A reason the person
+/// must act on, when it can't.
 fn bring_to(
     claude: &Path,
     account_dir: Option<&Path>,
     claude_dir: &Path,
     listed: &[Listed],
     want: &str,
-) {
+) -> Option<String> {
     let run = |args: &[&str]| run_claude(claude, account_dir, None, args).is_some();
     let has = |scope: &str| listed.iter().any(|p| p.scope == scope);
-    // The organization's listing names its own source: refresh it, never re-point it.
+    let pinned = Marketplace::Ours(Some(tag(want)));
+    let cached = marketplace(claude_dir);
+    if cached == Marketplace::Foreign {
+        return Some(format!(
+            "Another Claude Code marketplace is named \"{MARKETPLACE}\" in {}, so the \
+             Workbench plugin can't be installed. Remove it with \
+             `claude plugin marketplace remove {MARKETPLACE}`.",
+            claude_dir.display()
+        ));
+    }
+    // The organization's listing names its own source: refresh it, never
+    // re-point it, and never put a person's copy in place of its install.
     if has("managed") || org_declared(claude, account_dir, claude_dir) {
         run(&["plugin", "marketplace", "update", MARKETPLACE]);
         if has("managed") {
             run(&["plugin", "update", MARKETPLACE_PLUGIN, "--scope", "managed"]);
-        } else if has("user") {
-            run(&["plugin", "update", MARKETPLACE_PLUGIN, "--scope", "user"]);
-        } else {
-            run(&["plugin", "install", MARKETPLACE_PLUGIN, "--scope", "user"]);
+            return None;
         }
-        return;
+        return Some(
+            "Your organization provides the Workbench plugin, but Claude Code hasn't \
+             installed it yet: run `claude` once in a terminal, then try again."
+                .into(),
+        );
     }
     let source = format!("{REPO}#{}", tag(want));
-    let pinned = Marketplace::Ours(Some(tag(want)));
-    match marketplace(claude_dir) {
-        Marketplace::Foreign => {
-            log::warn!(
-                "[claude_plugin] another marketplace is named {MARKETPLACE} in {}",
-                claude_dir.display()
-            );
-            return;
-        }
+    match cached {
         at if at == pinned => {}
         // `add` re-points a marketplace of that name in place, keeping its
         // installs; `remove` would uninstall them. Not re-pointed: leave the
@@ -209,7 +253,7 @@ fn bring_to(
                 || marketplace(claude_dir) != pinned
             {
                 log::warn!("[claude_plugin] couldn't point {MARKETPLACE} at {source}");
-                return;
+                return None;
             }
         }
     }
@@ -218,6 +262,7 @@ fn bring_to(
     } else {
         run(&["plugin", "install", MARKETPLACE_PLUGIN, "--scope", "user"]);
     }
+    None
 }
 
 /// One fix at a time: two launches at once would run the CLI on one registry.
@@ -256,9 +301,10 @@ pub(super) fn ensure_in(
     }
     let _fixing = FIXING.lock().unwrap_or_else(|e| e.into_inner());
     let now = ask()?;
-    if let Verdict::Wrong(_) = verdict(&now, want) {
-        bring_to(claude, account_dir, claude_dir, &now, want);
-    }
+    let blocked = match verdict(&now, want) {
+        Verdict::Wrong(_) => bring_to(claude, account_dir, claude_dir, &now, want),
+        _ => None,
+    };
     match verdict(&ask()?, want) {
         Verdict::Ready => {
             log::info!(
@@ -268,13 +314,7 @@ pub(super) fn ensure_in(
             Ok(())
         }
         Verdict::TurnedOff => Err(turned_off()),
-        Verdict::Wrong(_) if marketplace(claude_dir) == Marketplace::Foreign => bail!(
-            "Another Claude Code marketplace is named \"{MARKETPLACE}\" in {}, so the \
-             Workbench plugin can't be installed. Remove it with \
-             `claude plugin marketplace remove {MARKETPLACE}`.",
-            claude_dir.display()
-        ),
-        Verdict::Wrong(why) => bail!(why),
+        Verdict::Wrong(why) => bail!(blocked.unwrap_or(why)),
     }
 }
 
@@ -297,6 +337,7 @@ mod tests {
             scope: scope.into(),
             version: version.into(),
             enabled,
+            ..Listed::default()
         }
     }
 
@@ -355,10 +396,44 @@ mod tests {
         assert!(wrong(&[], "0.70.0").contains("isn't installed"));
         assert!(wrong(&[row("user", "0.71.0", true)], "0.70.0").contains("Update Workbench"));
         assert!(wrong(&[row("user", "0.9.0", true)], "0.70.0").contains("updating it failed"));
-        // The organization's loads, whatever the person installed.
+        // The organization's loads, whatever the person installed; a folder's
+        // over the person's.
         let both = [row("user", "0.70.0", true), row("managed", "0.69.0", true)];
         assert!(matches!(verdict(&both, "0.70.0"), Verdict::Wrong(_)));
         assert_eq!(verdict(&both, "0.69.0"), Verdict::Ready);
+        let here = [row("user", "0.70.0", true), row("local", "0.69.0", true)];
+        assert_eq!(verdict(&here, "0.69.0"), Verdict::Ready);
+        // Turned off where it would win: the next one loads.
+        let off = [row("user", "0.70.0", true), row("local", "0.69.0", false)];
+        assert_eq!(verdict(&off, "0.70.0"), Verdict::Ready);
+        // An install Claude Code couldn't load doesn't count.
+        let broken = Listed {
+            errors: json!(["plugin.json is missing"]),
+            ..row("user", "0.70.0", true)
+        };
+        assert!(wrong(&[broken], "0.70.0").contains("plugin.json is missing"));
+    }
+
+    #[test]
+    fn only_this_folders_installs_apply() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (here, there) = (tmp.path().join("here"), tmp.path().join("there"));
+        fs::create_dir_all(&here).unwrap();
+        let rows = json!([
+            { "id": "workbench@workbench", "scope": "user", "version": "0.70.0", "enabled": true },
+            { "id": "workbench@workbench", "scope": "local", "version": "0.71.0", "enabled": true,
+              "projectPath": here },
+            { "id": "workbench@workbench", "scope": "local", "version": "0.72.0", "enabled": false,
+              "projectPath": there },
+            { "id": "workbench@inline", "scope": "session", "version": "0.0.0-dev", "enabled": true },
+            { "id": "other@x", "scope": "user", "version": "1.0.0", "enabled": true, "errors": "?" }
+        ]);
+        let versions = |project: Option<&Path>| -> Vec<String> {
+            let all: Vec<Listed> = serde_json::from_value(rows.clone()).unwrap();
+            applicable(all, project).into_iter().map(|p| p.version).collect()
+        };
+        assert_eq!(versions(Some(here.as_path())), ["0.70.0", "0.71.0"]);
+        assert_eq!(versions(None), ["0.70.0"]);
     }
 
     #[test]
@@ -392,7 +467,7 @@ case "$*" in
     mkdir -p "$d/plugins"
     printf '{"workbench":{"source":{"source":"github","repo":"starkey-digital/workbench","ref":"%s"}}}' "${4#*#}" > "$d/plugins/known_marketplaces.json"
     echo '{"extraKnownMarketplaces":{"workbench":{}}}' > "$d/settings.json"
-    echo '[{"name":"workbench"}]' > "$d/mlist.json";;
+    echo '[{"name":"workbench","source":"github","repo":"starkey-digital/workbench"}]' > "$d/mlist.json";;
   'plugin install '*|'plugin update '*) echo 'INSTALLS' > "$d/list.json";;
 esac
 "#;
@@ -481,19 +556,30 @@ esac
 
     #[cfg(unix)]
     #[test]
-    fn installs_from_an_organizations_listing_not_yet_fetched() {
+    fn leaves_an_organizations_listing_not_yet_fetched_to_claude_code() {
         let tmp = tempfile::tempdir().unwrap();
         let claude = fake_claude(tmp.path(), USER_0_70);
         let dir = account(tmp.path());
         // Declared by managed settings: the CLI lists it, the account doesn't.
-        fs::write(dir.join("mlist.json"), r#"[{"name":"workbench"}]"#).unwrap();
+        fs::write(
+            dir.join("mlist.json"),
+            r#"[{"name":"workbench","source":"github","repo":"starkey-digital/workbench"}]"#,
+        )
+        .unwrap();
 
+        let err = ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.70.0").unwrap_err();
+        assert!(err.to_string().contains("run `claude` once"), "{err}");
+        assert_eq!(calls(&dir), "plugin marketplace update workbench\n");
+
+        // Another repo's marketplace of that name is not the organization's.
+        fs::write(
+            dir.join("mlist.json"),
+            r#"[{"name":"workbench","source":"github","repo":"someone/workbench"}]"#,
+        )
+        .unwrap();
+        fs::remove_file(dir.join("argv.log")).unwrap();
         ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.70.0").unwrap();
-        assert_eq!(
-            calls(&dir),
-            "plugin marketplace update workbench\n\
-             plugin install workbench@workbench --scope user\n"
-        );
+        assert!(calls(&dir).starts_with("plugin marketplace add"), "{}", calls(&dir));
     }
 
     #[cfg(unix)]

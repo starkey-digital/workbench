@@ -234,7 +234,7 @@ fn stderr_line(stderr: &[u8]) -> Option<String> {
 }
 
 /// The CLI reports the folder it ran in resolved (`/private/tmp`, not `/tmp`).
-fn same_dir(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_dir(a: &Path, b: &Path) -> bool {
     a == b
         || match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
             (Ok(a), Ok(b)) => a == b,
