@@ -4,7 +4,9 @@ import {
 	asksInTerminalOnly,
 	commandRowOutput,
 	feedbackDraftLine,
-	promptCacheLine
+	promptCacheLine,
+	queuedPrompt,
+	withoutAttachments
 } from '../hooks/lines';
 
 test("where no classic hook reaches the mod, a person's ask shows as the terminal's", () => {
@@ -67,6 +69,29 @@ test('its name row, an empty output and mismatched tags give nothing', () => {
 	expect(commandRowOutput('<command-name>/goal</command-name>')).toBeUndefined();
 	expect(commandRowOutput('<local-command-stdout></local-command-stdout>')).toBeUndefined();
 	expect(commandRowOutput('<local-command-stdout>x</local-command-stderr>')).toBeUndefined();
+});
+
+test('a prompt folded into a running turn reads as sent, in either frame', () => {
+	expect(
+		queuedPrompt(
+			'<system-reminder>\nThe user sent a new message while you were working:\nalso the logs\n\nThis is how Claude Code surfaces messages the user sends mid-turn. Address the message above as you continue this turn.\n</system-reminder>'
+		)
+	).toBe('also the logs');
+	expect(
+		queuedPrompt(
+			'The user sent a new message while you were working:\nlook\n\nAttached files (read each with the Read tool):\n- /tmp/a.png\n\nIMPORTANT: After completing your current task, you MUST address it.'
+		)
+	).toBe('look\n\nAttached files (read each with the Read tool):\n- /tmp/a.png');
+	expect(queuedPrompt('<system-reminder>\nSomething else\n</system-reminder>')).toBeUndefined();
+	// An older plugin's end marker means nothing inside the CLI's reminder.
+	expect(
+		queuedPrompt(
+			'<system-reminder>\nThe user sent a new message while you were working:\nFix this.\n\nIMPORTANT: keep the API stable\n\nThis is how Claude Code surfaces messages the user sends mid-turn.\n</system-reminder>'
+		)
+	).toBe('Fix this.\n\nIMPORTANT: keep the API stable');
+	expect(
+		withoutAttachments('look\n\nAttached files (read each with the Read tool):\n- /tmp/a.png')
+	).toBe('look');
 });
 
 test('the prompt cache is told with its lifetime in seconds, and no expiry once cold', () => {
