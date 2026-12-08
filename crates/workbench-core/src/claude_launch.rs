@@ -73,17 +73,6 @@ pub fn startup_command(
     }
 }
 
-/// `path` as one shell word: quoted, but on Windows (cmd.exe keeps single
-/// quotes) only a path that needs no quoting, else `None`.
-fn path_arg(path: &Path) -> Option<String> {
-    let path = path.to_str()?;
-    if !cfg!(windows) {
-        return Some(launch_prompt::shell_quote(path));
-    }
-    let plain = |c: char| c.is_ascii_alphanumeric() || r"\/:._-".contains(c);
-    path.chars().all(plain).then(|| path.to_string())
-}
-
 /// srt wraps Claude when enabled; its Windows support is alpha, so never there.
 fn sandboxed(settings: &WorkbenchSettings) -> bool {
     settings.sandbox_runtime_enabled && !cfg!(windows)
@@ -142,7 +131,11 @@ fn terminal_command_with(
         Ok(bin) if !bin.is_empty() => cmd.push_str(&launch_prompt::shell_quote(&bin)),
         _ => cmd.push_str("claude"),
     }
-    if let Some(arg) = extra_settings.and_then(path_arg) {
+    // Quoted as a prompt is (double quotes on Windows, which both its shells honour).
+    if let Some(arg) = extra_settings
+        .and_then(Path::to_str)
+        .and_then(launch_prompt::arg)
+    {
         cmd.push_str(" --settings ");
         cmd.push_str(&arg);
     }

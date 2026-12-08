@@ -773,9 +773,6 @@ impl AgentManager {
         if self.own_terminal(session).is_none() {
             bail!("{what} in this session's own terminal.");
         }
-        if idle_only {
-            session.idle_meta()?;
-        }
         let req = session.relaunch();
         let (resume_at, permission_mode) = plan(&req.launch)?;
         let Launch::Claude {
@@ -800,6 +797,10 @@ impl AgentManager {
             account_dir,
             Some(std::path::Path::new(&req.cwd)),
         )?;
+        // After the check, which can take a while: a turn may have started meanwhile.
+        if idle_only {
+            session.idle_meta()?;
+        }
         if to.is_some() {
             // Picks resolved against the old login's models may not exist on the new one.
             forget_picks(&self.model_picks, &self.effort_picks, &session_id);
