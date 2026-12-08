@@ -237,7 +237,9 @@ export async function poll(fetch: Fetch): Promise<Line[]> {
 	if (!link || hello.needed) return [];
 	const res = await within(
 		POLL_MS,
-		fetch(`${link.url}/mod/in?${sessionQuery()}&ack=${inSeq}`, init('GET')).catch(() => null)
+		fetch(`${link.url}/mod/in?${sessionQuery()}&ack=${inSeq}&epoch=${epoch}`, init('GET')).catch(
+			() => null
+		)
 	);
 	if (res?.status === 404) hello.needed = true;
 	if (!res?.ok) return [];
@@ -276,7 +278,7 @@ function withdraw(fetch: Fetch, requestId: string, inTerminal = false) {
 	];
 	void within(
 		POST_MS,
-		fetch(`${link.url}/mod/out`, init('POST', { sessionId: link.sessionId, lines }))
+		fetch(`${link.url}/mod/out`, init('POST', { sessionId: link.sessionId, epoch, lines }))
 	).catch(() => {});
 }
 

@@ -902,12 +902,23 @@ impl AgentManager {
     }
 
     /// The mod session `session_id` attached with `token`, or else the one the
-    /// token attached under any id (`/clear` re-keyed it).
-    pub fn mod_session(&self, token: &str, session_id: &str) -> Option<Arc<AgentSession>> {
+    /// token attached under any id (`/clear` re-keyed it), only for that link's
+    /// own plugin worker (`epoch`): a `claude` a hook runs in the terminal holds
+    /// its token, and its own session must not reach the chat.
+    pub fn mod_session(
+        &self,
+        token: &str,
+        session_id: &str,
+        epoch: Option<&str>,
+    ) -> Option<Arc<AgentSession>> {
         let owned = |s: &Arc<AgentSession>| s.mod_link().is_some_and(|l| l.has_token(token));
-        self.get(session_id)
-            .filter(owned)
-            .or_else(|| lock(&self.inner).values().find(|s| owned(s)).cloned())
+        if let Some(session) = self.get(session_id).filter(owned) {
+            return Some(session);
+        }
+        // Collected first: a fold holds the link's lock while it re-keys under
+        // the registry's.
+        let held: Vec<_> = lock(&self.inner).values().filter(|s| owned(s)).cloned().collect();
+        held.into_iter().find(|s| s.mod_link().is_some_and(|l| l.is_worker(epoch)))
     }
 
     /// Fold lines a terminal's plugin posted into its session; numbered from
