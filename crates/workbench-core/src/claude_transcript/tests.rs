@@ -726,7 +726,11 @@ fn mid_turn_prompts_are_shown() {
     t.apply(&json!({"type":"attachment","uuid":"q1","attachment":{
         "type":"queued_command","prompt":"also check windows ","commandMode":"prompt","timestamp":"t"}}));
     t.apply(&json!({"type":"attachment","uuid":"q2","attachment":{"type":"file","prompt":"x"}}));
-    assert_eq!(user_texts(&t), vec!["also check windows"]);
+    // A chat's, which the plugin sent into the turn with its files listed.
+    t.apply(&json!({"type":"attachment","uuid":"q3","attachment":{
+        "type":"queued_command","commandMode":"prompt","timestamp":"t",
+        "prompt":"look at @/tmp/a.png\n\nAttached files (read each with the Read tool):\n- /tmp/a.png"}}));
+    assert_eq!(user_texts(&t), vec!["also check windows", "look at @/tmp/a.png"]);
 }
 
 #[test]

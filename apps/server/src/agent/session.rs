@@ -445,8 +445,12 @@ impl AgentSession {
     /// The plugin's usage has no `cache_creation` split, so a terminal's
     /// session reads the cache's lifetime from its transcript file each time
     /// a turn ends (its rows are written by then); the CLI may change it.
-    /// False when the file names none yet.
+    /// False when the file names none yet. Not needed once the plugin
+    /// reports the CLI's own cache state (Claude Code 2.1.339+).
     pub(super) fn learn_cache_ttl(&self) -> bool {
+        if matches!(&*lock(&self.driver), Driver::Claude(t) if t.cache_reported()) {
+            return true;
+        }
         let Some(ttl) = self
             .history_path()
             .and_then(|p| workbench_core::claude_transcript::written_cache_ttl(&p))

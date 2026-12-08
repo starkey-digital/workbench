@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { PendingAsks } from '../hooks/asks';
-import { attachedFiles, effortFor, midTurn, raisesEffort, withAttachments } from '../hooks/lines';
+import { attachedFiles, effortFor, raisesEffort, withAttachments } from '../hooks/lines';
 
 test('identical calls asked in parallel are each found, oldest first', () => {
 	const asks = new PendingAsks();
@@ -44,7 +44,6 @@ test('only the files the server attached are listed', () => {
 		`${text}\n\nAttached files (read each with the Read tool):\n- /tmp/a.png`
 	);
 	expect(withAttachments('see @workbench/ui', [])).toBe('see @workbench/ui');
-	expect(midTurn('hi @scope/pkg', [])).not.toContain('Attached files');
 });
 
 test('without a list from the server every mention counts, as before', () => {
