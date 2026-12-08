@@ -96,6 +96,19 @@ const isDelta = (line: Line) =>
 	line.type === 'stream_event' &&
 	(line.event as { type?: unknown } | undefined)?.type === 'content_block_delta';
 
+/**
+ * Lines that stand until replaced (other mods' status lines and views): said
+ * again after every hello that loaded the session afresh, whose state starts
+ * without them, and after the first, which lines from before it missed.
+ */
+const standing = new Map<string, Line>();
+
+/** Keeps `line` standing under `key`; `undefined` stops it. */
+export function stand(key: string, line: Line | undefined) {
+	if (line) standing.set(key, line);
+	else standing.delete(key);
+}
+
 // Queued, then posted in order (see the top).
 export function emit(...lines: Line[]) {
 	if (!link) return;
@@ -216,6 +229,7 @@ export async function attach(fetch: Fetch, again: boolean, after?: After): Promi
 	// counts from the newest this worker (or the one before it) acknowledged.
 	inSeq = reply.loaded ? reply.inSeq : Math.max(inSeq, reply.inSeq);
 	if (again && reply.loaded) outbox = outbox.filter((e) => e.seq > queued || !inHistory(e.line));
+	if (reply.loaded) emit(...standing.values());
 	return true;
 }
 

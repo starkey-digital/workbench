@@ -4,7 +4,7 @@
 // keeps their history. Status and toasts reach this mod from any other in its
 // tier or below; a band or pane only where this mod's hook sits above the one
 // drawing it (the organization's tier, or loaded first).
-import type { Register } from 'claude-code';
+import type { EngineInterface, Register } from 'claude-code';
 import * as server from './link';
 import type { Line } from './lines';
 
@@ -13,14 +13,18 @@ export const TOAST_ROW = 'workbench.toast';
 const MAX_TEXT = 500;
 /** The same toast from the same mod again this soon is one toast. */
 const TOAST_REPEAT_MS = 5_000;
-/** A view redrawn faster than this is sent at this pace, its latest drawing last. */
-const VIEW_EVERY_MS = 500;
+/** A keyed toast (one a mod updates in place) is stored once it stops changing for this long. */
+const KEYED_SETTLE_MS = 3_000;
+/** How long storing a toast may hold up the mod that showed it. */
+const STORE_MS = 2_000;
+/** A status or view changed faster than this is sent at this pace, its latest last. */
+const SEND_EVERY_MS = 500;
 
 const lastToast = new Map<string, number>();
-const sentView = new Map<string, string>();
-const viewSentAt = new Map<string, number>();
-const viewPending = new Map<string, Line>();
-const paneTitles = new Map<string, string>();
+const keyed = new Map<string, { plugin: string; text: string; version: number }>();
+const sent = new Map<string, string>();
+const sentAt = new Map<string, number>();
+const pending = new Map<string, Line>();
 /** Open pane ids by mod, to close them in the chat when they close. */
 const openPanes = new Map<string, Set<string>>();
 
@@ -44,78 +48,112 @@ export function drawsSomething(tree: unknown): boolean {
 	return Array.isArray(children) ? children.some((c) => c !== null && c !== '') : true;
 }
 
-/** Sends a view's line unless it's what was sent last; `false` when it should wait. */
-function sendView(key: string, line: Line, now: number): boolean {
-	const body = JSON.stringify(line.tree ?? null);
-	if (sentView.get(key) === body && !viewPending.has(key)) return true;
-	if (now - (viewSentAt.get(key) ?? 0) < VIEW_EVERY_MS) {
-		viewPending.set(key, line);
+/**
+ * Sends `line` for `key` unless it's what was sent last, at most once per
+ * `SEND_EVERY_MS`; `false` when it waits for `flush`. A cleared one (`gone`)
+ * stops standing, so a later hello doesn't say it again.
+ */
+export function send(key: string, line: Line, gone: boolean, now: number): boolean {
+	const body = JSON.stringify(line);
+	if (sent.get(key) === body && !pending.has(key)) return true;
+	if (now - (sentAt.get(key) ?? 0) < SEND_EVERY_MS) {
+		pending.set(key, line);
 		return false;
 	}
-	viewPending.delete(key);
-	sentView.set(key, body);
-	viewSentAt.set(key, now);
+	pending.delete(key);
+	sent.set(key, body);
+	sentAt.set(key, now);
+	server.stand(key, gone ? undefined : line);
 	server.emit(line);
 	return true;
 }
 
-function flushView(key: string) {
-	const line = viewPending.get(key);
-	if (line) sendView(key, line, Date.now());
+function flush(key: string) {
+	const line = pending.get(key);
+	if (line) send(key, line, line.tree === null || line.text === null, Date.now());
+}
+
+/** Stores a toast as a session row and shows it in the chat, bounded. */
+async function store($: EngineInterface, plugin: string, text: string) {
+	const stored = await server.within(
+		STORE_MS,
+		$.session
+			.append({
+				message: {
+					type: 'system',
+					name: 'workbench.toast',
+					content: [{ type: 'text', text: `${plugin}: ${text}` }],
+					data: { plugin, text }
+				}
+			})
+			.catch(() => undefined)
+	);
+	if (stored?.uuid) server.emit(toastLine(stored.uuid, plugin, text));
+}
+
+/** Stores a keyed toast's latest text if nothing changed it since `version`. */
+async function settle($: EngineInterface, key: string, version?: number) {
+	const last = keyed.get(key);
+	if (!last || (version !== undefined && last.version !== version)) return;
+	keyed.delete(key);
+	await store($, last.plugin, last.text);
 }
 
 export const register: Register = (on) => {
 	on('ui.toast', async ($, e, next) => {
+		const result = await next(e);
 		const plugin = next.origin.plugin;
-		const text = e.text.trim();
-		if (plugin === SELF || e.isRemoval || !text || !server.current()) return next(e);
+		if (plugin === SELF || !server.current()) return result;
+		const text = clip(e.text.trim());
+		if (e.key !== undefined) {
+			// Updated in place (progress): one row, its last text.
+			const key = `${plugin}\n${e.key}`;
+			if (e.isRemoval) await settle($, key);
+			else if (text) {
+				const version = (keyed.get(key)?.version ?? 0) + 1;
+				keyed.set(key, { plugin, text, version });
+				$.clock.after(KEYED_SETTLE_MS, () => void settle($, key, version));
+			}
+			return result;
+		}
+		if (e.isRemoval || !text) return result;
 		const key = `${plugin}\n${text}`;
 		const now = Date.now();
-		if (now - (lastToast.get(key) ?? 0) >= TOAST_REPEAT_MS) {
-			lastToast.set(key, now);
-			const shown = clip(text);
-			// A notice the model never reads, kept in the session file.
-			const stored = await $.session
-				.append({
-					message: {
-						type: 'system',
-						name: 'workbench.toast',
-						content: [{ type: 'text', text: `${plugin}: ${shown}` }],
-						data: { plugin, text: shown }
-					}
-				})
-				.catch(() => undefined);
-			if (stored?.uuid) server.emit(toastLine(stored.uuid, plugin, shown));
-		}
-		return next(e);
+		if (now - (lastToast.get(key) ?? 0) < TOAST_REPEAT_MS) return result;
+		lastToast.set(key, now);
+		await store($, plugin, text);
+		return result;
 	});
+
+	// The terminal shows the toast itself; its stored row is the chat's alone.
+	on('ui.render', { plugin: SELF, component: 'toast' }, () => ({ type: 'Box' }));
 
 	on('ui.status', ($, e, next) => {
 		const plugin = next.origin.plugin;
-		if (plugin !== SELF)
-			server.emit({
-				type: 'workbench_mod_status',
-				plugin,
-				text: e.text === undefined ? null : clip(e.text)
-			});
+		if (plugin === SELF) return next(e);
+		const key = `status\n${plugin}`;
+		const text = e.text === undefined ? null : clip(e.text);
+		const line = { type: 'workbench_mod_status', plugin, text };
+		if (!send(key, line, text === null, Date.now())) $.clock.after(SEND_EVERY_MS, () => flush(key));
 		return next(e);
-	});
-
-	on('ui.open', async ($, e, next) => {
-		const result = await next(e);
-		const plugin = next.origin.plugin;
-		if (plugin !== SELF && e.title) paneTitles.set(`${plugin}\n${e.id}`, e.title);
-		return result;
 	});
 
 	on('ui.close', async ($, e, next) => {
 		const result = await next(e);
-		for (const [plugin, ids] of openPanes) {
-			if (!ids.delete(e.id)) continue;
+		// Ids are their opener's: the closing mod's own, else the one mod holding it.
+		const holders = [...openPanes].filter(([, ids]) => ids.has(e.id)).map(([p]) => p);
+		const plugin = holders.includes(next.origin.plugin)
+			? next.origin.plugin
+			: holders.length === 1
+				? holders[0]
+				: undefined;
+		if (plugin) {
+			openPanes.get(plugin)?.delete(e.id);
 			const key = `pane\n${plugin}\n${e.id}`;
-			viewPending.delete(key);
-			sentView.delete(key);
-			server.emit({ type: 'workbench_mod_view', plugin, view: 'pane', id: e.id, tree: null });
+			pending.delete(key);
+			sentAt.delete(key);
+			const line = { type: 'workbench_mod_view', plugin, view: 'pane', id: e.id, tree: null };
+			send(key, line, true, Date.now());
 		}
 		return result;
 	});
@@ -123,22 +161,19 @@ export const register: Register = (on) => {
 	on('ui.render', { component: 'AbovePrompt', plugin: '*' }, async ($, e, next) => {
 		const tree = await next(e);
 		const plugin = e.plugin;
-		if (!plugin || plugin === SELF || !server.current()) return tree;
+		if (!plugin || plugin === SELF) return tree;
 		const key = `band\n${plugin}`;
-		const line = {
-			type: 'workbench_mod_view',
-			plugin,
-			view: 'band',
-			tree: drawsSomething(tree) ? tree : null
-		};
-		if (!sendView(key, line, Date.now())) $.clock.after(VIEW_EVERY_MS, () => flushView(key));
+		const shown = drawsSomething(tree) ? tree : null;
+		const line = { type: 'workbench_mod_view', plugin, view: 'band', tree: shown };
+		if (!send(key, line, shown === null, Date.now()))
+			$.clock.after(SEND_EVERY_MS, () => flush(key));
 		return tree;
 	});
 
 	on('ui.render', { component: 'Pane', plugin: '*' }, async ($, e, next) => {
 		const tree = await next(e);
 		const plugin = e.plugin;
-		if (!plugin || plugin === SELF || !server.current()) return tree;
+		if (!plugin || plugin === SELF) return tree;
 		const ids = openPanes.get(plugin) ?? new Set<string>();
 		openPanes.set(plugin, ids.add(e.requestId));
 		const key = `pane\n${plugin}\n${e.requestId}`;
@@ -147,10 +182,10 @@ export const register: Register = (on) => {
 			plugin,
 			view: 'pane',
 			id: e.requestId,
-			title: paneTitles.get(`${plugin}\n${e.requestId}`),
+			title: e.props.title,
 			tree
 		};
-		if (!sendView(key, line, Date.now())) $.clock.after(VIEW_EVERY_MS, () => flushView(key));
+		if (!send(key, line, false, Date.now())) $.clock.after(SEND_EVERY_MS, () => flush(key));
 		return tree;
 	});
 };
