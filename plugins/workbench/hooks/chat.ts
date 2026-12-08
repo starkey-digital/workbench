@@ -22,6 +22,7 @@ import {
 	QUEUED_NUDGE,
 	QUEUED_PREFIX,
 	raisesEffort,
+	promptCacheLine,
 	rateLimitLine,
 	effortFor,
 	slimResult,
@@ -680,6 +681,8 @@ export const register: Register = (on) => {
 			const usage = await $.session.usage().catch(() => undefined);
 			const limits = usage && rateLimitLine(usage.rateLimits);
 			if (limits) emit(limits);
+			const cache = promptCacheLine(usage?.promptCache);
+			if (cache) emit(cache);
 			sendWindow(contextWindow ?? usage?.context.window);
 		};
 
@@ -734,6 +737,8 @@ export const register: Register = (on) => {
 			sendWindow(contextWindow);
 			const limit = e.changed.includes('rateLimits') ? rateLimitLine(e.rateLimits) : undefined;
 			if (limit) emit(limit);
+			const cache = e.changed.includes('promptCache') ? promptCacheLine(e.promptCache) : undefined;
+			if (cache) emit(cache);
 		}
 		return next(e);
 	});

@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test';
-import { askAnswer, asksInTerminalOnly, commandRowOutput, feedbackDraftLine } from '../hooks/lines';
+import {
+	askAnswer,
+	asksInTerminalOnly,
+	commandRowOutput,
+	feedbackDraftLine,
+	promptCacheLine
+} from '../hooks/lines';
 
 test("where no classic hook reaches the mod, a person's ask shows as the terminal's", () => {
 	for (const mode of ['default', 'acceptEdits', 'plan', 'bypassPermissions', undefined])
@@ -61,4 +67,15 @@ test('its name row, an empty output and mismatched tags give nothing', () => {
 	expect(commandRowOutput('<command-name>/goal</command-name>')).toBeUndefined();
 	expect(commandRowOutput('<local-command-stdout></local-command-stdout>')).toBeUndefined();
 	expect(commandRowOutput('<local-command-stdout>x</local-command-stderr>')).toBeUndefined();
+});
+
+test("a warm prompt cache is told with its lifetime in seconds; a cold one isn't", () => {
+	expect(promptCacheLine({ isWarm: true, expiresAt: 1_000, ttl: '1h' })).toEqual({
+		type: 'workbench_prompt_cache',
+		ttl: 3600,
+		expiresAt: 1_000
+	});
+	expect(promptCacheLine({ isWarm: true, expiresAt: 1_000, ttl: '5m' })?.ttl).toBe(300);
+	expect(promptCacheLine({ isWarm: false, ttl: '5m' })).toBeUndefined();
+	expect(promptCacheLine(undefined)).toBeUndefined();
 });

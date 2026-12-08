@@ -17,6 +17,9 @@ const DEFAULT_TTL_SECS: u64 = 300;
 
 impl Transcript {
     pub(super) fn note_cache(&mut self, obj: &Value, usage: &Value) {
+        if self.cache_reported {
+            return;
+        }
         let n = |k| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
         if n("cache_read_input_tokens") + n("cache_creation_input_tokens") == 0 {
             return;
@@ -26,6 +29,21 @@ impl Transcript {
             .unwrap_or(DEFAULT_TTL_SECS);
         self.meta.cache_ttl_secs = Some(ttl);
         self.meta.cache_expires_at = Some(line_time_ms(obj) + ttl * 1000);
+    }
+
+    /// The plugin's report of the CLI's own cache state (Claude Code 2.1.339+):
+    /// its lifetime, and when it expires (`null` once it's cold).
+    pub(super) fn apply_prompt_cache(&mut self, obj: &Value) {
+        self.cache_reported = true;
+        if let Some(ttl) = obj.get("ttl").and_then(Value::as_u64) {
+            self.meta.cache_ttl_secs = Some(ttl);
+        }
+        self.meta.cache_expires_at = obj.get("expiresAt").and_then(Value::as_u64);
+    }
+
+    /// The CLI reports its cache itself, so nothing needs reading from the file.
+    pub fn cache_reported(&self) -> bool {
+        self.cache_reported
     }
 
     /// Set the cache's lifetime learned elsewhere (a terminal's plugin reports
@@ -159,6 +177,30 @@ mod tests {
             json!({"cache_read_input_tokens":500}),
         ));
         assert_eq!(t.meta().cache_expires_at, Some(T0 + 600_000 + 3_600_000));
+    }
+
+    #[test]
+    fn the_clis_own_cache_report_replaces_usage_guesses() {
+        let mut t = Transcript::default();
+        assert!(!t.cache_reported());
+        t.apply(&json!({"type":"workbench_prompt_cache","ttl":3600,"expiresAt":T0}));
+        assert!(t.cache_reported());
+        assert_eq!(t.meta().cache_ttl_secs, Some(3600));
+        assert_eq!(t.meta().cache_expires_at, Some(T0));
+
+        // Usage no longer moves the expiry, nor does a `/clear`.
+        t.apply(&call(
+            "2026-10-01T21:17:10Z",
+            json!({"cache_read_input_tokens":500}),
+        ));
+        assert_eq!(t.meta().cache_expires_at, Some(T0));
+        t.apply(&json!({"type":"conversation_reset","new_conversation_id":"s2"}));
+        assert!(t.cache_reported());
+
+        // A cold cache has no expiry, so nothing keeps it warm.
+        t.apply(&json!({"type":"workbench_prompt_cache","ttl":300,"expiresAt":null}));
+        assert_eq!(t.meta().cache_ttl_secs, Some(300));
+        assert_eq!(t.meta().cache_expires_at, None);
     }
 
     #[test]

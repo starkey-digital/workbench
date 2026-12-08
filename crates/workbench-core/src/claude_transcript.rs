@@ -177,6 +177,9 @@ pub struct Transcript {
     /// `meta.models` came from the server's own `initialize` probe, which a
     /// terminal plugin's guessed list must not replace.
     models_pinned: bool,
+    /// The plugin reports the CLI's own prompt-cache state, which then
+    /// replaces what usage and the transcript file suggest.
+    cache_reported: bool,
     /// Folding a subagent's own transcript, whose every row is a sidechain.
     sidechain: bool,
 }
@@ -265,6 +268,7 @@ impl Transcript {
             }
             // The plugin's: a model request read the prompts put into its turn.
             Some("workbench_queued_read") => self.meta.unread_queued.clear(),
+            Some("workbench_prompt_cache") => self.apply_prompt_cache(obj),
             Some(TERMINAL_ELICITATION) => self.apply_terminal_elicitation(obj, &mut changed),
             Some(TERMINAL_ELICITATION_ANSWERED) => {
                 self.answer_terminal_elicitation(obj, &mut changed)
@@ -550,6 +554,7 @@ impl Transcript {
             unknown_seen: std::mem::take(&mut self.unknown_seen),
             commands: std::mem::take(&mut self.commands),
             models_pinned: self.models_pinned,
+            cache_reported: self.cache_reported,
             ..Self::default()
         };
     }
@@ -578,6 +583,7 @@ impl Transcript {
             unknown_seen: std::mem::take(&mut self.unknown_seen),
             commands: std::mem::take(&mut self.commands),
             models_pinned: self.models_pinned,
+            cache_reported: self.cache_reported,
             ..loaded
         };
     }
