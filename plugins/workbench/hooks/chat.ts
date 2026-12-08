@@ -16,6 +16,7 @@ import {
 	asksInTerminalOnly,
 	attachedFiles,
 	commandRowOutput,
+	deniedLine,
 	feedbackDraftLine,
 	KEEPALIVE_PROMPT,
 	modelOption,
@@ -1134,16 +1135,7 @@ export const register: Register = (on) => {
 	on('classic.PermissionDenied', ($, e, next) => {
 		noteClassicHook(e.permission_mode, (k, v) => $.store.set(k, v));
 		pendingAsks.drop(e.tool_use_id);
-		if (server.current() && !e.agent_id)
-			emit({
-				type: 'system',
-				subtype: 'permission_denied',
-				tool_name: e.tool_name,
-				tool_use_id: e.tool_use_id,
-				decision_reason_type: 'classifier',
-				decision_reason: e.reason,
-				uuid: `wbmod-denied-${e.tool_use_id}`
-			});
+		if (server.current() && !e.agent_id) emit(deniedLine(e.tool_name, e.tool_use_id, e.reason));
 		return next(e);
 	});
 
@@ -1516,7 +1508,12 @@ export const register: Register = (on) => {
 		const verdict = await next(e);
 		if (classicReached || !server.current() || e.tool === ASKED_IN_CALL) return verdict;
 		const shown = askedInTerminal.get(e.tool_use_id);
-		if (verdict.decision === 'ask' && !shown && e.approver === 'person')
+		// The classifier's deny, which `classic.PermissionDenied` reports where it
+		// reaches the mod.
+		if (verdict.decision === 'deny' && !verdict.plugin) {
+			pendingAsks.drop(e.tool_use_id);
+			if (!e.agentId) emit(deniedLine(e.tool, e.tool_use_id, verdict.reason));
+		} else if (verdict.decision === 'ask' && !shown && e.approver === 'person')
 			await showInTerminal(
 				(u, i) => $.http.fetch(u, i),
 				(ms, fn) => $.clock.after(ms, fn),
