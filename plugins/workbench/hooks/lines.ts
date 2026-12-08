@@ -1,4 +1,4 @@
-import type { PermissionRequestDecision, SessionRateLimit } from 'claude-code';
+import type { PermissionRequestDecision, SessionPromptCache, SessionRateLimit } from 'claude-code';
 
 // The stream-json lines the chat folds and the text the plugin frames: no
 // engine calls here, those stay in the hooks module.
@@ -209,6 +209,20 @@ export function rateLimitLine(windows: readonly SessionRateLimit[]): Line | unde
 			percentUsed: w.percentUsed,
 			resetsAt: unixSeconds(w.resetsAt)
 		}))
+	};
+}
+
+/**
+ * The CLI's own prompt-cache state, which the server's keep-warm times itself
+ * by: its lifetime in seconds and when it expires (`null` once cold).
+ */
+export function promptCacheLine(cache: SessionPromptCache | undefined): Line | undefined {
+	const ttl = cache && { '5m': 300, '1h': 3600 }[cache.ttl];
+	if (!ttl) return undefined;
+	return {
+		type: 'workbench_prompt_cache',
+		ttl,
+		expiresAt: (cache.isWarm && cache.expiresAt) || null
 	};
 }
 

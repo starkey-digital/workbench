@@ -37,6 +37,7 @@ const HANDLED: &[&str] = &[
     super::TERMINAL_ELICITATION_ANSWERED,
     "workbench_commands",
     "workbench_queued_read",
+    "workbench_prompt_cache",
     // JSONL only
     "attachment",
     "ai-title",
