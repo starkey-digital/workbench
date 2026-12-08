@@ -456,7 +456,8 @@ function commandsLine(commands: readonly { name: string; description: string }[]
 export const register: Register = (on) => {
 	on('session.start', async ($, e, next) => {
 		const result = await next(e);
-		await forward($, { hook_event_name: 'SessionStart' });
+		// Not awaited: the chat's hello below mustn't wait on the bridge.
+		void forward($, { hook_event_name: 'SessionStart' });
 		const url = await $.env.get('WORKBENCH_MOD_URL');
 		const token = await $.env.get('WORKBENCH_MOD_TOKEN');
 		if (!url || !token) return result;
@@ -806,8 +807,8 @@ export const register: Register = (on) => {
 		failure = undefined;
 		failedResult = undefined;
 		// Not at `prompt.submit`: the chat's prompts are this plugin's own submits,
-		// which its own hooks don't hear.
-		await forward($, { hook_event_name: 'UserPromptSubmit' });
+		// which its own hooks don't hear. Not awaited: no turn waits on the bridge.
+		void forward($, { hook_event_name: 'UserPromptSubmit' });
 		const result = await next(e);
 		const commands = server.current() ? commandsLine(await $.command.list()) : undefined;
 		if (commands) emit(commands);
@@ -1091,7 +1092,9 @@ export const register: Register = (on) => {
 			}
 		}
 		const result = await next(e);
-		if (!e.agentId) await forward($, { hook_event_name: 'Stop' });
+		// The classic Stop: not after an interrupt or an API error.
+		if (!e.agentId && (e.reason === 'answer' || e.reason === 'refusal'))
+			await forward($, { hook_event_name: 'Stop' });
 		return result;
 	});
 

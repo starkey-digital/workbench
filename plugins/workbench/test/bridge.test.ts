@@ -55,3 +55,46 @@ test('outside a Workbench pane nothing is sent', async () => {
 	await forward(fakeEngine({ WORKBENCH_PANE_ID: 'p1' }, posts), { hook_event_name: 'Stop' });
 	expect(posts).toEqual([]);
 });
+
+test('a bridge that does not answer is waited on once, then not for a while', async () => {
+	const realNow = Date.now;
+	let now = 1_000_000;
+	Date.now = () => now;
+	try {
+		let sleeps = 0;
+		const env: Record<string, string> = {
+			WORKBENCH_HOOK_SOCKET: '127.0.0.1:9#s',
+			WORKBENCH_PANE_ID: 'p1'
+		};
+		const $ = {
+			env: { get: async (k: string) => env[k] },
+			session: { id: async () => 'sid', cwd: async () => '/repo' },
+			http: { fetch: () => new Promise(() => {}) },
+			clock: {
+				sleep: async () => {
+					sleeps++;
+				}
+			}
+		} as unknown as EngineInterface;
+		await forward($, { hook_event_name: 'Stop' });
+		expect(sleeps).toBe(1);
+		await forward($, { hook_event_name: 'Stop' });
+		expect(sleeps).toBe(1);
+		now += 30_001;
+		await forward($, { hook_event_name: 'Stop' });
+		expect(sleeps).toBe(2);
+	} finally {
+		Date.now = realNow;
+	}
+});
+
+test('a failing engine call never throws out of the hook', async () => {
+	const $ = {
+		env: {
+			get: async () => {
+				throw new Error('denied');
+			}
+		}
+	} as unknown as EngineInterface;
+	expect(await forward($, { hook_event_name: 'Stop' })).toBeUndefined();
+});

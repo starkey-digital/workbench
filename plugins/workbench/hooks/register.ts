@@ -10,11 +10,12 @@ import {
 
 export const register: Register = (on, options) => {
 	registerChat(on, options);
-	// The bridge only needs the tool and a Bash command; a Write's input and any
-	// tool's result can be whole files.
+	// The classic PostToolUse: a call that ran without error. The bridge only
+	// needs the tool and a Bash command; a Write's input and any tool's result
+	// can be whole files.
 	on('tool.call', { tool: ['Bash', 'Write', 'Edit', 'NotebookEdit'] }, async ($, e, next) => {
 		const result = await next(e);
-		if (!result.deny)
+		if (result.deny === undefined && !result.isError)
 			await forward($, {
 				hook_event_name: 'PostToolUse',
 				tool_name: e.tool,
