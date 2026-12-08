@@ -485,6 +485,13 @@ impl ModLink {
         Ok(())
     }
 
+    /// Whether `epoch` names the worker that holds this link (or can't tell: an
+    /// older plugin's, or a request that names none).
+    pub fn is_worker(&self, epoch: Option<&str>) -> bool {
+        let held = lock(&self.folded).epoch.clone();
+        epoch.is_none() || held.is_none() || held.as_deref() == epoch
+    }
+
     /// Whether a request carries this link's token (a constant-time compare).
     pub fn has_token(&self, token: &str) -> bool {
         workbench_core::token::constant_time_eq(self.token.as_bytes(), token.as_bytes())
