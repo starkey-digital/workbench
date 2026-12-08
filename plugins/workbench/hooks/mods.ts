@@ -19,9 +19,13 @@ const KEYED_SETTLE_MS = 3_000;
 const STORE_MS = 2_000;
 /** A status or view changed faster than this is sent at this pace, its latest last. */
 const SEND_EVERY_MS = 500;
+/** A drawing any bigger isn't sent (the server keeps none bigger either). */
+const MAX_TREE_BYTES = 16 * 1024;
 
 const lastToast = new Map<string, number>();
 const keyed = new Map<string, { plugin: string; text: string; version: number }>();
+/** One count for every keyed toast, so an old settle timer never matches a newer toast. */
+let keyedVersion = 0;
 const sent = new Map<string, string>();
 const sentAt = new Map<string, number>();
 const pending = new Map<string, Line>();
@@ -39,6 +43,11 @@ export function toastLine(uuid: string, plugin: string, text: string): Line {
 		content: `${plugin}: ${text}`,
 		pluginRow: { plugin: SELF, name: TOAST_ROW, data: { plugin, text } }
 	};
+}
+
+/** `tree`, or `null` past the size the chat takes. */
+export function sized(tree: unknown): unknown {
+	return JSON.stringify(tree ?? null).length > MAX_TREE_BYTES ? null : tree;
 }
 
 /** Whether a drawing holds anything to show: not a bare empty Box. */
@@ -63,8 +72,7 @@ export function send(key: string, line: Line, gone: boolean, now: number): boole
 	pending.delete(key);
 	sent.set(key, body);
 	sentAt.set(key, now);
-	server.stand(key, gone ? undefined : line);
-	server.emit(line);
+	server.stand(key, line, gone);
 	return true;
 }
 
@@ -110,7 +118,7 @@ export const register: Register = (on) => {
 			const key = `${plugin}\n${e.key}`;
 			if (e.isRemoval) await settle($, key);
 			else if (text) {
-				const version = (keyed.get(key)?.version ?? 0) + 1;
+				const version = ++keyedVersion;
 				keyed.set(key, { plugin, text, version });
 				$.clock.after(KEYED_SETTLE_MS, () => void settle($, key, version));
 			}
@@ -140,6 +148,8 @@ export const register: Register = (on) => {
 
 	on('ui.close', async ($, e, next) => {
 		const result = await next(e);
+		// A hook beneath that answered itself kept the pane open: the trace stops short of the engine.
+		if (!next.trace.some((link) => link.plugin === 'engine')) return result;
 		// Ids are their opener's: the closing mod's own, else the one mod holding it.
 		const holders = [...openPanes].filter(([, ids]) => ids.has(e.id)).map(([p]) => p);
 		const plugin = holders.includes(next.origin.plugin)
@@ -163,7 +173,7 @@ export const register: Register = (on) => {
 		const plugin = e.plugin;
 		if (!plugin || plugin === SELF) return tree;
 		const key = `band\n${plugin}`;
-		const shown = drawsSomething(tree) ? tree : null;
+		const shown = drawsSomething(tree) ? sized(tree) : null;
 		const line = { type: 'workbench_mod_view', plugin, view: 'band', tree: shown };
 		if (!send(key, line, shown === null, Date.now()))
 			$.clock.after(SEND_EVERY_MS, () => flush(key));
@@ -183,9 +193,10 @@ export const register: Register = (on) => {
 			view: 'pane',
 			id: e.requestId,
 			title: e.props.title,
-			tree
+			tree: sized(tree)
 		};
-		if (!send(key, line, false, Date.now())) $.clock.after(SEND_EVERY_MS, () => flush(key));
+		if (!send(key, line, line.tree === null, Date.now()))
+			$.clock.after(SEND_EVERY_MS, () => flush(key));
 		return tree;
 	});
 };

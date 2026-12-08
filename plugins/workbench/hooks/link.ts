@@ -56,7 +56,7 @@ interface Link {
 
 let link: Link | null = null;
 const epoch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-let outbox: { seq: number; line: Line }[] = [];
+let outbox: { seq: number; line: Line; key?: string }[] = [];
 let lastSeq = 0;
 // The newest `/mod/in` line handled, acknowledged on the next poll.
 let inSeq = 0;
@@ -103,16 +103,26 @@ const isDelta = (line: Line) =>
  */
 const standing = new Map<string, Line>();
 
-/** Keeps `line` standing under `key`; `undefined` stops it. */
-export function stand(key: string, line: Line | undefined) {
-	if (line) standing.set(key, line);
-	else standing.delete(key);
+/**
+ * Sends `line` as `key`'s latest, in place of any of `key`'s still queued, so
+ * a link that's down holds one per key; it stands unless `gone`.
+ */
+export function stand(key: string, line: Line, gone: boolean) {
+	if (gone) standing.delete(key);
+	else standing.set(key, line);
+	if (!link) return;
+	outbox = outbox.filter((e) => e.key !== key);
+	push(line, key);
 }
 
 // Queued, then posted in order (see the top).
 export function emit(...lines: Line[]) {
 	if (!link) return;
-	for (const line of lines) outbox.push({ seq: ++lastSeq, line });
+	for (const line of lines) push(line);
+}
+
+function push(line: Line, key?: string) {
+	outbox.push({ seq: ++lastSeq, line, key });
 	if (outbox.length > OUTBOX_KEPT) outbox = outbox.filter((e) => !isDelta(e.line));
 	if (outbox.length > OUTBOX_KEPT) outbox.splice(0, outbox.length - OUTBOX_KEPT);
 	tick();
@@ -229,7 +239,10 @@ export async function attach(fetch: Fetch, again: boolean, after?: After): Promi
 	// counts from the newest this worker (or the one before it) acknowledged.
 	inSeq = reply.loaded ? reply.inSeq : Math.max(inSeq, reply.inSeq);
 	if (again && reply.loaded) outbox = outbox.filter((e) => e.seq > queued || !inHistory(e.line));
-	if (reply.loaded) emit(...standing.values());
+	if (reply.loaded) {
+		outbox = outbox.filter((e) => e.key === undefined);
+		for (const [key, line] of standing) push(line, key);
+	}
 	return true;
 }
 
