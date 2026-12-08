@@ -18,7 +18,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Mutex};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
@@ -91,6 +92,20 @@ struct Listed {
     /// Why Claude Code couldn't load it (kept loose: an unexpected shape
     /// mustn't fail the whole list).
     errors: Value,
+    /// Loaded straight from a marketplace folder (a local mirror), at
+    /// `folder_version` rather than the version recorded at install.
+    read_from_folder: Option<PathBuf>,
+    folder_version: Option<String>,
+}
+
+impl Listed {
+    /// The version Claude Code loads.
+    fn loads(&self) -> &str {
+        match (&self.read_from_folder, &self.folder_version) {
+            (Some(_), Some(v)) => v,
+            _ => &self.version,
+        }
+    }
 }
 
 /// The installs of the plugin that apply to a launch in `project`: the
@@ -164,13 +179,13 @@ fn verdict(listed: &[Listed], want: &str) -> Verdict {
     if loads.is_none() && !listed.is_empty() {
         return Verdict::TurnedOff;
     }
-    if loads.is_some_and(|p| p.version == want && errors(p).is_empty()) {
+    if loads.is_some_and(|p| p.loads() == want && errors(p).is_empty()) {
         return Verdict::Ready;
     }
     Verdict::Wrong(match loads {
         Some(p) if !errors(p).is_empty() => format!(
             "Claude Code couldn't load its Workbench plugin ({}): {}",
-            p.version,
+            p.loads(),
             errors(p)
                 .iter()
                 .map(|e| e.as_str().map_or_else(|| e.to_string(), String::from))
@@ -181,15 +196,15 @@ fn verdict(listed: &[Listed], want: &str) -> Verdict {
             "Claude Code's Workbench plugin isn't installed, and installing it failed \
              (`claude plugin install {MARKETPLACE_PLUGIN}`). This Workbench needs version {want}."
         ),
-        Some(p) if newer(&p.version, want) => format!(
+        Some(p) if newer(p.loads(), want) => format!(
             "Claude Code's Workbench plugin is version {}, newer than this Workbench ({want}). \
              Update Workbench.",
-            p.version
+            p.loads()
         ),
         Some(p) => format!(
             "Claude Code's Workbench plugin is version {}; this Workbench needs {want}, \
              and updating it failed (`claude plugin update {MARKETPLACE_PLUGIN}`).",
-            p.version
+            p.loads()
         ),
     })
 }
@@ -266,9 +281,25 @@ fn bring_to(
     None
 }
 
-/// One fix at a time: two launches at once would run the CLI on one registry.
-/// Each CLI call has a deadline (`run_claude`), so a wait here is bounded.
-static FIXING: Mutex<()> = Mutex::new(());
+/// One repair at a time per Claude config dir (each has its own registry), so
+/// a stalled one never holds up another account. Each CLI call has a deadline
+/// (`run_claude`), so a wait here is bounded.
+static REGISTRIES: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+
+/// A repair in flight, shared by every launch that needs the same one.
+#[derive(Default)]
+struct Repair {
+    done: Mutex<Option<Result<(), String>>>,
+    finished: Condvar,
+}
+
+/// In-flight repairs by config dir and launch folder.
+static REPAIRS: Mutex<BTreeMap<(PathBuf, Option<PathBuf>), Arc<Repair>>> =
+    Mutex::new(BTreeMap::new());
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// How long a launch's check may take in all (a client's request gives up at
 /// 30s); past it a fix carries on in the background and the launch is refused.
@@ -307,30 +338,47 @@ pub(super) fn ensure_in(
         Verdict::TurnedOff => return Err(turned_off()),
         Verdict::Wrong(_) => {}
     }
-    let (tx, rx) = mpsc::channel();
-    let owned = (
-        claude.to_path_buf(),
-        account_dir.map(Path::to_path_buf),
-        claude_dir.to_path_buf(),
-        project.map(Path::to_path_buf),
-        want.to_string(),
-    );
-    std::thread::spawn(move || {
-        let (claude, account_dir, claude_dir, project, want) = owned;
-        let done = fix(&claude, account_dir.as_deref(), &claude_dir, project.as_deref(), &want);
-        // The launch stopped waiting: nobody else will see why.
-        if let Err(mpsc::SendError(Err(e))) = tx.send(done) {
-            log::warn!("[claude_plugin] {e:#}");
+    let key = (claude_dir.to_path_buf(), project.map(Path::to_path_buf));
+    let repair = {
+        let mut repairs = lock(&REPAIRS);
+        if let Some(running) = repairs.get(&key) {
+            running.clone()
+        } else {
+            let repair = Arc::new(Repair::default());
+            repairs.insert(key.clone(), repair.clone());
+            let (shared, want) = (repair.clone(), want.to_string());
+            let claude = claude.to_path_buf();
+            let account_dir = account_dir.map(Path::to_path_buf);
+            std::thread::spawn(move || {
+                let (claude_dir, project) = &key;
+                let done = fix(&claude, account_dir.as_deref(), claude_dir, project.as_deref(), &want)
+                    .map_err(|e| format!("{e:#}"));
+                if let Err(e) = &done {
+                    log::warn!("[claude_plugin] {e}");
+                }
+                *lock(&shared.done) = Some(done);
+                shared.finished.notify_all();
+                lock(&REPAIRS).remove(&key);
+            });
+            repair
         }
-    });
-    rx.recv_timeout(LAUNCH_BUDGET.saturating_sub(started.elapsed())).unwrap_or_else(|_| {
-        Err(anyhow!(
+    };
+    let left = LAUNCH_BUDGET.saturating_sub(started.elapsed());
+    let done = repair
+        .finished
+        .wait_timeout_while(lock(&repair.done), left, |done| done.is_none())
+        .unwrap_or_else(|e| e.into_inner())
+        .0
+        .clone();
+    match done {
+        Some(done) => done.map_err(|e| anyhow!(e)),
+        None => bail!(
             "Claude Code's Workbench plugin {want} is still being installed; try again in a moment."
-        ))
-    })
+        ),
+    }
 }
 
-/// [`ensure_in`]'s repair, under [`FIXING`].
+/// [`ensure_in`]'s repair, under its config dir's lock.
 fn fix(
     claude: &Path,
     account_dir: Option<&Path>,
@@ -338,11 +386,17 @@ fn fix(
     project: Option<&Path>,
     want: &str,
 ) -> Result<()> {
-    let _fixing = FIXING.lock().unwrap_or_else(|e| e.into_inner());
+    let registry = lock(&REGISTRIES)
+        .entry(claude_dir.to_path_buf())
+        .or_default()
+        .clone();
+    let _registry = lock(&registry);
     let now = ask(claude, account_dir, project)?;
+    // Another repair under this registry may have done it meanwhile.
     let blocked = match judge(&now, claude_dir, want) {
+        Verdict::Ready => return Ok(()),
+        Verdict::TurnedOff => return Err(turned_off()),
         Verdict::Wrong(_) => bring_to(claude, account_dir, claude_dir, project, &now, want),
-        _ => None,
     };
     match judge(&ask(claude, account_dir, project)?, claude_dir, want) {
         Verdict::Ready => {

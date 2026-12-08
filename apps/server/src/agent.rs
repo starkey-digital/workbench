@@ -797,7 +797,11 @@ impl AgentManager {
             account_dir,
             Some(std::path::Path::new(&req.cwd)),
         )?;
-        // After the check, which can take a while: a turn may have started meanwhile.
+        // After the check, which can take a while: the chat may have ended,
+        // moved to another id or started a turn meanwhile.
+        if session.has_exited() || session.id() != session_id {
+            bail!("The chat ended or moved while Workbench checked its plugin.");
+        }
         if idle_only {
             session.idle_meta()?;
         }
@@ -824,7 +828,8 @@ impl AgentManager {
             terminals.kill_and_wait(old);
         }
         // `--resume` or not is the terminal create's call, from the account's dir.
-        let open = |account_id: Option<String>| crate::terminal::CreateTerminalBody {
+        // `checked`: this account passed the plugin check above.
+        let open = |account_id: Option<String>, checked: bool| crate::terminal::CreateTerminalBody {
             project_path: req.project_path.clone(),
             worktree_path: req.worktree_path.clone(),
             name: None,
@@ -843,10 +848,10 @@ impl AgentManager {
             claude_account_id: account_id,
             codex_session: None,
             native: false,
-            plugin_checked: true,
+            plugin_checked: checked,
         };
         let Some((to_id, to_dir)) = to else {
-            self.open_terminal(terminals, open(req.claude_account_id.clone()), |_| {})?;
+            self.open_terminal(terminals, open(req.claude_account_id.clone(), true), |_| {})?;
             return Ok(());
         };
         // The new login resumes the session once its files are in its config
@@ -859,7 +864,7 @@ impl AgentManager {
         )
         .context("the session's files couldn't move to that account")
         .and_then(|()| {
-            let body = open(to_id);
+            let body = open(to_id, true);
             self.open_terminal(terminals, body, trust_watch(terminals))
         });
         let Err(e) = switched else {
@@ -874,7 +879,8 @@ impl AgentManager {
         ) {
             tracing::warn!("moving {session_id} back after a failed account switch: {back}");
         }
-        self.open_terminal(terminals, open(req.claude_account_id.clone()), |_| {})?;
+        // The old account wasn't the one checked: the terminal create checks it.
+        self.open_terminal(terminals, open(req.claude_account_id.clone(), false), |_| {})?;
         Err(e.context("Couldn't switch the account; the chat carries on where it was"))
     }
 
