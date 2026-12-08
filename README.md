@@ -33,7 +33,7 @@ Workbench tracks Claude session activity and runs its chats with its own Claude 
 }
 ```
 
-Claude Code installs the organization's plugins itself, so on a new machine run `claude` once before Workbench's first Claude session. The `release` branch follows the newest release, so the organization's machines need the newest Workbench: an older one refuses to start Claude with a newer plugin and asks to be updated. Leave `autoUpdate` off: Workbench updates the plugin when it updates, so a newer plugin never reaches an older app.
+Claude Code installs the organization's copy itself the first time it starts there; until then Workbench uses its own copy. The `release` branch follows the newest release, so the organization's machines need the newest Workbench: an older one refuses to start Claude with a newer plugin and asks to be updated. Leave `autoUpdate` off: Workbench updates the plugin when it updates, so a newer plugin never reaches an older app.
 
 ## Features
 
