@@ -3,14 +3,14 @@ import * as server from '../hooks/link';
 
 // The host's fetch has been seen never to settle; these fake it doing so.
 
-type Call = { url: string; body: Record<string, unknown> };
+type Call = { url: string; body: Record<string, unknown>; timeoutMs?: number };
 type Reply = { status: number; text: string } | 'hang' | 'throw';
 
 let calls: Call[] = [];
 let replies: Reply[] = [];
 
-const fetch = ((url: string, init?: { body?: string }) => {
-	calls.push({ url, body: JSON.parse(init?.body ?? '{}') });
+const fetch = ((url: string, init?: { body?: string; timeoutMs?: number }) => {
+	calls.push({ url, body: JSON.parse(init?.body ?? '{}'), timeoutMs: init?.timeoutMs });
 	const reply = replies.shift() ?? { status: 204, text: '' };
 	if (reply === 'hang') return new Promise(() => {});
 	if (reply === 'throw') return Promise.reject(new Error('connection reset'));
@@ -381,4 +381,19 @@ test('a 404 marks the session lost', async () => {
 	server.emit({ type: 'assistant' });
 	await server.flush(fetch);
 	expect(server.hello.needed).toBe(true);
+});
+
+test('each request asks the host to give up at the bound the link holds it to', async () => {
+	replies = [ok, ok, { status: 200, text: '[]' }, answer('allow')];
+	server.emit({ type: 'x' });
+	await server.flush(fetch);
+	await server.attach(fetch, false);
+	await server.poll(fetch);
+	await server.askInChat(fetch, undefined, 'r1', asked, noSignal(), true);
+	expect(calls.map((c) => [new URL(c.url).pathname, c.timeoutMs])).toEqual([
+		['/mod/out', 10_000],
+		['/mod/hello', 5_000],
+		['/mod/in', 30_000],
+		['/mod/ask', 30_000]
+	]);
 });
