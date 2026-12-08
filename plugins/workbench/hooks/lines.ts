@@ -24,8 +24,6 @@ export const QUEUED_NUDGE = 'Please answer the message I sent while you were wor
 export const KEEPALIVE_PROMPT = 'Workbench cache keep-alive. Reply with only "ok".';
 /** How the CLI frames a prompt typed while a turn runs; core's `QUEUED_PROMPT_PREFIX`. */
 export const QUEUED_PREFIX = 'The user sent a new message while you were working:\n';
-// What follows the prompt in that frame: 2.1.339's note, or an older plugin's.
-const QUEUED_ENDS = ['\n\nThis is how Claude Code surfaces', '\n\nIMPORTANT:'];
 const ATTACHED_FILES = '\n\nAttached files (read each with the Read tool):\n';
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -165,11 +163,18 @@ export function slashCommand(text: string): { command: string; args: string } | 
  * `queued_command` row): since 2.1.339 its frame is in a system reminder.
  */
 export function queuedPrompt(text: string): string | undefined {
-	const framed = text.replace(/^<system-reminder>\n/, '').replace(/\n<\/system-reminder>\s*$/, '');
+	const wrapped = /^<system-reminder>\n([\s\S]*)\n<\/system-reminder>\s*$/.exec(text);
+	const framed = wrapped?.[1] ?? text;
 	if (!framed.startsWith(QUEUED_PREFIX)) return undefined;
 	const rest = framed.slice(QUEUED_PREFIX.length);
-	const end = Math.min(...QUEUED_ENDS.map((m) => rest.indexOf(m)).filter((i) => i >= 0));
-	return rest.slice(0, end);
+	// What follows the prompt: the CLI's note in its reminder, or an older plugin's ask.
+	const end = rest.lastIndexOf(wrapped ? '\n\nThis is how Claude Code surfaces' : '\n\nIMPORTANT:');
+	return end < 0 ? rest : rest.slice(0, end);
+}
+
+/** A prompt as the person wrote it, without the files list `withAttachments` adds. */
+export function withoutAttachments(text: string): string {
+	return text.split(ATTACHED_FILES)[0];
 }
 
 /**
