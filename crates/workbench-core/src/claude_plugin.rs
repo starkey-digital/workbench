@@ -34,6 +34,10 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../../plugins/workbench/hooks/chat.ts"),
     ),
     (
+        "hooks/bridge.ts",
+        include_str!("../../../plugins/workbench/hooks/bridge.ts"),
+    ),
+    (
         "hooks/link.ts",
         include_str!("../../../plugins/workbench/hooks/link.ts"),
     ),

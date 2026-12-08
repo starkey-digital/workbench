@@ -5,6 +5,7 @@ import type {
 	SessionPromptCache,
 	TurnStepInput
 } from 'claude-code';
+import { forward } from './bridge';
 import * as server from './link';
 import { PendingAsks } from './asks';
 import { notifiedJobs, startJob, stoppedJobs } from './jobs';
@@ -455,6 +456,7 @@ function commandsLine(commands: readonly { name: string; description: string }[]
 export const register: Register = (on) => {
 	on('session.start', async ($, e, next) => {
 		const result = await next(e);
+		await forward($, { hook_event_name: 'SessionStart' });
 		const url = await $.env.get('WORKBENCH_MOD_URL');
 		const token = await $.env.get('WORKBENCH_MOD_TOKEN');
 		if (!url || !token) return result;
@@ -803,6 +805,9 @@ export const register: Register = (on) => {
 		if (chatCommand) chatCommand.answered = true;
 		failure = undefined;
 		failedResult = undefined;
+		// Not at `prompt.submit`: the chat's prompts are this plugin's own submits,
+		// which its own hooks don't hear.
+		await forward($, { hook_event_name: 'UserPromptSubmit' });
 		const result = await next(e);
 		const commands = server.current() ? commandsLine(await $.command.list()) : undefined;
 		if (commands) emit(commands);
@@ -993,7 +998,7 @@ export const register: Register = (on) => {
 		return shown;
 	});
 
-	on('turn.complete', ($, e, next) => {
+	on('turn.complete', async ($, e, next) => {
 		const linked = server.current() !== null;
 		const task = e.agentId && asyncAgents.has(e.agentId) ? agentTasks.get(e.agentId) : undefined;
 		if (e.agentId) stoppedAgents.delete(e.agentId);
@@ -1085,7 +1090,9 @@ export const register: Register = (on) => {
 				void chatSubmit($.prompt.submit({ text: QUEUED_NUDGE, asUser: true })).catch(() => {});
 			}
 		}
-		return next(e);
+		const result = await next(e);
+		if (!e.agentId) await forward($, { hook_event_name: 'Stop' });
+		return result;
 	});
 
 	// An API error ended the turn: the chat says why instead of a bare failure.
