@@ -53,6 +53,8 @@ pub struct PollQuery {
     /// The newest line the plugin handled; absent from an older plugin, whose
     /// lines are taken as they're answered.
     ack: Option<u64>,
+    /// The polling worker's, as on `/mod/out` (absent: an older plugin).
+    epoch: Option<String>,
 }
 
 fn err(status: StatusCode, message: &str) -> ApiError {
@@ -73,10 +75,11 @@ fn session(
     state: &AppState,
     headers: &HeaderMap,
     id: &str,
+    epoch: Option<&str>,
 ) -> ApiResult<std::sync::Arc<AgentSession>> {
     state
         .agents
-        .mod_session(token(headers)?, id)
+        .mod_session(token(headers)?, id, epoch)
         .ok_or_else(|| {
             // The plugin says hello again.
             tracing::info!("chat link: no session {} for this terminal", short_id(id));
@@ -100,7 +103,7 @@ pub async fn hello(
     let token = token(&headers)?.to_string();
     // Still attached (the plugin's worker restarted, or an earlier hello's
     // reply was lost): nothing is loaded again.
-    let loaded = state.agents.mod_session(&token, &body.session_id).is_none();
+    let loaded = state.agents.mod_session(&token, &body.session_id, None).is_none();
     let agents = state.agents.clone();
     let session_id = body.session_id.clone();
     // `hello_from` waits for a batch `/mod/out` is folding, which may read the
@@ -154,7 +157,7 @@ pub async fn out(
     headers: HeaderMap,
     Json(body): Json<OutBody>,
 ) -> ApiResult<StatusCode> {
-    let session = session(&state, &headers, &body.session_id)?;
+    let session = session(&state, &headers, &body.session_id, body.epoch.as_deref())?;
     note_usage(&state, &session, &body.lines);
     let agents = state.agents.clone();
     crate::routes::blocking(move || {
@@ -184,7 +187,7 @@ pub async fn poll(
     headers: HeaderMap,
     Query(q): Query<PollQuery>,
 ) -> ApiResult<Json<Vec<Value>>> {
-    let session = session(&state, &headers, &q.session_id)?;
+    let session = session(&state, &headers, &q.session_id, q.epoch.as_deref())?;
     let link = session
         .mod_link()
         .cloned()
@@ -231,7 +234,7 @@ pub async fn ask(
     headers: HeaderMap,
     Json(body): Json<AskBody>,
 ) -> ApiResult<Json<Value>> {
-    let session = session(&state, &headers, &body.session_id)?;
+    let session = session(&state, &headers, &body.session_id, body.epoch.as_deref())?;
     let link = session
         .mod_link()
         .cloned()
@@ -343,32 +346,19 @@ async fn refresh_attention(session: &std::sync::Arc<AgentSession>) -> ApiResult<
 }
 
 /// The terminal's `claude` is leaving: its last lines, then the chat detaches.
-/// Only when it names this chat: a `claude` a hook runs inside the terminal
-/// inherits its token, and its own session's end must not end the chat.
 pub async fn bye(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<OutBody>,
 ) -> ApiResult<StatusCode> {
-    let session = session(&state, &headers, &body.session_id)?;
+    let session = session(&state, &headers, &body.session_id, body.epoch.as_deref())?;
     note_usage(&state, &session, &body.lines);
     let agents = state.agents.clone();
     crate::routes::blocking(move || {
         let seqs = body.seqs.as_deref();
         // Its last lines may come from a replaced worker: the chat detaches all the same.
         let _ = agents.feed_mod(&session, &body.lines, body.epoch.as_deref(), body.seq, seqs);
-        // After the lines: a `/clear` among them names the id it leaves under.
-        let named = agents
-            .get(&body.session_id)
-            .is_some_and(|s| std::sync::Arc::ptr_eq(&s, &session));
-        if named {
-            agents.detach(&session);
-        } else {
-            tracing::info!(
-                "chat {}: ignored the end of another claude in its terminal",
-                short_id(&session.id())
-            );
-        }
+        agents.detach(&session);
         Ok(())
     })
     .await?;

@@ -234,24 +234,47 @@ async fn a_terminal_token_reaches_only_its_own_session() {
         .iter()
         .all(|s| s["sessionId"] != "../../etc"));
 
-    // A `claude` a hook runs in B's terminal holds its token: its own session's
-    // end leaves B attached, and only B's own bye detaches it.
-    let bye = |sid: &str| {
+    // A `claude` a hook runs in B's terminal holds its token under its own
+    // session (D) and plugin worker: none of what it sends reaches B, its end
+    // included. B's own worker, by any id the token holds (a `/clear` not yet
+    // folded), still does.
+    let b_post = |path: &str, body: Value| {
         client
-            .post(format!("{mod_url}/mod/bye"))
+            .post(format!("{mod_url}{path}"))
             .header(
                 "x-workbench-mod-token",
                 b["WORKBENCH_MOD_TOKEN"].as_str().unwrap(),
             )
-            .json(&json!({"sessionId": sid, "lines": [], "epoch": "nested-worker"}))
+            .json(&body)
             .send()
     };
-    assert!(bye(SID_D).await.unwrap().status().is_success());
-    summary(&summaries().await, SID_B);
-    assert!(bye(SID_B).await.unwrap().status().is_success());
+    let hello = b_post("/mod/hello", json!({"sessionId": SID_B, "epoch": "b-worker"}));
+    assert!(hello.await.unwrap().status().is_success());
+    for path in ["/mod/out", "/mod/ask", "/mod/bye"] {
+        let body = json!({"sessionId": SID_D, "epoch": "nested-worker", "requestId": "n1",
+            "seq": 1, "seqs": [1], "lines": [ask("n1", "toolu_n")]});
+        let res = b_post(path, body).await.unwrap();
+        assert_eq!(res.status(), 404, "{path} from the nested worker");
+    }
+    let nested = format!("{mod_url}/mod/in?sessionId={SID_D}&epoch=nested-worker");
+    let res = client
+        .get(nested)
+        .header(
+            "x-workbench-mod-token",
+            b["WORKBENCH_MOD_TOKEN"].as_str().unwrap(),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404, "poll from the nested worker");
+    assert!(summary(&summaries().await, SID_B)["waiting"].is_null());
+    let own = json!({"sessionId": SID_D, "epoch": "b-worker", "lines": []});
+    assert!(b_post("/mod/out", own).await.unwrap().status().is_success());
+    let bye = json!({"sessionId": SID_B, "epoch": "b-worker", "lines": []});
+    assert!(b_post("/mod/bye", bye).await.unwrap().status().is_success());
     assert!(
         summaries().await.iter().all(|s| s["sessionId"] != SID_B),
-        "detached by its own bye"
+        "B's own bye detaches it"
     );
 
     // Both chats let go of their terminals, which keep polling until closed.
