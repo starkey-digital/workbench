@@ -440,7 +440,7 @@ async fn stopping_a_native_panes_chat_leaves_its_shell() {
         shell: None,
         claude_account_id: None,
         native: true,
-        plugin_checked: false,
+        plugin_checked: None,
     };
     let (terminals, agents) = (managers.terminals.clone(), managers.agents.clone());
     let terminal = tokio::task::spawn_blocking(move || {

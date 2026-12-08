@@ -539,9 +539,17 @@ pub struct CreateTerminalBody {
     /// Shown by a renderer in this process (the desktop's native view), never
     /// another device's xterm: a restart can't move it to a new terminal.
     pub native: bool,
-    /// The caller already ran the plugin check for this account and folder (a
-    /// chat restart, before it stopped the running `claude`).
-    pub plugin_checked: bool,
+    /// The plugin check the caller already ran (a chat restart, before it
+    /// stopped the running `claude`); it counts only if this launch resolves to
+    /// the same config dir and folder.
+    pub plugin_checked: Option<PluginChecked>,
+}
+
+/// Where a plugin check ran: a Claude config dir (`None`: the default) and a folder.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginChecked {
+    pub config_dir: Option<std::path::PathBuf>,
+    pub cwd: String,
 }
 
 /// A Claude session's command, or any command in a pane with an account (its
@@ -598,7 +606,10 @@ fn create(
     let claude_config_dir =
         workbench_core::claude_accounts::config_dir(settings, body.claude_account_id.as_deref())?;
     // A released Workbench runs Claude only with the plugin it was released with.
-    if body.claude_session.is_some() && !body.plugin_checked {
+    let checked = body.plugin_checked.as_ref().is_some_and(|c| {
+        c.config_dir == claude_config_dir && c.cwd == cwd
+    });
+    if body.claude_session.is_some() && !checked {
         workbench_core::claude_plugin::ensure_for_launch(
             claude_config_dir.as_deref(),
             Some(std::path::Path::new(&cwd)),
