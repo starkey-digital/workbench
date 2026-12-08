@@ -19,6 +19,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -125,10 +126,16 @@ fn applicable(all: Vec<Listed>, project: Option<&Path>) -> Vec<Listed> {
 }
 
 /// Claude Code's own view of the plugin for a launch in `project`, with the
-/// settings that apply there already weighed; `None` when the CLI can't say.
-fn listed(claude: &Path, account_dir: Option<&Path>, project: Option<&Path>) -> Option<Vec<Listed>> {
+/// settings that apply there already weighed; `None` when the CLI can't say
+/// within `deadline`.
+fn listed(
+    claude: &Path,
+    account_dir: Option<&Path>,
+    project: Option<&Path>,
+    deadline: Duration,
+) -> Option<Vec<Listed>> {
     let list = ["plugin", "list", "--json"];
-    let out = run_claude(claude, account_dir, project, &list, READ_DEADLINE)?;
+    let out = run_claude(claude, account_dir, project, &list, deadline)?;
     Some(applicable(serde_json::from_str(&out).ok()?, project))
 }
 
@@ -291,22 +298,37 @@ static REGISTRIES: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMa
 struct Repair {
     done: Mutex<Option<Result<(), String>>>,
     finished: Condvar,
+    /// Launches still waiting on it: none left, a queued repair is dropped.
+    waiters: AtomicUsize,
 }
 
+type RepairKey = (PathBuf, Option<PathBuf>);
+
 /// In-flight repairs by config dir, and launch folder for a folder's own install.
-static REPAIRS: Mutex<BTreeMap<(PathBuf, Option<PathBuf>), Arc<Repair>>> =
-    Mutex::new(BTreeMap::new());
+static REPAIRS: Mutex<BTreeMap<RepairKey, Arc<Repair>>> = Mutex::new(BTreeMap::new());
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Drops `key`'s entry if it's still `repair` (a later one may have taken it).
+fn forget(repairs: &mut BTreeMap<RepairKey, Arc<Repair>>, key: &RepairKey, repair: &Arc<Repair>) {
+    if repairs.get(key).is_some_and(|r| Arc::ptr_eq(r, repair)) {
+        repairs.remove(key);
+    }
 }
 
 /// How long a launch's check may take in all (a client's request gives up at
 /// 30s); past it a fix carries on in the background and the launch is refused.
 const LAUNCH_BUDGET: Duration = Duration::from_secs(25);
 
-fn ask(claude: &Path, account_dir: Option<&Path>, project: Option<&Path>) -> Result<Vec<Listed>> {
-    listed(claude, account_dir, project).ok_or_else(|| {
+fn ask(
+    claude: &Path,
+    account_dir: Option<&Path>,
+    project: Option<&Path>,
+    deadline: Duration,
+) -> Result<Vec<Listed>> {
+    listed(claude, account_dir, project, deadline).ok_or_else(|| {
         anyhow!(
             "Couldn't ask Claude Code about its Workbench plugin \
              (`claude plugin list --json` failed)."
@@ -322,6 +344,10 @@ fn turned_off() -> anyhow::Error {
     )
 }
 
+fn still_installing(want: &str) -> anyhow::Error {
+    anyhow!("Claude Code's Workbench plugin {want} is still being installed; try again in a moment.")
+}
+
 /// Ok when Claude Code under `claude_dir` loads the plugin at `want` (in
 /// `project`, when given), after installing or updating it if it didn't; else
 /// why not, for the person.
@@ -333,7 +359,8 @@ pub(super) fn ensure_in(
     want: &str,
 ) -> Result<()> {
     let started = Instant::now();
-    let initial = ask(claude, account_dir, project)?;
+    let left = || LAUNCH_BUDGET.saturating_sub(started.elapsed());
+    let initial = ask(claude, account_dir, project, READ_DEADLINE)?;
     match judge(&initial, claude_dir, want) {
         Verdict::Ready => return Ok(()),
         Verdict::TurnedOff => return Err(turned_off()),
@@ -341,80 +368,121 @@ pub(super) fn ensure_in(
     }
     // One repair per account unless the install that loads is this folder's
     // own: launches in other folders and the startup check share it.
-    let folders_own = winner(&initial).is_some_and(|p| matches!(p.scope.as_str(), "local" | "project"));
+    let folders_own =
+        winner(&initial).is_some_and(|p| matches!(p.scope.as_str(), "local" | "project"));
     let key = (
         claude_dir.to_path_buf(),
         project.filter(|_| folders_own).map(Path::to_path_buf),
     );
     let repair = {
         let mut repairs = lock(&REPAIRS);
-        if let Some(running) = repairs.get(&key) {
-            running.clone()
-        } else {
-            let repair = Arc::new(Repair::default());
-            repairs.insert(key.clone(), repair.clone());
-            let (shared, want) = (repair.clone(), want.to_string());
-            let claude = claude.to_path_buf();
-            let account_dir = account_dir.map(Path::to_path_buf);
-            std::thread::spawn(move || {
-                let (claude_dir, project) = &key;
-                let done = fix(&claude, account_dir.as_deref(), claude_dir, project.as_deref(), &want)
-                    .map_err(|e| format!("{e:#}"));
-                if let Err(e) = &done {
-                    log::warn!("[claude_plugin] {e}");
-                }
-                *lock(&shared.done) = Some(done);
-                shared.finished.notify_all();
-                lock(&REPAIRS).remove(&key);
-            });
-            repair
-        }
+        let repair = match repairs.get(&key) {
+            Some(running) => running.clone(),
+            None => {
+                let repair = Arc::new(Repair::default());
+                repairs.insert(key.clone(), repair.clone());
+                spawn_repair(claude, account_dir, key, repair.clone(), want);
+                repair
+            }
+        };
+        repair.waiters.fetch_add(1, Ordering::SeqCst);
+        repair
     };
-    let left = LAUNCH_BUDGET.saturating_sub(started.elapsed());
     let done = repair
         .finished
-        .wait_timeout_while(lock(&repair.done), left, |done| done.is_none())
+        .wait_timeout_while(lock(&repair.done), left(), |done| done.is_none())
         .unwrap_or_else(|e| e.into_inner())
         .0
         .clone();
+    repair.waiters.fetch_sub(1, Ordering::SeqCst);
     match done {
         Some(Err(e)) => Err(anyhow!(e)),
-        // An account-wide repair checked no folder: check this one.
+        // An account-wide repair checked no folder: check this one, in what's left.
         Some(Ok(())) if project.is_some() && !folders_own => {
-            match judge(&ask(claude, account_dir, project)?, claude_dir, want) {
+            if left().is_zero() {
+                return Err(still_installing(want));
+            }
+            let now = ask(claude, account_dir, project, left().min(READ_DEADLINE))?;
+            match judge(&now, claude_dir, want) {
                 Verdict::Ready => Ok(()),
                 Verdict::TurnedOff => Err(turned_off()),
                 Verdict::Wrong(why) => bail!(why),
             }
         }
         Some(Ok(())) => Ok(()),
-        None => bail!(
-            "Claude Code's Workbench plugin {want} is still being installed; try again in a moment."
-        ),
+        None => Err(still_installing(want)),
     }
 }
 
-/// [`ensure_in`]'s repair, under its config dir's lock.
+/// Runs `key`'s repair on its own thread, publishing the result to `repair`.
+fn spawn_repair(
+    claude: &Path,
+    account_dir: Option<&Path>,
+    key: RepairKey,
+    repair: Arc<Repair>,
+    want: &str,
+) {
+    let (claude, account_dir, want) = (
+        claude.to_path_buf(),
+        account_dir.map(Path::to_path_buf),
+        want.to_string(),
+    );
+    std::thread::spawn(move || {
+        // Checked once it's this repair's turn, atomically with launches joining it.
+        let wanted = || {
+            let mut repairs = lock(&REPAIRS);
+            let wanted = repair.waiters.load(Ordering::SeqCst) > 0;
+            if !wanted {
+                forget(&mut repairs, &key, &repair);
+            }
+            wanted
+        };
+        let (claude_dir, project) = &key;
+        let done = fix(&claude, account_dir.as_deref(), claude_dir, project.as_deref(), &want, &wanted)
+            .map_err(|e| format!("{e:#}"));
+        if let Err(e) = &done {
+            log::warn!("[claude_plugin] {e}");
+        }
+        *lock(&repair.done) = Some(done);
+        repair.finished.notify_all();
+        forget(&mut lock(&REPAIRS), &key, &repair);
+    });
+}
+
+/// [`ensure_in`]'s repair, under its config dir's lock; skipped when nobody
+/// waits for it any more (`wanted`). Account-wide (no `project`), whether the
+/// plugin is on is each folder's call, so only its version is repaired here.
 fn fix(
     claude: &Path,
     account_dir: Option<&Path>,
     claude_dir: &Path,
     project: Option<&Path>,
     want: &str,
+    wanted: &dyn Fn() -> bool,
 ) -> Result<()> {
     let registry = lock(&REGISTRIES)
         .entry(claude_dir.to_path_buf())
         .or_default()
         .clone();
     let _registry = lock(&registry);
-    let now = ask(claude, account_dir, project)?;
+    if !wanted() {
+        bail!("no launch waits for this repair any more");
+    }
+    let look = || -> Result<Vec<Listed>> {
+        let rows = ask(claude, account_dir, project, READ_DEADLINE)?;
+        Ok(match project {
+            Some(_) => rows,
+            None => rows.into_iter().map(|p| Listed { enabled: true, ..p }).collect(),
+        })
+    };
+    let now = look()?;
     // Another repair under this registry may have done it meanwhile.
     let blocked = match judge(&now, claude_dir, want) {
         Verdict::Ready => return Ok(()),
         Verdict::TurnedOff => return Err(turned_off()),
         Verdict::Wrong(_) => bring_to(claude, account_dir, claude_dir, project, &now, want),
     };
-    match judge(&ask(claude, account_dir, project)?, claude_dir, want) {
+    match judge(&look()?, claude_dir, want) {
         Verdict::Ready => {
             log::info!(
                 "[claude_plugin] Workbench plugin {want} ready in {}",
