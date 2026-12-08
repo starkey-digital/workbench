@@ -21,7 +21,9 @@ export type After = (ms: number, fn: () => void) => Timer;
 
 // The host's fetch takes no signal and has been seen never to settle, so every
 // request is given up after a bound: a hung post must not hold the queue (and
-// the whole chat) forever. The server holds `/mod/ask` and `/mod/in` up to 20 s.
+// the whole chat) forever. Each also names it (`timeoutMs`, Claude Code
+// 2.1.333+), so the host cancels the request too. The server holds `/mod/ask`
+// and `/mod/in` up to 20 s.
 const POST_MS = 10_000;
 const ASK_MS = 30_000;
 const POLL_MS = 30_000;
@@ -77,11 +79,12 @@ export function open(next: Link | null) {
 	link = next;
 }
 
-export function init(method: string, body?: unknown) {
+export function init(method: string, body?: unknown, timeoutMs = POST_MS) {
 	return {
 		method,
 		headers: { 'content-type': 'application/json', 'x-workbench-mod-token': link?.token ?? '' },
-		body: body === undefined ? undefined : JSON.stringify(body)
+		body: body === undefined ? undefined : JSON.stringify(body),
+		timeoutMs
 	};
 }
 
@@ -198,7 +201,7 @@ export async function attach(fetch: Fetch, again: boolean, after?: After): Promi
 		HELLO_MS,
 		fetch(
 			`${link.url}/mod/hello`,
-			init('POST', { sessionId: link.sessionId, epoch, process: link.process })
+			init('POST', { sessionId: link.sessionId, epoch, process: link.process }, HELLO_MS)
 		).catch(() => null),
 		after
 	);
@@ -237,9 +240,10 @@ export async function poll(fetch: Fetch): Promise<Line[]> {
 	if (!link || hello.needed) return [];
 	const res = await within(
 		POLL_MS,
-		fetch(`${link.url}/mod/in?${sessionQuery()}&ack=${inSeq}&epoch=${epoch}`, init('GET')).catch(
-			() => null
-		)
+		fetch(
+			`${link.url}/mod/in?${sessionQuery()}&ack=${inSeq}&epoch=${epoch}`,
+			init('GET', undefined, POLL_MS)
+		).catch(() => null)
 	);
 	if (res?.status === 404) hello.needed = true;
 	if (!res?.ok) return [];
@@ -342,7 +346,11 @@ export async function askInChat(
 				ASK_MS,
 				fetch(
 					`${link.url}/mod/ask`,
-					init('POST', { sessionId: link.sessionId, requestId, line: first, ...batch, hold })
+					init(
+						'POST',
+						{ sessionId: link.sessionId, requestId, line: first, ...batch, hold },
+						ASK_MS
+					)
 				).catch(() => null),
 				after
 			)
