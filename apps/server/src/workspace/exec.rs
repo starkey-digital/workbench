@@ -248,6 +248,7 @@ fn terminal_body(
         shell: project(pane.project_path.clone()).and_then(|p| p.shell),
         claude_account_id: account_id,
         native: renderer == Renderer::Native,
+        plugin_checked: false,
     }
 }
 

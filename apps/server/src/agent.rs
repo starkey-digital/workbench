@@ -842,6 +842,7 @@ impl AgentManager {
             claude_account_id: account_id,
             codex_session: None,
             native: false,
+            plugin_checked: true,
         };
         let Some((to_id, to_dir)) = to else {
             self.open_terminal(terminals, open(req.claude_account_id.clone()), |_| {})?;

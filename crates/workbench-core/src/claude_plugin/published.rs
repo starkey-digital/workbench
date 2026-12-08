@@ -19,13 +19,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{is_our_source, run_claude, MARKETPLACE, MARKETPLACE_PLUGIN};
+use super::{is_our_source, run_claude, CLI_DEADLINE, MARKETPLACE, MARKETPLACE_PLUGIN, READ_DEADLINE};
 
 const REPO: &str = "starkey-digital/workbench";
 
@@ -112,7 +112,8 @@ fn applicable(all: Vec<Listed>, project: Option<&Path>) -> Vec<Listed> {
 /// Claude Code's own view of the plugin for a launch in `project`, with the
 /// settings that apply there already weighed; `None` when the CLI can't say.
 fn listed(claude: &Path, account_dir: Option<&Path>, project: Option<&Path>) -> Option<Vec<Listed>> {
-    let out = run_claude(claude, account_dir, project, &["plugin", "list", "--json"])?;
+    let list = ["plugin", "list", "--json"];
+    let out = run_claude(claude, account_dir, project, &list, READ_DEADLINE)?;
     Some(applicable(serde_json::from_str(&out).ok()?, project))
 }
 
@@ -228,7 +229,7 @@ fn bring_to(
     want: &str,
 ) -> Option<String> {
     let run = |cwd: Option<&Path>, args: &[&str]| {
-        run_claude(claude, account_dir, cwd, args).is_some()
+        run_claude(claude, account_dir, cwd, args, CLI_DEADLINE).is_some()
     };
     // The organization's install, when it's the one that loads, names its own
     // source (perhaps a mirror): refresh it, never re-point it.
@@ -269,9 +270,9 @@ fn bring_to(
 /// Each CLI call has a deadline (`run_claude`), so a wait here is bounded.
 static FIXING: Mutex<()> = Mutex::new(());
 
-/// How long a launch waits on a fix (a client's request gives up at 30s);
-/// past it the fix carries on in the background and the launch is refused.
-const FIX_BUDGET: Duration = Duration::from_secs(20);
+/// How long a launch's check may take in all (a client's request gives up at
+/// 30s); past it a fix carries on in the background and the launch is refused.
+const LAUNCH_BUDGET: Duration = Duration::from_secs(25);
 
 fn ask(claude: &Path, account_dir: Option<&Path>, project: Option<&Path>) -> Result<Vec<Listed>> {
     listed(claude, account_dir, project).ok_or_else(|| {
@@ -300,6 +301,7 @@ pub(super) fn ensure_in(
     project: Option<&Path>,
     want: &str,
 ) -> Result<()> {
+    let started = Instant::now();
     match judge(&ask(claude, account_dir, project)?, claude_dir, want) {
         Verdict::Ready => return Ok(()),
         Verdict::TurnedOff => return Err(turned_off()),
@@ -321,7 +323,7 @@ pub(super) fn ensure_in(
             log::warn!("[claude_plugin] {e:#}");
         }
     });
-    rx.recv_timeout(FIX_BUDGET).unwrap_or_else(|_| {
+    rx.recv_timeout(LAUNCH_BUDGET.saturating_sub(started.elapsed())).unwrap_or_else(|_| {
         Err(anyhow!(
             "Claude Code's Workbench plugin {want} is still being installed; try again in a moment."
         ))

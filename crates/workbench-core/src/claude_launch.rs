@@ -67,10 +67,21 @@ pub fn startup_command(
                 crate::sandbox_runtime::settings_path()
             };
             let extra = crate::claude_plugin::dev_launch_settings(account_dir, cwd);
-            terminal_command_with(session, settings, &sandbox, extra).map(Some)
+            terminal_command_with(session, settings, &sandbox, extra.as_deref()).map(Some)
         }
         (command, None) => Ok(command),
     }
+}
+
+/// `path` as one shell word: quoted, but on Windows (cmd.exe keeps single
+/// quotes) only a path that needs no quoting, else `None`.
+fn path_arg(path: &Path) -> Option<String> {
+    let path = path.to_str()?;
+    if !cfg!(windows) {
+        return Some(launch_prompt::shell_quote(path));
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || r"\/:._-".contains(c);
+    path.chars().all(plain).then(|| path.to_string())
 }
 
 /// srt wraps Claude when enabled; its Windows support is alpha, so never there.
@@ -101,12 +112,12 @@ pub fn terminal_command(
     terminal_command_with(session, settings, sandbox_settings, None)
 }
 
-/// [`terminal_command`], with `extra_settings` JSON for Claude's `--settings`.
+/// [`terminal_command`], with an `extra_settings` file for Claude's `--settings`.
 fn terminal_command_with(
     session: &ClaudeSessionLaunch,
     settings: &WorkbenchSettings,
     sandbox_settings: &Path,
-    extra_settings: Option<&str>,
+    extra_settings: Option<&Path>,
 ) -> Result<String> {
     if !is_uuid(&session.id) {
         bail!("session id must be a UUID");
@@ -131,9 +142,9 @@ fn terminal_command_with(
         Ok(bin) if !bin.is_empty() => cmd.push_str(&launch_prompt::shell_quote(&bin)),
         _ => cmd.push_str("claude"),
     }
-    if let Some(json) = extra_settings {
+    if let Some(arg) = extra_settings.and_then(path_arg) {
         cmd.push_str(" --settings ");
-        cmd.push_str(&launch_prompt::shell_quote(json));
+        cmd.push_str(&arg);
     }
     if let Some(mode) = launch_mode(session.permission_mode.as_deref(), settings) {
         cmd.push_str(&format!(" --permission-mode {mode}"));

@@ -193,18 +193,21 @@ fn is_our_source(source: &Value) -> bool {
     github_repo(source).is_some_and(|repo| MARKETPLACE_REPOS.contains(&repo.as_str()))
 }
 
-/// How long one `claude plugin` call may take (it clones from GitHub) before
-/// it's killed, so a stalled network can't hold a launch.
+/// How long a `claude plugin` call that changes something may take (it clones
+/// from GitHub) before it's killed, so a stalled network can't hold a fix.
 const CLI_DEADLINE: Duration = Duration::from_secs(60);
+/// How long one that only reads may take: a launch waits on it.
+const READ_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Runs `claude <args>` under `account_dir`'s config, in `cwd` (else the temp
 /// dir: an account's folder may not exist yet, and no project's settings
-/// should apply); its stdout when it succeeds.
+/// should apply), killed past `deadline`; its stdout when it succeeds.
 fn run_claude(
     claude: &Path,
     account_dir: Option<&Path>,
     cwd: Option<&Path>,
     args: &[&str],
+    deadline: Duration,
 ) -> Option<String> {
     let mut cmd = crate::shell::tool(claude);
     cmd.args(args)
@@ -214,7 +217,7 @@ fn run_claude(
         None => cmd.env_remove(crate::claude_accounts::CONFIG_DIR_ENV),
     };
     let shown = args.join(" ");
-    match crate::shell::run_with_timeout(&mut cmd, CLI_DEADLINE) {
+    match crate::shell::run_with_timeout(&mut cmd, deadline) {
         Ok(out) if out.status.success() => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
         Ok(out) => {
             log::warn!(
@@ -231,21 +234,26 @@ fn run_claude(
     }
 }
 
-/// From source, the `--settings` that turns the published plugin off where
-/// it's installed (the released Workbench on this machine put it there), so a
-/// launch runs the embedded copy alone. `None` when released or not installed.
-/// An organization's listing can't be turned off: there both run. Not on
-/// Windows, whose shells would mangle the quoted JSON: there both run too.
-pub fn dev_launch_settings(
-    account_dir: Option<&Path>,
-    cwd: Option<&Path>,
-) -> Option<&'static str> {
-    if cfg!(windows) || uses_published_plugin() {
+/// From source, the `--settings` file that turns the published plugin off
+/// where it applies in `cwd` (the released Workbench on this machine put it
+/// there), so a launch runs the embedded copy alone. `None` when released, not
+/// installed, or the file couldn't be written. An organization's listing can't
+/// be turned off: there both run.
+pub fn dev_launch_settings(account_dir: Option<&Path>, cwd: Option<&Path>) -> Option<PathBuf> {
+    if uses_published_plugin() {
         return None;
     }
     let (_, claude_dir) = published::dirs_for(account_dir);
-    published::is_installed(&claude_dir, cwd)
-        .then_some(r#"{"enabledPlugins":{"workbench@workbench":false}}"#)
+    if !published::is_installed(&claude_dir, cwd) {
+        return None;
+    }
+    let file = paths::workbench_config_dir()
+        .join("claude-plugin")
+        .join("dev-settings.json");
+    paths::atomic_write(&file, r#"{"enabledPlugins":{"workbench@workbench":false}}"#)
+        .map_err(|e| log::warn!("[claude_plugin] Failed to write {}: {e}", file.display()))
+        .ok()
+        .map(|()| file)
 }
 
 /// In the background, brings each of `dirs` ([`crate::claude_accounts::config_dirs`]
