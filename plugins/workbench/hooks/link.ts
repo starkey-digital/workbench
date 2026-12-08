@@ -56,7 +56,7 @@ interface Link {
 
 let link: Link | null = null;
 const epoch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-let outbox: { seq: number; line: Line }[] = [];
+let outbox: { seq: number; line: Line; key?: string; bytes: number }[] = [];
 let lastSeq = 0;
 // The newest `/mod/in` line handled, acknowledged on the next poll.
 let inSeq = 0;
@@ -96,10 +96,36 @@ const isDelta = (line: Line) =>
 	line.type === 'stream_event' &&
 	(line.event as { type?: unknown } | undefined)?.type === 'content_block_delta';
 
+/**
+ * Lines that stand until replaced (other mods' status lines and views): said
+ * again after every hello, so a session the server loaded afresh, or lines
+ * from before the first hello, still get them.
+ */
+const standing = new Map<string, Line>();
+
+/**
+ * Sends `line` as `key`'s latest, in place of any of `key`'s still queued, so
+ * a link that's down holds one per key; it stands unless `gone`.
+ */
+export function stand(key: string, line: Line, gone: boolean) {
+	if (gone) standing.delete(key);
+	else standing.set(key, line);
+	if (!link) return;
+	outbox = outbox.filter((e) => e.key !== key);
+	push(line, key);
+}
+
 // Queued, then posted in order (see the top).
 export function emit(...lines: Line[]) {
 	if (!link) return;
-	for (const line of lines) outbox.push({ seq: ++lastSeq, line });
+	for (const line of lines) push(line);
+}
+
+function push(line: Line, key?: string) {
+	const bytes = utf8Bytes(JSON.stringify(line)) + LINE_OVERHEAD;
+	// No request could carry it: queued, it would hold back every line after it.
+	if (bytes > LINE_MAX_BYTES) return;
+	outbox.push({ seq: ++lastSeq, line, key, bytes });
 	if (outbox.length > OUTBOX_KEPT) outbox = outbox.filter((e) => !isDelta(e.line));
 	if (outbox.length > OUTBOX_KEPT) outbox.splice(0, outbox.length - OUTBOX_KEPT);
 	tick();
@@ -107,13 +133,47 @@ export function emit(...lines: Line[]) {
 
 type Batch = { seq?: number; seqs?: number[]; lines: Line[] };
 
-/** Every unconfirmed line, as a request carries them. */
+/** A request carries at most this much of the queue (the server takes 2 MiB of JSON). */
+const BATCH_BYTES = 1024 * 1024;
+/** A line bigger than this, with a request's own fields, would pass the server's 2 MiB. */
+const LINE_MAX_BYTES = 2 * 1024 * 1024 - 64 * 1024;
+
+/** `text`'s size as UTF-8, as the server measures a request. */
+export function utf8Bytes(text: string): number {
+	let bytes = 0;
+	for (let i = 0; i < text.length; i++) {
+		const c = text.charCodeAt(i);
+		if (c < 0x80) bytes += 1;
+		else if (c < 0x800) bytes += 2;
+		else if (c >= 0xd800 && c < 0xdc00) {
+			bytes += 4;
+			i++;
+		} else bytes += 3;
+	}
+	return bytes;
+}
+
+/** A line's share of a request besides itself: its seq and separators. */
+const LINE_OVERHEAD = 24;
+
+/**
+ * The oldest unconfirmed lines, as a request carries them: up to
+ * `BATCH_BYTES`, and always the first; the rest go with the next.
+ */
 function unconfirmed(): Batch & { epoch: string } {
+	let bytes = 0;
+	let count = 0;
+	for (const e of outbox) {
+		bytes += e.bytes;
+		if (count > 0 && bytes > BATCH_BYTES) break;
+		count++;
+	}
+	const taken = outbox.slice(0, count);
 	return {
 		epoch,
-		seq: outbox[0]?.seq,
-		seqs: outbox.map((e) => e.seq),
-		lines: outbox.map((e) => e.line)
+		seq: taken[0]?.seq,
+		seqs: taken.map((e) => e.seq),
+		lines: taken.map((e) => e.line)
 	};
 }
 
@@ -126,11 +186,19 @@ function confirm(batch: Batch) {
 /** The server doesn't know the session (404), or another worker holds it (409). */
 const helloAgain = (status: number | undefined) => status === 404 || status === 409;
 
-/** Everything queued, for the last request a session sends (`/mod/bye`). */
+/**
+ * Everything queued, in bodies a request can carry, for the last requests a
+ * session sends: each but the last to `/mod/out`, the last to `/mod/bye`.
+ */
 export function takeOutbox() {
-	const batch = unconfirmed();
-	outbox = [];
-	return { sessionId: link?.sessionId, ...batch };
+	const sessionId = link?.sessionId;
+	const bodies: (Batch & { epoch: string; sessionId?: string })[] = [];
+	do {
+		const batch = unconfirmed();
+		confirm(batch);
+		bodies.push({ sessionId, ...batch });
+	} while (outbox.length > 0);
+	return bodies;
 }
 
 export function isFlushing() {
@@ -216,6 +284,11 @@ export async function attach(fetch: Fetch, again: boolean, after?: After): Promi
 	// counts from the newest this worker (or the one before it) acknowledged.
 	inSeq = reply.loaded ? reply.inSeq : Math.max(inSeq, reply.inSeq);
 	if (again && reply.loaded) outbox = outbox.filter((e) => e.seq > queued || !inHistory(e.line));
+	// Said again at every hello: one that loaded the session afresh starts it
+	// without them, and the first may have been lost after the server took it.
+	// A queued clear isn't standing: it stays, as the server may still show what it clears.
+	outbox = outbox.filter((e) => e.key === undefined || !standing.has(e.key));
+	for (const [key, line] of standing) push(line, key);
 	return true;
 }
 

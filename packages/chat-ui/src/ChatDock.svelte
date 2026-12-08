@@ -9,6 +9,7 @@
 	import ChatComposer from './ChatComposer.svelte';
 	import ChatCompacting from './ChatCompacting.svelte';
 	import ChatGoal from './ChatGoal.svelte';
+	import ChatMods from './ChatMods.svelte';
 	import ChatOptions from './ChatOptions.svelte';
 	import ChatPlan from './ChatPlan.svelte';
 	import ChatPlugins from './ChatPlugins.svelte';
@@ -26,6 +27,7 @@
 		popover,
 		accounts = [],
 		defaultAccountName,
+		onShowTerminal,
 		class: className
 	}: {
 		chat: AgentChat;
@@ -45,6 +47,8 @@
 		accounts?: Pick<ClaudeAccount, 'id' | 'name'>[];
 		/** What the default `~/.claude` account is called. */
 		defaultAccountName?: string;
+		/** Switches the pane to its terminal (where other mods' views work). */
+		onShowTerminal?: () => void;
 		class?: string;
 	} = $props();
 
@@ -159,6 +163,9 @@
 			onRestart={() => chat.restart()}
 			onClose={() => (openFor = null)}
 		/>
+	{/if}
+	{#if chat.meta?.mods?.length && chat.live}
+		<ChatMods mods={chat.meta.mods} {onShowTerminal} />
 	{/if}
 	<ChatSuggestions {suggestions} onPick={(text) => (chat.draft.text = text)} />
 	<ChatComposer

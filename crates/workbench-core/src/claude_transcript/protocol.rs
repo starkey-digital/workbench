@@ -38,6 +38,8 @@ const HANDLED: &[&str] = &[
     "workbench_commands",
     "workbench_queued_read",
     "workbench_prompt_cache",
+    super::mods::STATUS,
+    super::mods::VIEW,
     // JSONL only
     "attachment",
     "ai-title",
@@ -64,6 +66,7 @@ const IGNORED: &[&str] = &[
     "system:notification",
     "system:files_persisted",
     "system:mirror_error",
+    // Kept only when it's a stored toast (`mods::toast`).
     "system:informational",
     // The plugin's: names a `goal_status` row the server reads from the JSONL.
     "workbench_goal_status",

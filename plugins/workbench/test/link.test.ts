@@ -397,3 +397,45 @@ test('each request asks the host to give up at the bound the link holds it to', 
 		['/mod/ask', 30_000]
 	]);
 });
+
+test('a hello says standing lines again once each, and keeps a queued clear', async () => {
+	const status = (plugin: string, text: string | null) => ({
+		type: 'workbench_mod_status',
+		plugin,
+		text
+	});
+	server.stand('status\nm', status('m', null), true);
+	server.stand('status\nn', status('n', 'running'), false);
+	server.stand('status\nn', status('n', 'passed'), false);
+	replies = [{ status: 200, text: JSON.stringify({ inSeq: 0, loaded: false }) }];
+	expect(await server.attach(fetch, true)).toBe(true);
+	calls = [];
+	await server.flush(fetch);
+	expect(calls[0].body.lines).toEqual([status('m', null), status('n', 'passed')]);
+	server.stand('status\nn', status('n', null), true);
+});
+
+const big = (n: number) => ({ type: 'assistant', n, text: 'a'.repeat(600 * 1024) });
+
+test('a request carries at most 1 MiB of the queue; the rest goes with the next', async () => {
+	server.emit(big(1), big(2), big(3));
+	await server.flush(fetch);
+	expect(calls[0].body.lines).toEqual([big(1)]);
+	expect(calls[0].body.seqs).toHaveLength(1);
+	await server.flush(fetch);
+	expect(calls[1].body.lines).toEqual([big(2)]);
+});
+
+test('a line no request could carry is never queued', async () => {
+	server.emit({ type: 'x', text: 'a'.repeat(3 * 1024 * 1024) }, { type: 'y' });
+	await server.flush(fetch);
+	expect(calls[0].body.lines).toEqual([{ type: 'y' }]);
+});
+
+test('the last lines go in bounded bodies, the bye with the last', () => {
+	server.emit(big(1), big(2), { type: 'result' });
+	const bodies = server.takeOutbox();
+	expect(bodies.map((b) => b.lines.length)).toEqual([1, 2]);
+	expect(bodies[1].lines.at(-1)).toEqual({ type: 'result' });
+	expect(server.takeOutbox()).toEqual([expect.objectContaining({ lines: [] })]);
+});

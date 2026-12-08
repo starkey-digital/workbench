@@ -7,9 +7,11 @@ import {
 	promptTitle,
 	register as registerChat
 } from './chat';
+import { register as registerMods } from './mods';
 
 export const register: Register = (on, options) => {
 	registerChat(on, options);
+	registerMods(on, options);
 	// The classic PostToolUse: a call that ran without error. The bridge only
 	// needs the tool and a Bash command; a Write's input and any tool's result
 	// can be whole files.

@@ -758,13 +758,22 @@ export const register: Register = (on) => {
 			return next(e);
 		}
 		if (link) {
-			// One request, inside the short bound an exit gets.
-			const bye = server.init('POST', server.takeOutbox());
+			// Inside the short bound an exit gets: what's queued, in bounded bodies, the last with the bye.
+			const bodies = server.takeOutbox().map((body) => server.init('POST', body));
+			const bye = bodies.pop();
 			server.open(null);
 			const left = Math.max(0, next.budget.remainingMs - 100);
 			await Promise.race([
 				(async () => {
 					await server.flush((u, i) => $.http.fetch(u, i));
+					// In order, a lost or failed (5xx) one tried again a little, so the bye doesn't
+					// skip a gap; one the server refused (4xx: another worker holds the session) isn't.
+					for (const body of bodies)
+						for (let tries = 0; tries < 3; tries++) {
+							const res = await $.http.fetch(`${link.url}/mod/out`, body).catch(() => undefined);
+							if (res && res.status < 500) break;
+							await $.clock.sleep(100);
+						}
 					await $.http.fetch(`${link.url}/mod/bye`, bye).catch(() => {});
 				})(),
 				$.clock.sleep(left)

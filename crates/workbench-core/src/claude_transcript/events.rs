@@ -176,6 +176,7 @@ fn event(
         title,
         detail: detail.map(str::trim).filter(|d| !d.is_empty()).map(clip),
         files,
+        source: None,
     }
 }
 
