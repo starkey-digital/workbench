@@ -236,12 +236,15 @@ fn run_claude(
 /// launch runs the embedded copy alone. `None` when released or not installed.
 /// An organization's listing can't be turned off: there both run. Not on
 /// Windows, whose shells would mangle the quoted JSON: there both run too.
-pub fn dev_launch_settings(account_dir: Option<&Path>) -> Option<&'static str> {
+pub fn dev_launch_settings(
+    account_dir: Option<&Path>,
+    cwd: Option<&Path>,
+) -> Option<&'static str> {
     if cfg!(windows) || uses_published_plugin() {
         return None;
     }
     let (_, claude_dir) = published::dirs_for(account_dir);
-    published::is_installed(&claude_dir)
+    published::is_installed(&claude_dir, cwd)
         .then_some(r#"{"enabledPlugins":{"workbench@workbench":false}}"#)
 }
 

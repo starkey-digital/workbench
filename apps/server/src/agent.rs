@@ -794,6 +794,12 @@ impl AgentManager {
         if session.is_replaced() {
             bail!("The chat just restarted; try again once it has reconnected.");
         }
+        // The replacement's plugin check, while the working `claude` still runs.
+        let account_dir = to.as_ref().map_or(config_dir.as_deref(), |(_, dir)| dir.as_deref());
+        workbench_core::claude_plugin::ensure_for_launch(
+            account_dir,
+            Some(std::path::Path::new(&req.cwd)),
+        )?;
         if to.is_some() {
             // Picks resolved against the old login's models may not exist on the new one.
             forget_picks(&self.model_picks, &self.effort_picks, &session_id);

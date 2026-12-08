@@ -48,13 +48,14 @@ pub struct ClaudeSessionLaunch {
 
 /// What a new terminal types once its shell starts: `command`, or Claude on
 /// `session` under the host's saved settings and projects (never both), its
-/// account's config dir `account_dir` (`None`: the default).
+/// account's config dir `account_dir` (`None`: the default), in `cwd`.
 pub fn startup_command(
     command: Option<String>,
     session: Option<&ClaudeSessionLaunch>,
     settings: &WorkbenchSettings,
     projects: &[ProjectConfig],
     account_dir: Option<&Path>,
+    cwd: Option<&Path>,
 ) -> Result<Option<String>> {
     match (command, session) {
         (Some(_), Some(_)) => bail!("send either command or claudeSession, not both"),
@@ -65,7 +66,7 @@ pub fn startup_command(
             } else {
                 crate::sandbox_runtime::settings_path()
             };
-            let extra = crate::claude_plugin::dev_launch_settings(account_dir);
+            let extra = crate::claude_plugin::dev_launch_settings(account_dir, cwd);
             terminal_command_with(session, settings, &sandbox, extra).map(Some)
         }
         (command, None) => Ok(command),
@@ -279,15 +280,15 @@ mod tests {
         let s = settings("default", false);
         let shell = Some("ls".to_string());
         assert_eq!(
-            startup_command(shell.clone(), None, &s, &[], None).unwrap(),
+            startup_command(shell.clone(), None, &s, &[], None, None).unwrap(),
             shell
         );
-        assert!(startup_command(shell, Some(&launch(true)), &s, &[], None).is_err());
+        assert!(startup_command(shell, Some(&launch(true)), &s, &[], None, None).is_err());
         let bad = ClaudeSessionLaunch {
             id: "not-a-uuid".into(),
             ..launch(true)
         };
-        assert!(startup_command(None, Some(&bad), &s, &[], None).is_err());
+        assert!(startup_command(None, Some(&bad), &s, &[], None, None).is_err());
     }
 
     #[test]
@@ -461,6 +462,7 @@ mod tests {
             Some(&launch(true)),
             &settings("default", true),
             &projects,
+            None,
             None,
         )
         .unwrap()

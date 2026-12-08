@@ -626,6 +626,7 @@ fn create(
             settings,
             projects,
             claude_config_dir.as_deref(),
+            Some(std::path::Path::new(&cwd)),
         )?,
     };
     let command = under_account(
