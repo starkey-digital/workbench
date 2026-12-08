@@ -139,17 +139,21 @@ enum Verdict {
 /// Scopes from the one that wins down, as Claude Code loads them.
 const PRECEDENCE: [&str; 4] = ["managed", "local", "project", "user"];
 
-/// Whether a launch can go ahead with the installs that apply to it: the
-/// enabled one that wins loads, and must be `want` without load errors.
-fn verdict(listed: &[Listed], want: &str) -> Verdict {
-    let rank = |p: &&Listed| {
+/// The install Claude Code loads: the enabled one of the highest scope.
+fn winner(listed: &[Listed]) -> Option<&Listed> {
+    listed.iter().filter(|p| p.enabled).min_by_key(|p| {
         PRECEDENCE
             .iter()
             .position(|s| *s == p.scope)
             .unwrap_or(PRECEDENCE.len())
-    };
+    })
+}
+
+/// Whether a launch can go ahead with the installs that apply to it: the
+/// one that loads must be `want` without load errors.
+fn verdict(listed: &[Listed], want: &str) -> Verdict {
     let errors = |p: &Listed| p.errors.as_array().cloned().unwrap_or_default();
-    let loads = listed.iter().filter(|p| p.enabled).min_by_key(rank);
+    let loads = winner(listed);
     if loads.is_none() && !listed.is_empty() {
         return Verdict::TurnedOff;
     }
@@ -226,18 +230,14 @@ fn bring_to(
             return None;
         }
     }
-    // This folder's own install wins over the person's: update it where it is.
-    for scope in ["local", "project"] {
-        if has(scope) {
-            run(project, &["plugin", "update", MARKETPLACE_PLUGIN, "--scope", scope]);
-            return None;
+    // Update the install that loads, where it is (a folder's from that folder).
+    match winner(listed).map(|p| p.scope.as_str()) {
+        Some(scope @ ("local" | "project")) => {
+            run(project, &["plugin", "update", MARKETPLACE_PLUGIN, "--scope", scope])
         }
-    }
-    if has("user") {
-        run(None, &["plugin", "update", MARKETPLACE_PLUGIN, "--scope", "user"]);
-    } else {
-        run(None, &["plugin", "install", MARKETPLACE_PLUGIN, "--scope", "user"]);
-    }
+        Some(_) => run(None, &["plugin", "update", MARKETPLACE_PLUGIN, "--scope", "user"]),
+        None => run(None, &["plugin", "install", MARKETPLACE_PLUGIN, "--scope", "user"]),
+    };
     None
 }
 
@@ -558,6 +558,21 @@ esac
             "plugin marketplace add starkey-digital/workbench#plugin-v0.71.0\n\
              plugin update workbench@workbench --scope local\n"
         );
+
+        // Turned off there, it doesn't load: the person's install is the one to update.
+        fs::remove_file(dir.join("argv.log")).unwrap();
+        fs::write(
+            dir.join("list.json"),
+            json!([
+                { "id": "workbench@workbench", "scope": "user", "version": "0.70.0", "enabled": true },
+                { "id": "workbench@workbench", "scope": "local", "version": "0.69.0", "enabled": false,
+                  "projectPath": project }
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let _ = ensure_in(&claude, Some(dir.as_path()), &dir, Some(project.as_path()), "0.71.0");
+        assert_eq!(calls(&dir), "plugin update workbench@workbench --scope user\n");
     }
 
     #[cfg(unix)]
