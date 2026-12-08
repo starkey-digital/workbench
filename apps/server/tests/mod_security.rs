@@ -234,6 +234,26 @@ async fn a_terminal_token_reaches_only_its_own_session() {
         .iter()
         .all(|s| s["sessionId"] != "../../etc"));
 
+    // A `claude` a hook runs in B's terminal holds its token: its own session's
+    // end leaves B attached, and only B's own bye detaches it.
+    let bye = |sid: &str| {
+        client
+            .post(format!("{mod_url}/mod/bye"))
+            .header(
+                "x-workbench-mod-token",
+                b["WORKBENCH_MOD_TOKEN"].as_str().unwrap(),
+            )
+            .json(&json!({"sessionId": sid, "lines": [], "epoch": "nested-worker"}))
+            .send()
+    };
+    assert!(bye(SID_D).await.unwrap().status().is_success());
+    summary(&summaries().await, SID_B);
+    assert!(bye(SID_B).await.unwrap().status().is_success());
+    assert!(
+        summaries().await.iter().all(|s| s["sessionId"] != SID_B),
+        "detached by its own bye"
+    );
+
     // Both chats let go of their terminals, which keep polling until closed.
     for pane in &panes {
         support::close_pane(&base, pane).await;

@@ -343,6 +343,8 @@ async fn refresh_attention(session: &std::sync::Arc<AgentSession>) -> ApiResult<
 }
 
 /// The terminal's `claude` is leaving: its last lines, then the chat detaches.
+/// Only when it names this chat: a `claude` a hook runs inside the terminal
+/// inherits its token, and its own session's end must not end the chat.
 pub async fn bye(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -355,7 +357,18 @@ pub async fn bye(
         let seqs = body.seqs.as_deref();
         // Its last lines may come from a replaced worker: the chat detaches all the same.
         let _ = agents.feed_mod(&session, &body.lines, body.epoch.as_deref(), body.seq, seqs);
-        agents.detach(&session);
+        // After the lines: a `/clear` among them names the id it leaves under.
+        let named = agents
+            .get(&body.session_id)
+            .is_some_and(|s| std::sync::Arc::ptr_eq(&s, &session));
+        if named {
+            agents.detach(&session);
+        } else {
+            tracing::info!(
+                "chat {}: ignored the end of another claude in its terminal",
+                short_id(&session.id())
+            );
+        }
         Ok(())
     })
     .await?;
