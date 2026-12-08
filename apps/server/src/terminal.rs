@@ -661,6 +661,11 @@ fn create(
     if let (Some(mode), Some(_)) = (launch_mode, token.as_ref()) {
         mod_env.push(("WORKBENCH_PERMISSION_MODE", mode));
     }
+    // The host picks a session's account and moves its file there (an account
+    // switch): CLI 2.1.339+ would stop the chat at a dialog asking to confirm it.
+    if body.claude_session.is_some() && token.is_some() {
+        mod_env.push(("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "1".to_string()));
+    }
     let created = terminals.create(
         cwd,
         body.name,
