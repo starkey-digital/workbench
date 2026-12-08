@@ -18,7 +18,7 @@ Open the `.dmg` and drag Workbench to your Applications folder.
 
 ### Claude Code plugin
 
-Workbench tracks Claude session activity and runs its chats with its own Claude Code plugin ([`plugins/workbench`](plugins/workbench)), published with each release on this repo's `release` branch (a Claude Code marketplace). Workbench installs it itself (`claude plugin marketplace add starkey-digital/workbench#release`, then `claude plugin install workbench@workbench`) and updates it with the app, and starts Claude only with the plugin version it was released with, so there's nothing to install by hand.
+Workbench tracks Claude session activity and runs its chats with its own Claude Code plugin ([`plugins/workbench`](plugins/workbench)), published with each release at this repo's tag `plugin-v<version>` (a Claude Code marketplace). Workbench installs its own version itself (`claude plugin marketplace add starkey-digital/workbench#plugin-v<version>`, then `claude plugin install workbench@workbench`), moves it along when the app updates, and starts Claude only with that exact version, so there's nothing to install by hand. Workbench 0.69 and older remove a `workbench` marketplace at startup, so don't run one beside a newer Workbench under the same Claude config.
 
 **Team and Enterprise organizations:** Claude Code's built-in `cc-plugin-sec-default` passes every classic hook over plugins a person installs, which costs Workbench its chat approvals, titles and more. List the plugin in the organization's managed settings (claude.ai admin settings → Claude Code → managed settings) instead, so it runs in the organization's tier:
 
@@ -33,7 +33,7 @@ Workbench tracks Claude session activity and runs its chats with its own Claude 
 }
 ```
 
-Leave `autoUpdate` off: Workbench updates the plugin when it updates, so a newer plugin never reaches an older app.
+The `release` branch follows the newest release, so the organization's machines need the newest Workbench: an older one refuses to start Claude with a newer plugin and asks to be updated. Leave `autoUpdate` off: Workbench updates the plugin when it updates, so a newer plugin never reaches an older app.
 
 ## Features
 

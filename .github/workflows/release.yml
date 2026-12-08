@@ -392,29 +392,54 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload ${{ github.ref_name }} dist-android/* --clobber --repo ${{ github.repository }}
 
-      - name: Publish release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit ${{ github.ref_name }} --draft=false --repo ${{ github.repository }}
-
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
       # A released Workbench launches Claude only with the plugin version it was released
-      # with (`workbench_core::claude_plugin::published`). The `release` branch is the
-      # marketplace it and organizations install from: this tag, with that version stamped
-      # into `plugin.json`. Moved only once the release is out, so no plugin is offered
-      # before the app that runs it.
-      - name: Publish the Claude plugin
+      # with (`workbench_core::claude_plugin::published`), installed from this repo's
+      # marketplace at the tag `plugin-v<version>`: this release's tag with that version
+      # stamped into `plugin.json`. Pushed before the release is published, so no app
+      # ships without its plugin; a re-run finds it there and leaves it.
+      - name: Tag the Claude plugin
         run: |
           VERSION=${GITHUB_REF_NAME#v}
-          git checkout --detach "$GITHUB_REF_NAME"
+          TAG="plugin-v${VERSION}"
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "${TAG} is already published"; exit 0
+          fi
+          git checkout -q --detach "$GITHUB_REF_NAME"
           sed -i "s/\"version\": \".*\"/\"version\": \"${VERSION}\"/" plugins/workbench/.claude-plugin/plugin.json
+          grep -q "\"version\": \"${VERSION}\"" plugins/workbench/.claude-plugin/plugin.json
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -qam "chore(plugin): publish the Workbench plugin ${VERSION}"
-          git push --force origin HEAD:refs/heads/release
+          git tag "$TAG"
+          git push origin "refs/tags/${TAG}"
           git checkout -q "$GITHUB_REF_NAME"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit ${{ github.ref_name }} --draft=false --repo ${{ github.repository }}
+
+      # Organizations list the marketplace at the `release` branch in managed settings: the
+      # newest release's plugin. Moved forward only (a re-run or an older patch release
+      # leaves it), never to a prerelease. The release is out by now, so a failure here
+      # only fails this step.
+      - name: Move the release branch to this plugin
+        continue-on-error: true
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          case "$VERSION" in *-*) echo "Prerelease: release stays"; exit 0;; esac
+          OLD=$(git rev-parse -q --verify refs/remotes/origin/release || true)
+          if [ -n "$OLD" ]; then
+            CURRENT=$(git show "$OLD:plugins/workbench/.claude-plugin/plugin.json" | jq -r .version)
+            NEWEST=$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -n1)
+            if [ "$CURRENT" = "$VERSION" ] || [ "$NEWEST" != "$VERSION" ]; then
+              echo "release has ${CURRENT}; leaving it"; exit 0
+            fi
+          fi
+          git push --force-with-lease="refs/heads/release:${OLD}" origin "refs/tags/plugin-v${VERSION}^{commit}:refs/heads/release"
 
       # A PR that fixes a Sentry issue starts a line of its body with `Fixes WORKBENCH-X`,
       # which Kodiak's squash puts in the commit. Once the release is out, resolve every
@@ -427,7 +452,7 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: |
           api=https://sentry.starkeydigital.com/api/0
-          prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
           ids=$(git log ${prev:+"$prev.."}"$GITHUB_REF_NAME" --format=%B \
             | grep -oiE '^ *(fix(es|ed)?|close[sd]?|resolve[sd]?):? +WORKBENCH-[0-9A-Z]+' \
             | tr '[:lower:]' '[:upper:]' | grep -oE 'WORKBENCH-[0-9A-Z]+' | sort -u || true)

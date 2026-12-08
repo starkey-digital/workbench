@@ -1,9 +1,10 @@
 //! The `workbench` Claude Code plugin (`plugins/workbench`) reports session
 //! activity to the desktop's hook bridge and makes a terminal `claude` a chat.
 //!
-//! A released Workbench runs the plugin published with it (`published`: the
-//! `release` branch's marketplace, listed by an organization or installed by
-//! Workbench) and launches Claude only with the version it was released with.
+//! A released Workbench runs the plugin published with it (`published`: this
+//! repo's marketplace at the release's `plugin-v<version>` tag, installed by
+//! Workbench, or at the `release` branch, listed by an organization) and
+//! launches Claude only with the version it was released with.
 //! A build from source (`plugin.json` at [`DEV_VERSION`]) loads its embedded
 //! copy into every process it starts through `CLAUDE_CODE_PLUGIN_DIRS`.
 
@@ -11,9 +12,11 @@ mod published;
 
 use std::ffi::OsString;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use serde_json::Value;
@@ -191,37 +194,75 @@ fn is_our_source(source: &Value) -> bool {
     github_repo(source).is_some_and(|repo| MARKETPLACE_REPOS.contains(&repo.as_str()))
 }
 
+/// How long one `claude plugin` call may take (it clones from GitHub) before
+/// it's killed, so a stalled network can't hold a launch.
+const CLI_DEADLINE: Duration = Duration::from_secs(60);
+
 fn run_claude(claude: &Path, account_dir: Option<&Path>, cwd: &Path, args: &[&str]) -> bool {
     let mut cmd = crate::shell::command(claude);
-    cmd.args(args).current_dir(cwd).stdin(Stdio::null());
+    cmd.args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
     match account_dir {
         Some(dir) => cmd.env(crate::claude_accounts::CONFIG_DIR_ENV, dir),
         None => cmd.env_remove(crate::claude_accounts::CONFIG_DIR_ENV),
     };
-    match cmd.output() {
-        Ok(out) if out.status.success() => true,
-        Ok(out) => {
-            log::warn!(
-                "`claude {}` failed ({}): {}",
-                args.join(" "),
-                out.status,
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
-            false
-        }
+    let shown = args.join(" ");
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
         Err(e) => {
-            log::warn!("couldn't run `claude {}`: {e}", args.join(" "));
+            log::warn!("couldn't run `claude {shown}`: {e}");
+            return false;
+        }
+    };
+    // Read on its own thread: a full pipe would stall the child.
+    let stderr = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = pipe.read_to_string(&mut text);
+            text
+        })
+    });
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if started.elapsed() < CLI_DEADLINE => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                log::warn!("`claude {shown}` took over {CLI_DEADLINE:?}; stopped it");
+                break None;
+            }
+            Err(e) => {
+                log::warn!("waiting on `claude {shown}`: {e}");
+                break None;
+            }
+        }
+    };
+    match status {
+        Some(status) if status.success() => true,
+        // Only once it exited: a killed CLI's child (git) may hold the pipe.
+        Some(status) => {
+            let stderr = stderr.and_then(|t| t.join().ok()).unwrap_or_default();
+            log::warn!("`claude {shown}` failed ({status}): {}", stderr.trim());
             false
         }
+        None => false,
     }
 }
 
 /// From source, the `--settings` that turns the published plugin off where
 /// it's installed (the released Workbench on this machine put it there), so a
 /// launch runs the embedded copy alone. `None` when released or not installed.
-/// An organization's listing can't be turned off: there both run.
+/// An organization's listing can't be turned off: there both run. Not on
+/// Windows, whose shells would mangle the quoted JSON: there both run too.
 pub fn dev_launch_settings(account_dir: Option<&Path>) -> Option<&'static str> {
-    if uses_published_plugin() {
+    if cfg!(windows) || uses_published_plugin() {
         return None;
     }
     let (_, claude_dir) = published::dirs_for(account_dir);
