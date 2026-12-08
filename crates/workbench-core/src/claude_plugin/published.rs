@@ -293,7 +293,7 @@ struct Repair {
     finished: Condvar,
 }
 
-/// In-flight repairs by config dir and launch folder.
+/// In-flight repairs by config dir, and launch folder for a folder's own install.
 static REPAIRS: Mutex<BTreeMap<(PathBuf, Option<PathBuf>), Arc<Repair>>> =
     Mutex::new(BTreeMap::new());
 
@@ -333,12 +333,19 @@ pub(super) fn ensure_in(
     want: &str,
 ) -> Result<()> {
     let started = Instant::now();
-    match judge(&ask(claude, account_dir, project)?, claude_dir, want) {
+    let initial = ask(claude, account_dir, project)?;
+    match judge(&initial, claude_dir, want) {
         Verdict::Ready => return Ok(()),
         Verdict::TurnedOff => return Err(turned_off()),
         Verdict::Wrong(_) => {}
     }
-    let key = (claude_dir.to_path_buf(), project.map(Path::to_path_buf));
+    // One repair per account unless the install that loads is this folder's
+    // own: launches in other folders and the startup check share it.
+    let folders_own = winner(&initial).is_some_and(|p| matches!(p.scope.as_str(), "local" | "project"));
+    let key = (
+        claude_dir.to_path_buf(),
+        project.filter(|_| folders_own).map(Path::to_path_buf),
+    );
     let repair = {
         let mut repairs = lock(&REPAIRS);
         if let Some(running) = repairs.get(&key) {
@@ -371,7 +378,16 @@ pub(super) fn ensure_in(
         .0
         .clone();
     match done {
-        Some(done) => done.map_err(|e| anyhow!(e)),
+        Some(Err(e)) => Err(anyhow!(e)),
+        // An account-wide repair checked no folder: check this one.
+        Some(Ok(())) if project.is_some() && !folders_own => {
+            match judge(&ask(claude, account_dir, project)?, claude_dir, want) {
+                Verdict::Ready => Ok(()),
+                Verdict::TurnedOff => Err(turned_off()),
+                Verdict::Wrong(why) => bail!(why),
+            }
+        }
+        Some(Ok(())) => Ok(()),
         None => bail!(
             "Claude Code's Workbench plugin {want} is still being installed; try again in a moment."
         ),
