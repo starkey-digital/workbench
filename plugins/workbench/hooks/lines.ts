@@ -74,6 +74,19 @@ export function slimResult(result: unknown): Line | undefined {
 	return kept.length ? Object.fromEntries(kept) : undefined;
 }
 
+/** Auto mode's classifier denied a call. One per call: its uuid is the call's. */
+export function deniedLine(tool: string, toolUseId: string, reason: string | undefined): Line {
+	return {
+		type: 'system',
+		subtype: 'permission_denied',
+		tool_name: tool,
+		tool_use_id: toolUseId,
+		decision_reason_type: 'classifier',
+		decision_reason: reason,
+		uuid: `wbmod-denied-${toolUseId}`
+	};
+}
+
 /**
  * A queued `SendFeedback` draft, said in the chat: its review card and `/feedback`
  * are the terminal's only (no plugin API reads or sends a draft). Nothing when

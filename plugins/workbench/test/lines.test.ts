@@ -3,6 +3,7 @@ import {
 	askAnswer,
 	asksInTerminalOnly,
 	commandRowOutput,
+	deniedLine,
 	feedbackDraftLine,
 	promptCacheLine,
 	queuedPrompt,
@@ -107,4 +108,16 @@ test('the prompt cache is told with its lifetime in seconds, and no expiry once 
 	});
 	expect(promptCacheLine({ isWarm: true, expiresAt: 1_000, ttl: '30m' as '5m' })).toBeUndefined();
 	expect(promptCacheLine(undefined)).toBeUndefined();
+});
+
+test('a classifier denial is one card per call', () => {
+	expect(deniedLine('Bash', 'toolu_1', 'Deletes files outside the project')).toEqual({
+		type: 'system',
+		subtype: 'permission_denied',
+		tool_name: 'Bash',
+		tool_use_id: 'toolu_1',
+		decision_reason_type: 'classifier',
+		decision_reason: 'Deletes files outside the project',
+		uuid: 'wbmod-denied-toolu_1'
+	});
 });

@@ -5,6 +5,7 @@ import type {
 	SessionPromptCache,
 	TurnStepInput
 } from 'claude-code';
+import { forward } from './bridge';
 import * as server from './link';
 import { PendingAsks } from './asks';
 import { notifiedJobs, startJob, stoppedJobs } from './jobs';
@@ -15,6 +16,7 @@ import {
 	asksInTerminalOnly,
 	attachedFiles,
 	commandRowOutput,
+	deniedLine,
 	feedbackDraftLine,
 	KEEPALIVE_PROMPT,
 	modelOption,
@@ -455,6 +457,8 @@ function commandsLine(commands: readonly { name: string; description: string }[]
 export const register: Register = (on) => {
 	on('session.start', async ($, e, next) => {
 		const result = await next(e);
+		// Not awaited: the chat's hello below mustn't wait on the bridge.
+		void forward($, { hook_event_name: 'SessionStart' });
 		const url = await $.env.get('WORKBENCH_MOD_URL');
 		const token = await $.env.get('WORKBENCH_MOD_TOKEN');
 		if (!url || !token) return result;
@@ -803,6 +807,9 @@ export const register: Register = (on) => {
 		if (chatCommand) chatCommand.answered = true;
 		failure = undefined;
 		failedResult = undefined;
+		// Not at `prompt.submit`: the chat's prompts are this plugin's own submits,
+		// which its own hooks don't hear. Not awaited: no turn waits on the bridge.
+		void forward($, { hook_event_name: 'UserPromptSubmit' });
 		const result = await next(e);
 		const commands = server.current() ? commandsLine(await $.command.list()) : undefined;
 		if (commands) emit(commands);
@@ -993,7 +1000,7 @@ export const register: Register = (on) => {
 		return shown;
 	});
 
-	on('turn.complete', ($, e, next) => {
+	on('turn.complete', async ($, e, next) => {
 		const linked = server.current() !== null;
 		const task = e.agentId && asyncAgents.has(e.agentId) ? agentTasks.get(e.agentId) : undefined;
 		if (e.agentId) stoppedAgents.delete(e.agentId);
@@ -1085,7 +1092,11 @@ export const register: Register = (on) => {
 				void chatSubmit($.prompt.submit({ text: QUEUED_NUDGE, asUser: true })).catch(() => {});
 			}
 		}
-		return next(e);
+		const result = await next(e);
+		// The classic Stop: not after an interrupt or an API error.
+		if (!e.agentId && (e.reason === 'answer' || e.reason === 'refusal'))
+			await forward($, { hook_event_name: 'Stop' });
+		return result;
 	});
 
 	// An API error ended the turn: the chat says why instead of a bare failure.
@@ -1124,16 +1135,7 @@ export const register: Register = (on) => {
 	on('classic.PermissionDenied', ($, e, next) => {
 		noteClassicHook(e.permission_mode, (k, v) => $.store.set(k, v));
 		pendingAsks.drop(e.tool_use_id);
-		if (server.current() && !e.agent_id)
-			emit({
-				type: 'system',
-				subtype: 'permission_denied',
-				tool_name: e.tool_name,
-				tool_use_id: e.tool_use_id,
-				decision_reason_type: 'classifier',
-				decision_reason: e.reason,
-				uuid: `wbmod-denied-${e.tool_use_id}`
-			});
+		if (server.current() && !e.agent_id) emit(deniedLine(e.tool_name, e.tool_use_id, e.reason));
 		return next(e);
 	});
 
@@ -1506,7 +1508,12 @@ export const register: Register = (on) => {
 		const verdict = await next(e);
 		if (classicReached || !server.current() || e.tool === ASKED_IN_CALL) return verdict;
 		const shown = askedInTerminal.get(e.tool_use_id);
-		if (verdict.decision === 'ask' && !shown && e.approver === 'person')
+		// The classifier's deny, which `classic.PermissionDenied` reports where it
+		// reaches the mod.
+		if (verdict.decision === 'deny' && !verdict.plugin) {
+			pendingAsks.drop(e.tool_use_id);
+			if (!e.agentId) emit(deniedLine(e.tool, e.tool_use_id, verdict.reason));
+		} else if (verdict.decision === 'ask' && !shown && e.approver === 'person')
 			await showInTerminal(
 				(u, i) => $.http.fetch(u, i),
 				(ms, fn) => $.clock.after(ms, fn),
