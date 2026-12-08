@@ -333,6 +333,7 @@
 					accounts={accountHost.claudeAccounts}
 					defaultAccountName={accountHost.defaultAccountName}
 					answerHint="Answer {agentLabel} above first"
+					{onShowTerminal}
 					onResume={() => (resumeOpen = true)}
 					onThread={(id, label) => {
 						if (workspace)

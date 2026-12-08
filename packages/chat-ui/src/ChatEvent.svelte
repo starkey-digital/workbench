@@ -1,5 +1,6 @@
 <script lang="ts">
 	import BanIcon from '@lucide/svelte/icons/ban';
+	import BellIcon from '@lucide/svelte/icons/bell';
 	import BrainIcon from '@lucide/svelte/icons/brain';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
@@ -14,17 +15,25 @@
 		permissionDenied: ShieldAlertIcon,
 		hook: WebhookIcon,
 		memory: BrainIcon,
-		refusal: BanIcon
+		refusal: BanIcon,
+		toast: BellIcon
 	};
 	const Icon = $derived(ICONS[item.event] ?? WebhookIcon);
 	const files = $derived(item.files ?? []);
 	const expandable = $derived(Boolean(item.detail) || files.length > 0);
-	const tone = $derived(item.event === 'memory' ? 'text-wb-ink-soft' : 'text-wb-warn');
+	const tone = $derived(
+		item.event === 'memory' || item.event === 'toast' ? 'text-wb-ink-soft' : 'text-wb-warn'
+	);
 </script>
 
 {#snippet line()}
 	<Icon class={cn('size-3.5 shrink-0', tone)} aria-hidden="true" />
-	<span class="min-w-0 truncate">{item.title}</span>
+	{#if item.source}
+		<span class="shrink-0 font-medium text-wb-ink-soft">{item.source}</span>
+	{/if}
+	<span class="min-w-0 truncate" title={item.event === 'toast' ? item.title : undefined}
+		>{item.title}</span
+	>
 {/snippet}
 
 {#if expandable}

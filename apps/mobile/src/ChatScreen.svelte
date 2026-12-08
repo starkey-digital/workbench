@@ -327,6 +327,7 @@
 				defaultAccountName={client.defaultAccountName}
 				onResume={() => (reviewOpen = 'history')}
 				onThread={(sessionId) => client.resume('codex', ref, sessionId)}
+				onShowTerminal={showTerminal}
 			/>
 		</div>
 	</ViewBoundary>

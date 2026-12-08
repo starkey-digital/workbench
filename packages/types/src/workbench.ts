@@ -707,7 +707,7 @@ export type TranscriptItem =
 			content?: Record<string, unknown>;
 	  }
 	| { kind: 'notice'; id: string; text: string; inTerminal?: true }
-	/** Something around the conversation: a denied tool, a hook that failed or blocked, recalled memories, a refusal. */
+	/** Something around the conversation: a denied tool, a hook that failed or blocked, recalled memories, a refusal, another mod's toast. */
 	| {
 			kind: 'event';
 			id: string;
@@ -716,9 +716,11 @@ export type TranscriptItem =
 			detail?: string;
 			/** Memory files (paths or URLs) for `memory`. */
 			files?: string[];
+			/** The mod a `toast` came from. */
+			source?: string;
 	  };
 
-export type TranscriptEventKind = 'permissionDenied' | 'hook' | 'memory' | 'refusal';
+export type TranscriptEventKind = 'permissionDenied' | 'hook' | 'memory' | 'refusal' | 'toast';
 
 /** An artifact on claude.ai an `Artifact` call published or opened (mirror of core `ArtifactInfo`). */
 export interface ArtifactInfo {
@@ -834,6 +836,30 @@ export interface TranscriptMeta {
 	goal?: GoalInfo;
 	/** Claude only: ids of user items put into the running turn that no model request has read yet. */
 	unreadQueued?: string[];
+	/** Claude only: other mods' status lines, bands and panes in the chat's `claude`. */
+	mods?: ModInfo[];
+}
+
+/**
+ * A tree a mod drew (mirror of core `ModInfo`'s plain data): an element's
+ * `type` (`Box`, `Text`, `Button`, …), its `props`, and children that are
+ * elements or strings. A button's `press` handle stays with the mod.
+ */
+export interface ModTree {
+	type: string;
+	props?: Record<string, unknown>;
+	children?: (ModTree | string | number | null)[];
+}
+
+/** One other mod's UI the chat can show, view-only (mirror of core `ModInfo`). */
+export interface ModInfo {
+	plugin: string;
+	/** Its `$.ui.status` line. */
+	status?: string;
+	/** What it last drew above the prompt. */
+	band?: ModTree;
+	/** Its open panes, in open order. */
+	panes?: { id: string; title?: string; tree: ModTree }[];
 }
 
 /**

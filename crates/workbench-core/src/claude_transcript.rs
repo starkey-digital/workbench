@@ -24,6 +24,7 @@ mod elicitation;
 mod events;
 mod goal;
 mod items;
+mod mods;
 mod parse;
 mod protocol;
 mod summary;
@@ -42,6 +43,7 @@ pub use items::{
     SlashCommand, TaskInfo, ToolStatus, TranscriptItem, TranscriptMeta,
 };
 
+pub use mods::{ModInfo, ModPane};
 pub(crate) use parse::{clip, clip_patch, clip_value, str_at, MAX_TEXT_BYTES};
 use parse::{document_names, tool_output_text, user_visible_text, UserText};
 pub use parse::{find_subagent_transcript, find_transcript, is_uuid};
@@ -269,6 +271,9 @@ impl Transcript {
             // The plugin's: a model request read the prompts put into its turn.
             Some("workbench_queued_read") => self.meta.unread_queued.clear(),
             Some("workbench_prompt_cache") => self.apply_prompt_cache(obj),
+            Some(kind @ (mods::STATUS | mods::VIEW)) => {
+                mods::apply(&mut self.meta.mods, kind, obj)
+            }
             Some(TERMINAL_ELICITATION) => self.apply_terminal_elicitation(obj, &mut changed),
             Some(TERMINAL_ELICITATION_ANSWERED) => {
                 self.answer_terminal_elicitation(obj, &mut changed)
@@ -349,6 +354,11 @@ impl Transcript {
                 }
                 Some("task_started" | "task_progress" | "task_updated" | "task_notification") => {
                     self.apply_task(obj)
+                }
+                Some("informational") => {
+                    if let Some(item) = mods::toast(obj, self.event_id(obj)) {
+                        self.upsert(item, &mut changed);
+                    }
                 }
                 Some("compact_boundary") => {
                     let id = str_at(obj, "uuid").unwrap_or("compact").to_string();
@@ -594,6 +604,8 @@ impl Transcript {
         self.meta.retry = None;
         self.meta.compacting_since = None;
         self.meta.unread_queued.clear();
+        // The old process's mods went with it.
+        self.meta.mods.clear();
     }
 
     /// Put back the meta a client's request changed when it couldn't be sent.

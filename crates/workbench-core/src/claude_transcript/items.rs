@@ -126,7 +126,8 @@ pub enum TranscriptItem {
         in_terminal: bool,
     },
     /// Something the CLI did around the conversation worth a line in it: a
-    /// denied tool, a hook that failed or blocked, recalled memories, a refusal.
+    /// denied tool, a hook that failed or blocked, recalled memories, a
+    /// refusal, another mod's toast.
     Event {
         id: String,
         event: EventKind,
@@ -136,6 +137,9 @@ pub enum TranscriptItem {
         /// Memory files (paths or URLs) for [`EventKind::Memory`].
         #[serde(skip_serializing_if = "Vec::is_empty")]
         files: Vec<String>,
+        /// The mod a [`EventKind::Toast`] came from.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
     },
 }
 
@@ -146,6 +150,7 @@ pub enum EventKind {
     Hook,
     Memory,
     Refusal,
+    Toast,
 }
 
 impl TranscriptItem {
@@ -332,6 +337,9 @@ pub struct TranscriptMeta {
     /// `workbench_queued_read` or the turn's end): the chat's Send now targets.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unread_queued: Vec<String>,
+    /// Other mods' status lines, bands and panes in the chat's `claude`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mods: Vec<super::mods::ModInfo>,
 }
 
 fn is_zero(n: &u32) -> bool {
