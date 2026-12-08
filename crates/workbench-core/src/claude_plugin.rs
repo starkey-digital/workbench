@@ -197,29 +197,36 @@ fn is_our_source(source: &Value) -> bool {
 /// it's killed, so a stalled network can't hold a launch.
 const CLI_DEADLINE: Duration = Duration::from_secs(60);
 
-/// Runs `claude <args>` under `account_dir`'s config. From the temp dir: an
-/// account's folder may not exist yet, and no project's settings should apply.
-fn run_claude(claude: &Path, account_dir: Option<&Path>, args: &[&str]) -> bool {
+/// Runs `claude <args>` under `account_dir`'s config, in `cwd` (else the temp
+/// dir: an account's folder may not exist yet, and no project's settings
+/// should apply); its stdout when it succeeds.
+fn run_claude(
+    claude: &Path,
+    account_dir: Option<&Path>,
+    cwd: Option<&Path>,
+    args: &[&str],
+) -> Option<String> {
     let mut cmd = crate::shell::tool(claude);
-    cmd.args(args).current_dir(std::env::temp_dir());
+    cmd.args(args)
+        .current_dir(cwd.map_or_else(std::env::temp_dir, Path::to_path_buf));
     match account_dir {
         Some(dir) => cmd.env(crate::claude_accounts::CONFIG_DIR_ENV, dir),
         None => cmd.env_remove(crate::claude_accounts::CONFIG_DIR_ENV),
     };
     let shown = args.join(" ");
     match crate::shell::run_with_timeout(&mut cmd, CLI_DEADLINE) {
-        Ok(out) if out.status.success() => true,
+        Ok(out) if out.status.success() => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
         Ok(out) => {
             log::warn!(
                 "`claude {shown}` failed ({}): {}",
                 out.status,
                 String::from_utf8_lossy(&out.stderr).trim()
             );
-            false
+            None
         }
         Err(e) => {
             log::warn!("`claude {shown}`: {e}");
-            false
+            None
         }
     }
 }
