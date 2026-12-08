@@ -15,14 +15,17 @@ export type Answer = {
 };
 
 /**
- * Sent when chat prompts put into a turn were never read by it: the model
- * finds them in the conversation already. Core's `QUEUED_NUDGE` hides it.
+ * The chat's Send now for prompts already put into the running turn; core's
+ * `QUEUED_NUDGE` hides it. Sent only once they were read: one still pending
+ * runs as the next turn when the abort ends this one.
  */
 export const QUEUED_NUDGE = 'Please answer the message I sent while you were working.';
 /** The server's prompt-cache ping; core's `KEEPALIVE_PROMPT`. */
 export const KEEPALIVE_PROMPT = 'Workbench cache keep-alive. Reply with only "ok".';
 /** How the CLI frames a prompt typed while a turn runs; core's `QUEUED_PROMPT_PREFIX`. */
 export const QUEUED_PREFIX = 'The user sent a new message while you were working:\n';
+// What follows the prompt in that frame: 2.1.339's note, or an older plugin's.
+const QUEUED_ENDS = ['\n\nThis is how Claude Code surfaces', '\n\nIMPORTANT:'];
 const ATTACHED_FILES = '\n\nAttached files (read each with the Read tool):\n';
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -157,9 +160,16 @@ export function slashCommand(text: string): { command: string; args: string } | 
 	return m ? { command: m[1], args: m[2]?.trim() ?? '' } : undefined;
 }
 
-/** A chat prompt put into a running turn, framed as the CLI frames a typed one. */
-export function midTurn(text: string, files?: readonly string[]): string {
-	return `${QUEUED_PREFIX}${withAttachments(text, files)}\n\nIMPORTANT: After completing your current task, you MUST address the user's message above. Do not ignore it.`;
+/**
+ * What was sent of a prompt the CLI folded into a running turn (a
+ * `queued_command` row): since 2.1.339 its frame is in a system reminder.
+ */
+export function queuedPrompt(text: string): string | undefined {
+	const framed = text.replace(/^<system-reminder>\n/, '').replace(/\n<\/system-reminder>\s*$/, '');
+	if (!framed.startsWith(QUEUED_PREFIX)) return undefined;
+	const rest = framed.slice(QUEUED_PREFIX.length);
+	const end = Math.min(...QUEUED_ENDS.map((m) => rest.indexOf(m)).filter((i) => i >= 0));
+	return rest.slice(0, end);
 }
 
 /**

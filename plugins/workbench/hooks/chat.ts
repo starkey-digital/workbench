@@ -16,11 +16,10 @@ import {
 	commandRowOutput,
 	feedbackDraftLine,
 	KEEPALIVE_PROMPT,
-	midTurn,
 	modelOption,
 	promptText,
+	queuedPrompt,
 	QUEUED_NUDGE,
-	QUEUED_PREFIX,
 	raisesEffort,
 	rateLimitLine,
 	effortFor,
@@ -152,11 +151,10 @@ let replacing: string | undefined;
 let owedResult = false;
 /** Send now's abort and prompt, which later chat prompts wait behind. */
 let sendingNow: Promise<void> | undefined;
-/** A turn Send now's abort didn't end in time: the prompt went into it, so its end answers it. */
-let sentInto: string | undefined;
 const LIVE_AGENT = new Set(['pending', 'running', 'waiting']);
-// Chat prompts appended into the running turn that no request has read yet.
-let injected: string[] = [];
+// Chat prompts sent into the running turn (`wait: false`) that haven't
+// entered it, or started a turn of their own, yet.
+const injected: string[] = [];
 // Prompts the plugin submitted itself, kept out of the chat (each echoes once).
 const echoed = new Set<string>();
 // What the latest command printed, through its `text` or its transcript row,
@@ -458,8 +456,9 @@ export const register: Register = (on) => {
 		// is said again from the timer below, so the session still becomes a chat.
 		await server.attach(fetch, false, after);
 
-		// A chat prompt. A plugin's submit waits for the turn to end, so
-		// mid-turn it joins the running turn the way a typed prompt would.
+		// A chat prompt. Mid-turn it joins the running turn as a typed prompt
+		// would: at its next step, or as the next turn if this one ends first
+		// (a Stop included).
 		const chatPrompt = async (line: Line, sentNow = false) => {
 			const message = line.message as { content?: unknown } | undefined;
 			const text = promptText(message?.content);
@@ -480,12 +479,8 @@ export const register: Register = (on) => {
 						$.clock.sleep(SEND_NOW_ABORT_MS)
 					]);
 					// Still running: it ends on its own, with its own `result`, and
-					// this prompt joins it as any mid-turn prompt does. The abort may
-					// still land: that end then asks for this prompt's answer.
-					if (replacing === turnId) {
-						replacing = undefined;
-						sentInto = turnId;
-					}
+					// this prompt joins it as any mid-turn prompt does.
+					if (replacing === turnId) replacing = undefined;
 					await chatPrompt(after, true);
 				})().finally(() => (sendingNow = undefined));
 				return;
@@ -549,15 +544,12 @@ export const register: Register = (on) => {
 			// The running turn keeps the cache warm itself, and a keep-alive put
 			// into it would hide its reply: its `result` ends the chat's wait.
 			if (text === KEEPALIVE_PROMPT && runningTurn) return;
-			const appended = runningTurn
-				? await $.session
-						.append({
-							message: { type: 'user', content: [{ type: 'text', text: midTurn(text, files) }] }
-						})
-						.catch((err: unknown) => ({ deny: String(err) }))
-				: undefined;
-			if (appended && !appended.deny && runningTurn) {
-				injected.push(text);
+			// Send now for prompts still pending: the abort has them run next.
+			if (text === QUEUED_NUDGE && sentNow && injected.length > 0) return;
+			const sent = withAttachments(text, files);
+			const into = runningTurn !== undefined;
+			if (into) {
+				injected.push(sent);
 				emit({
 					type: 'user',
 					uuid: `wbmod-queued-${load}-${++askSeq}`,
@@ -565,20 +557,32 @@ export const register: Register = (on) => {
 					session_id: server.current()?.sessionId,
 					message: { role: 'user', content: text }
 				});
-			} else {
-				// Refused (a hook's drop) or failed: no turn starts, so none ends the
-				// chat's wait. A replaced turn sent no `result` either; it's owed now.
-				const refused = (why: string) => {
-					if (owedResult && !runningTurn) owedResult = false;
-					promptFailed(why);
-				};
-				// Not awaited: it resolves when its turn starts, and polling must go
-				// on meanwhile (approval answers, interrupts).
-				void chatSubmit($.prompt.submit({ text: withAttachments(text, files), asUser: true })).then(
-					(r) => r.drop !== undefined && refused(r.drop || 'The prompt was not sent.'),
-					(err: unknown) => refused(`The prompt was not sent: ${String(err)}`)
-				);
 			}
+			const settled = () => {
+				const i = injected.indexOf(sent);
+				if (into && i >= 0) injected.splice(i, 1);
+			};
+			// Refused (a hook's drop) or failed: no turn starts, so none ends the
+			// chat's wait. A replaced turn sent no `result` either; it's owed now.
+			const refused = (why: string) => {
+				if (owedResult && !runningTurn) owedResult = false;
+				promptFailed(why);
+			};
+			// Not awaited: it resolves as it enters a turn, and polling must go on
+			// meanwhile (approval answers, interrupts).
+			void chatSubmit(
+				$.prompt.submit({ text: sent, asUser: true, ...(into && { wait: false }) })
+			).then(
+				(r) => {
+					settled();
+					if (r.drop !== undefined) refused(r.drop || 'The prompt was not sent.');
+					else if (into) emit({ type: 'workbench_queued_read' });
+				},
+				(err: unknown) => {
+					settled();
+					refused(`The prompt was not sent: ${String(err)}`);
+				}
+			);
 		};
 
 		const controlRequest = async (line: Line) => {
@@ -782,9 +786,6 @@ export const register: Register = (on) => {
 		if (!server.current() || e.agentId) return yield* next(e);
 		await server.rekey(() => $.session.id());
 		const sessionId = server.current()?.sessionId ?? '';
-		// This request carries every row appended so far.
-		if (injected.length > 0) emit({ type: 'workbench_queued_read' });
-		injected = [];
 		// The TUI picked another effort (or an admin cap lowered it): the chat's is
 		// dropped and the server forgets it. An `ultrathink` turn only raises itself.
 		const resolved = effortFor(effort, e.effort, effortBase, raisedTurn);
@@ -900,18 +901,20 @@ export const register: Register = (on) => {
 			return next(e);
 		}
 		if (m.type === 'attachment' && m.name === 'queued_command') {
-			// A prompt typed in the terminal while a turn ran, folded into that
-			// turn. Only a prompt is framed so (history shows only those too).
-			const text = promptText(m.content);
-			if (text.startsWith(QUEUED_PREFIX)) {
-				emit({
-					type: 'user',
-					uuid: e.uuid,
-					session_id: sessionId,
-					message: { role: 'user', content: text }
-				});
+			// A prompt folded into the running turn: typed in the terminal, or a
+			// chat's, which the chat shows already. Only a prompt is framed so
+			// (history shows only those too).
+			const prompt = queuedPrompt(promptText(m.content));
+			if (prompt !== undefined) {
+				if (!injected.includes(prompt))
+					emit({
+						type: 'user',
+						uuid: e.uuid,
+						session_id: sessionId,
+						message: { role: 'user', content: prompt }
+					});
 				await titles.use(sessionId, (k) => $.store.get(k));
-				titles.notePrompt(text.slice(QUEUED_PREFIX.length));
+				titles.notePrompt(prompt);
 			}
 		} else if (m.isMeta) {
 			return next(e);
@@ -1033,18 +1036,11 @@ export const register: Register = (on) => {
 					)
 					.then((generated) => generated && noteTitle(generated))
 					.catch(() => {});
-			const unread = injected.length > 0;
-			injected = [];
 			// Entries live one turn at most, so a stale one can't hide a later prompt.
 			echoed.clear();
-			const lateSendNow = e.turnId === sentInto;
-			sentInto = undefined;
-			// Stopped: the prompt stays in the chat, as an interrupted CLI leaves it,
-			// unless it was Send now's, which went in as the abort ended the turn.
-			if ((e.reason === 'aborted' && !lateSendNow) || !unread) return next(e);
-			// The unread prompts are in the conversation already; only ask for an answer.
-			echoed.add(QUEUED_NUDGE);
-			void chatSubmit($.prompt.submit({ text: QUEUED_NUDGE, asUser: true })).catch(() => {});
+			// Chat prompts this turn ended before reading start the next turn
+			// (after a Stop too), and the chat shows them already.
+			for (const text of injected) echoed.add(text);
 		}
 		return next(e);
 	});

@@ -1169,6 +1169,11 @@ impl Transcript {
             }
             _ => return,
         };
+        // A chat prompt the plugin sent into the turn lists its files for the model.
+        let mut text = text;
+        if let Some(end) = text.find(ATTACHED_FILES) {
+            text.truncate(end);
+        }
         if text.is_empty() && images == 0 && files.is_empty() {
             return;
         }
@@ -1542,13 +1547,14 @@ impl Transcript {
     }
 }
 
-/// How a terminal's plugin frames a chat prompt it puts into a running turn
-/// (the CLI's own wording for a prompt typed mid-turn).
+/// How the CLI frames a prompt typed mid-turn, and how an older plugin framed
+/// a chat prompt it appended into a running turn (history still holds those).
 pub const QUEUED_PROMPT_PREFIX: &str = "The user sent a new message while you were working:\n";
 
-/// What a terminal's plugin sends when chat prompts it put into a turn went
-/// unread by it: they are in the conversation already, so it only asks for an
-/// answer, and the chat doesn't show it.
+/// The chat's Send now for prompts already put into the running turn (and an
+/// older plugin's ask for an answer to ones its turn never read): they are in
+/// the conversation already, so it only asks for an answer, and the chat
+/// doesn't show it.
 pub const QUEUED_NUDGE: &str = "Please answer the message I sent while you were working.";
 
 /// How a terminal's plugin lists a chat prompt's `@` files for the model:
