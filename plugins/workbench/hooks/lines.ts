@@ -214,15 +214,15 @@ export function rateLimitLine(windows: readonly SessionRateLimit[]): Line | unde
 
 /**
  * The CLI's own prompt-cache state, which the server's keep-warm times itself
- * by. Only a warm cache is told: before a new process's first request the CLI
- * knows of no cache, while the one its history wrote may still be warm.
+ * by: its lifetime in seconds and when it expires (`null` once cold).
  */
 export function promptCacheLine(cache: SessionPromptCache | undefined): Line | undefined {
-	if (!cache?.isWarm || cache.expiresAt === undefined) return undefined;
+	const ttl = cache && { '5m': 300, '1h': 3600 }[cache.ttl];
+	if (!ttl) return undefined;
 	return {
 		type: 'workbench_prompt_cache',
-		ttl: cache.ttl === '1h' ? 3600 : 300,
-		expiresAt: cache.expiresAt
+		ttl,
+		expiresAt: (cache.isWarm && cache.expiresAt) || null
 	};
 }
 

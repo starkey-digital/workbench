@@ -177,8 +177,8 @@ pub struct Transcript {
     /// `meta.models` came from the server's own `initialize` probe, which a
     /// terminal plugin's guessed list must not replace.
     models_pinned: bool,
-    /// The plugin reports the CLI's own prompt-cache state, which then
-    /// replaces what usage and the transcript file suggest.
+    /// The plugin reported the CLI's own prompt-cache state since the last
+    /// reset or restart, which then replaces what usage and the file suggest.
     cache_reported: bool,
     /// Folding a subagent's own transcript, whose every row is a sidechain.
     sidechain: bool,
@@ -554,7 +554,6 @@ impl Transcript {
             unknown_seen: std::mem::take(&mut self.unknown_seen),
             commands: std::mem::take(&mut self.commands),
             models_pinned: self.models_pinned,
-            cache_reported: self.cache_reported,
             ..Self::default()
         };
     }
@@ -583,7 +582,6 @@ impl Transcript {
             unknown_seen: std::mem::take(&mut self.unknown_seen),
             commands: std::mem::take(&mut self.commands),
             models_pinned: self.models_pinned,
-            cache_reported: self.cache_reported,
             ..loaded
         };
     }

@@ -188,19 +188,21 @@ mod tests {
         assert_eq!(t.meta().cache_ttl_secs, Some(3600));
         assert_eq!(t.meta().cache_expires_at, Some(T0));
 
-        // Usage no longer moves the expiry, nor does a `/clear`.
+        // Usage no longer moves the expiry.
         t.apply(&call(
             "2026-10-01T21:17:10Z",
             json!({"cache_read_input_tokens":500}),
         ));
         assert_eq!(t.meta().cache_expires_at, Some(T0));
-        t.apply(&json!({"type":"conversation_reset","new_conversation_id":"s2"}));
-        assert!(t.cache_reported());
 
         // A cold cache has no expiry, so nothing keeps it warm.
         t.apply(&json!({"type":"workbench_prompt_cache","ttl":300,"expiresAt":null}));
         assert_eq!(t.meta().cache_ttl_secs, Some(300));
         assert_eq!(t.meta().cache_expires_at, None);
+
+        // After a `/clear` usage counts again until the CLI next reports.
+        t.apply(&json!({"type":"conversation_reset","new_conversation_id":"s2"}));
+        assert!(!t.cache_reported());
     }
 
     #[test]

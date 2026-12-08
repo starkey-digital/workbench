@@ -2,6 +2,7 @@ import type {
 	PermissionRequestDecision,
 	PromptSubmitResult,
 	Register,
+	SessionPromptCache,
 	TurnStepInput
 } from 'claude-code';
 import * as server from './link';
@@ -183,6 +184,15 @@ const PICKED_MODEL = new Set(['command', 'picker', 'sdk']);
 
 // Without `model`: the TUI names the bare id, and resending it would drop
 // the `[1m]` the chat's model carries.
+let cacheWarmSeen = false;
+// Before its first request a new process knows of no cache, while the one its
+// history wrote may still be warm: cold is told only once warm has been.
+function sendPromptCache(cache: SessionPromptCache | undefined) {
+	cacheWarmSeen ||= cache?.isWarm === true;
+	const line = cacheWarmSeen ? promptCacheLine(cache) : undefined;
+	if (line) emit(line);
+}
+
 function sendWindow(window: number | undefined) {
 	if (window === undefined || window === sentWindow) return;
 	sentWindow = window;
@@ -681,8 +691,7 @@ export const register: Register = (on) => {
 			const usage = await $.session.usage().catch(() => undefined);
 			const limits = usage && rateLimitLine(usage.rateLimits);
 			if (limits) emit(limits);
-			const cache = promptCacheLine(usage?.promptCache);
-			if (cache) emit(cache);
+			sendPromptCache(usage?.promptCache);
 			sendWindow(contextWindow ?? usage?.context.window);
 		};
 
@@ -737,8 +746,7 @@ export const register: Register = (on) => {
 			sendWindow(contextWindow);
 			const limit = e.changed.includes('rateLimits') ? rateLimitLine(e.rateLimits) : undefined;
 			if (limit) emit(limit);
-			const cache = e.changed.includes('promptCache') ? promptCacheLine(e.promptCache) : undefined;
-			if (cache) emit(cache);
+			if (e.changed.includes('promptCache')) sendPromptCache(e.promptCache);
 		}
 		return next(e);
 	});
