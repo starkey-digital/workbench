@@ -292,8 +292,10 @@ fn add_spec(source: &Value) -> Option<String> {
 /// Where the settings that win put the marketplace, for `marketplace add`:
 /// the organization's from claude.ai (`remote-settings.json`, cached in the
 /// config dir), the machine's managed-settings file, then the launch folder's
-/// and the person's. `None` when none of those lists it, or in a form not
-/// spelled here (a device-management profile isn't read).
+/// and the person's. `None` when none of those lists it, in a form not
+/// spelled here (a device-management profile isn't read), or from another
+/// repo (a mirror): added from there, it would be no longer this repo's
+/// marketplace, so that's left to the person.
 fn declared_source(claude_dir: &Path, project: Option<&Path>) -> Option<String> {
     let pointer = format!("/extraKnownMarketplaces/{MARKETPLACE}/source");
     let folder = |name: &str| project.map(|p| p.join(".claude").join(name));
@@ -307,6 +309,7 @@ fn declared_source(claude_dir: &Path, project: Option<&Path>) -> Option<String> 
     .iter()
     .flatten()
     .find_map(|file| read_json(file)?.pointer(&pointer).cloned())
+    .filter(is_our_source)
     .and_then(|source| add_spec(&source))
 }
 
@@ -1057,6 +1060,27 @@ esac
         assert!(err.to_string().contains("claude plugin marketplace add"), "{err}");
         assert!(err.to_string().contains("CLAUDE_CONFIG_DIR"), "{err}");
         assert_eq!(calls(&dir), "", "nothing re-pointed by guess");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ignored_marketplace_listed_from_a_mirror_is_left_to_the_person() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = fake_claude(tmp.path(), USER_0_70);
+        let dir = account(tmp.path());
+        ignored_marketplace(&dir, "user", "0.70.0");
+        fs::write(
+            dir.join("remote-settings.json"),
+            json!({ "extraKnownMarketplaces": { "workbench": { "source": {
+                "source": "git", "url": "https://git.example/mirror/workbench.git", "ref": "release"
+            } } } })
+            .to_string(),
+        )
+        .unwrap();
+
+        let err = ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.71.0").unwrap_err();
+        assert!(err.to_string().contains("claude plugin marketplace add"), "{err}");
+        assert_eq!(calls(&dir), "", "nothing re-pointed at another repo");
     }
 
     #[test]
