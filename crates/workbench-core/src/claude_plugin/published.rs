@@ -135,7 +135,7 @@ fn listed(
     deadline: Duration,
 ) -> Option<Vec<Listed>> {
     let list = ["plugin", "list", "--json"];
-    let out = run_claude(claude, account_dir, project, &list, deadline)?;
+    let out = run_claude(claude, account_dir, project, &list, deadline).ok()?;
     Some(applicable(serde_json::from_str(&out).ok()?, project))
 }
 
@@ -239,9 +239,27 @@ fn judge(listed: &[Listed], claude_dir: &Path, want: &str) -> Verdict {
     }
 }
 
+/// Why [`bring_to`] stopped short.
+#[derive(Debug, PartialEq)]
+enum Blocked {
+    /// Something the person must act on.
+    Reason(String),
+    /// Settings Claude Code reads (an organization's managed settings) list
+    /// the marketplace from their own source, so the CLI won't take it from
+    /// Workbench's: Claude Code installs the plugin they turn on as it starts.
+    Declared,
+}
+
+/// The CLI's refusal to add a marketplace that settings already list (its
+/// wording as of Claude Code 2.1.340: "… doesn't match its
+/// extraKnownMarketplaces entry in user or managed settings …").
+fn declared_elsewhere(said: &str) -> bool {
+    said.contains("extraKnownMarketplaces")
+}
+
 /// Installs or updates the plugin in `claude_dir` through the CLI, as far as
-/// it can; the caller asks the CLI again for the result. A reason the person
-/// must act on, when it can't.
+/// it can; the caller asks the CLI again for the result. Why not, when it
+/// stopped short for a reason that matters.
 fn bring_to(
     claude: &Path,
     account_dir: Option<&Path>,
@@ -249,9 +267,9 @@ fn bring_to(
     project: Option<&Path>,
     listed: &[Listed],
     want: &str,
-) -> Option<String> {
+) -> Option<Blocked> {
     let run = |cwd: Option<&Path>, args: &[&str]| {
-        run_claude(claude, account_dir, cwd, args, CLI_DEADLINE).is_some()
+        run_claude(claude, account_dir, cwd, args, CLI_DEADLINE).is_ok()
     };
     // The organization's install, when it's the one that loads, names its own
     // source (perhaps a mirror): refresh it, never re-point it.
@@ -263,16 +281,24 @@ fn bring_to(
     let pinned = Marketplace::Ours(Some(tag(want)));
     let cached = marketplace(claude_dir);
     if cached == Marketplace::Foreign {
-        return Some(foreign(claude_dir));
+        return Some(Blocked::Reason(foreign(claude_dir)));
     }
     let source = format!("{REPO}#{}", tag(want));
     if cached != pinned {
         // `add` re-points a marketplace of that name in place, keeping its
         // installs; `remove` would uninstall them. Not re-pointed: leave the
         // install alone rather than update it from the old source.
-        if !run(None, &["plugin", "marketplace", "add", source.as_str()])
-            || marketplace(claude_dir) != pinned
-        {
+        let added = run_claude(
+            claude,
+            account_dir,
+            None,
+            &["plugin", "marketplace", "add", source.as_str()],
+            CLI_DEADLINE,
+        );
+        if added.as_ref().is_err_and(|said| declared_elsewhere(said)) {
+            return Some(Blocked::Declared);
+        }
+        if added.is_err() || marketplace(claude_dir) != pinned {
             log::warn!("[claude_plugin] couldn't point {MARKETPLACE} at {source}");
             return None;
         }
@@ -306,6 +332,48 @@ type RepairKey = (PathBuf, Option<PathBuf>);
 
 /// In-flight repairs by config dir, and launch folder for a folder's own install.
 static REPAIRS: Mutex<BTreeMap<RepairKey, Arc<Repair>>> = Mutex::new(BTreeMap::new());
+
+/// Config dirs whose settings list the marketplace from their own source
+/// ([`Blocked::Declared`]) this run, with when a launch first went ahead
+/// there for Claude Code to install the plugin.
+static DECLARED: Mutex<BTreeMap<PathBuf, Option<Instant>>> = Mutex::new(BTreeMap::new());
+
+/// How long launches go ahead for Claude Code's install from the first; past
+/// it nothing came of them (the settings don't turn the plugin on, or the
+/// install failed), and one launch is refused saying so, which restarts it.
+const DECLARED_GRACE: Duration = Duration::from_secs(5 * 60);
+
+/// Whether a launch with `listed` goes ahead unchecked: nothing is installed
+/// yet where settings list the marketplace, and only Claude Code, as it
+/// starts, installs the plugin they turn on. Anything installed is judged. A
+/// launch in a folder (a real one, not the startup check) starts the grace.
+fn awaits_claude(listed: &[Listed], claude_dir: &Path, project: Option<&Path>) -> bool {
+    if !listed.is_empty() {
+        return false;
+    }
+    let mut declared = lock(&DECLARED);
+    let Some(first) = declared.get_mut(claude_dir) else {
+        return false;
+    };
+    if project.is_some() && first.is_none() {
+        *first = Some(Instant::now());
+    }
+    !first.is_some_and(|at| at.elapsed() >= DECLARED_GRACE)
+}
+
+fn never_installed(claude_dir: &Path, account_dir: Option<&Path>) -> String {
+    let run = match account_dir {
+        Some(dir) => format!("`claude` with CLAUDE_CONFIG_DIR set to \"{}\"", dir.display()),
+        None => "`claude`".to_string(),
+    };
+    format!(
+        "Claude Code's settings list the Workbench plugin's marketplace from their own source, \
+         but Claude Code hasn't installed {MARKETPLACE_PLUGIN} in {}. Check that those settings \
+         also turn it on under enabledPlugins, then run {run} once to install it, or start \
+         Claude again.",
+        claude_dir.display()
+    )
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -364,6 +432,7 @@ pub(super) fn ensure_in(
     match judge(&initial, claude_dir, want) {
         Verdict::Ready => return Ok(()),
         Verdict::TurnedOff => return Err(turned_off()),
+        Verdict::Wrong(_) if awaits_claude(&initial, claude_dir, project) => return Ok(()),
         Verdict::Wrong(_) => {}
     }
     // One repair per account unless the install that loads is this folder's
@@ -406,6 +475,7 @@ pub(super) fn ensure_in(
             match judge(&now, claude_dir, want) {
                 Verdict::Ready => Ok(()),
                 Verdict::TurnedOff => Err(turned_off()),
+                Verdict::Wrong(_) if awaits_claude(&now, claude_dir, project) => Ok(()),
                 Verdict::Wrong(why) => bail!(why),
             }
         }
@@ -489,7 +559,11 @@ fn fix(
         Verdict::TurnedOff => return Err(turned_off()),
         Verdict::Wrong(_) => bring_to(claude, account_dir, claude_dir, project, &now, want),
     };
-    match judge(&look()?, claude_dir, want) {
+    if blocked == Some(Blocked::Declared) {
+        lock(&DECLARED).entry(claude_dir.to_path_buf()).or_default();
+    }
+    let after = look()?;
+    match judge(&after, claude_dir, want) {
         Verdict::Ready => {
             log::info!(
                 "[claude_plugin] Workbench plugin {want} ready in {}",
@@ -498,7 +572,24 @@ fn fix(
             Ok(())
         }
         Verdict::TurnedOff => Err(turned_off()),
-        Verdict::Wrong(why) => bail!(blocked.unwrap_or(why)),
+        // Waiting on Workbench would never end: the install comes with Claude.
+        Verdict::Wrong(_) if awaits_claude(&after, claude_dir, project) => {
+            log::info!(
+                "[claude_plugin] Claude Code's settings list {MARKETPLACE_PLUGIN} from their own \
+                 source; Claude Code installs it as it starts in {}",
+                claude_dir.display()
+            );
+            Ok(())
+        }
+        Verdict::Wrong(why) => bail!(match blocked {
+            Some(Blocked::Reason(reason)) => reason,
+            Some(Blocked::Declared) if after.is_empty() => {
+                // Said once: the next launch goes ahead again, for Claude Code's install.
+                lock(&DECLARED).insert(claude_dir.to_path_buf(), None);
+                never_installed(claude_dir, account_dir)
+            }
+            _ => why,
+        }),
     }
 }
 
@@ -634,7 +725,8 @@ mod tests {
     /// A stand-in `claude`: answers `plugin list` from a file in its
     /// `CLAUDE_CONFIG_DIR`, logs every other call to `argv.log`, and an install
     /// or update leaves `installs` as what `plugin list` shows. `add-fails` in
-    /// that folder fails `marketplace add`.
+    /// that folder fails `marketplace add`; `add-declared` refuses it as the
+    /// CLI does when settings list the marketplace from another source.
     #[cfg(unix)]
     fn fake_claude(dir: &Path, installs: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -647,6 +739,10 @@ echo "$*" >> "$d/argv.log"
 case "$*" in
   'plugin marketplace add '*)
     [ -e "$d/add-fails" ] && exit 1
+    if [ -e "$d/add-declared" ]; then
+      echo 'Failed to add marketplace: Cannot add marketplace "workbench": its source does not match its extraKnownMarketplaces entry in user or managed settings' >&2
+      exit 1
+    fi
     mkdir -p "$d/plugins"
     printf '{"workbench":{"source":{"source":"github","repo":"starkey-digital/workbench","ref":"%s"}}}' "${4#*#}" > "$d/plugins/known_marketplaces.json";;
   'plugin install '*|'plugin update '*) echo 'INSTALLS' > "$d/list.json";;
@@ -733,6 +829,47 @@ esac
             "plugin marketplace update workbench\n\
              plugin update workbench@workbench --scope managed\n"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_organizations_listing_not_yet_installed_lets_claude_install_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = fake_claude(tmp.path(), USER_0_70);
+        let dir = account(tmp.path());
+        let project = tmp.path().join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(dir.join("add-declared"), "").unwrap();
+        let ensure =
+            || ensure_in(&claude, Some(dir.as_path()), &dir, Some(project.as_path()), "0.71.0");
+
+        // Nothing installed, and the CLI won't take Workbench's source: the
+        // launch goes ahead, for Claude Code to install the organization's copy.
+        ensure().unwrap();
+        assert_eq!(
+            calls(&dir),
+            "plugin marketplace add starkey-digital/workbench#plugin-v0.71.0\n",
+            "no install of its own over the organization's listing"
+        );
+        // The next launch, still before Claude Code installed it, asks nothing more.
+        fs::remove_file(dir.join("argv.log")).unwrap();
+        ensure().unwrap();
+        assert_eq!(calls(&dir), "");
+
+        // Something installed is judged: a stale copy still refuses the launch.
+        fs::write(dir.join("list.json"), USER_0_70).unwrap();
+        assert!(ensure().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn any_other_failed_add_refuses_a_launch_with_nothing_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = fake_claude(tmp.path(), USER_0_70);
+        let dir = account(tmp.path());
+        fs::write(dir.join("add-fails"), "").unwrap();
+        let err = ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.71.0").unwrap_err();
+        assert!(err.to_string().contains("isn't installed"), "{err}");
     }
 
     #[cfg(unix)]

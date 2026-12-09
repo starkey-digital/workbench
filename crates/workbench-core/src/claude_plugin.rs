@@ -205,14 +205,15 @@ const READ_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Runs `claude <args>` under `account_dir`'s config, in `cwd` (else the temp
 /// dir: an account's folder may not exist yet, and no project's settings
-/// should apply), killed past `deadline`; its stdout when it succeeds.
+/// should apply), killed past `deadline`; its stdout when it succeeds, else
+/// what it said went wrong.
 fn run_claude(
     claude: &Path,
     account_dir: Option<&Path>,
     cwd: Option<&Path>,
     args: &[&str],
     deadline: Duration,
-) -> Option<String> {
+) -> std::result::Result<String, String> {
     let mut cmd = crate::shell::tool(claude);
     cmd.args(args)
         .current_dir(cwd.map_or_else(std::env::temp_dir, Path::to_path_buf));
@@ -222,18 +223,15 @@ fn run_claude(
     };
     let shown = args.join(" ");
     match crate::shell::run_with_timeout(&mut cmd, deadline) {
-        Ok(out) if out.status.success() => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
         Ok(out) => {
-            log::warn!(
-                "`claude {shown}` failed ({}): {}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
-            None
+            let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            log::warn!("`claude {shown}` failed ({}): {said}", out.status);
+            Err(said)
         }
         Err(e) => {
             log::warn!("`claude {shown}`: {e}");
-            None
+            Err(e.to_string())
         }
     }
 }
