@@ -860,7 +860,7 @@ case "$*" in
     fi
     mkdir -p "$d/plugins"
     printf '{"workbench":{"source":{"source":"github","repo":"starkey-digital/workbench","ref":"%s"}}}' "${4#*#}" > "$d/plugins/known_marketplaces.json"
-    [ -e "$d/after-add.json" ] && cp "$d/after-add.json" "$d/list.json";;
+    if [ -e "$d/after-add.json" ]; then cp "$d/after-add.json" "$d/list.json"; fi;;
   'plugin install '*|'plugin update '*) echo 'INSTALLS' > "$d/list.json";;
 esac
 "#;
