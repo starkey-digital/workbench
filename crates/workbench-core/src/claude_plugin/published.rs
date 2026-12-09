@@ -363,7 +363,7 @@ fn awaits_claude(listed: &[Listed], claude_dir: &Path, project: Option<&Path>) -
 
 fn never_installed(claude_dir: &Path, account_dir: Option<&Path>) -> String {
     let run = match account_dir {
-        Some(dir) => format!("`CLAUDE_CONFIG_DIR={} claude`", dir.display()),
+        Some(dir) => format!("`claude` with CLAUDE_CONFIG_DIR set to \"{}\"", dir.display()),
         None => "`claude`".to_string(),
     };
     format!(
