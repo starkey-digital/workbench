@@ -257,6 +257,48 @@ fn declared_elsewhere(said: &str) -> bool {
     said.contains("extraKnownMarketplaces")
 }
 
+/// The machine's managed-settings file, where Claude Code reads one.
+fn managed_settings_file() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/Library/Application Support/ClaudeCode/managed-settings.json")
+    } else if cfg!(windows) {
+        PathBuf::from(r"C:\Program Files\ClaudeCode\managed-settings.json")
+    } else {
+        PathBuf::from("/etc/claude-code/managed-settings.json")
+    }
+}
+
+/// `source` (an `extraKnownMarketplaces` entry's) as `marketplace add` takes
+/// it; `None` for a kind Workbench doesn't spell.
+fn add_spec(source: &Value) -> Option<String> {
+    let base = match source.get("source")?.as_str()? {
+        "github" => source.get("repo")?.as_str()?,
+        "git" | "url" => source.get("url")?.as_str()?,
+        _ => return None,
+    };
+    Some(match source.get("ref").and_then(Value::as_str) {
+        Some(r) => format!("{base}#{r}"),
+        None => base.to_string(),
+    })
+}
+
+/// Where the settings that win put the marketplace, for `marketplace add`:
+/// the organization's from claude.ai (`remote-settings.json`, cached in the
+/// config dir), then the machine's managed-settings file, then the person's.
+/// `None` when none of those lists it, or in a form not spelled here (a
+/// device-management profile isn't read).
+fn declared_source(claude_dir: &Path) -> Option<String> {
+    let pointer = format!("/extraKnownMarketplaces/{MARKETPLACE}/source");
+    [
+        claude_dir.join("remote-settings.json"),
+        managed_settings_file(),
+        claude_dir.join("settings.json"),
+    ]
+    .iter()
+    .find_map(|file| read_json(file)?.pointer(&pointer).cloned())
+    .and_then(|source| add_spec(&source))
+}
+
 /// Installs or updates the plugin in `claude_dir` through the CLI, as far as
 /// it can; the caller asks the CLI again for the result. Why not, when it
 /// stopped short for a reason that matters.
@@ -271,6 +313,22 @@ fn bring_to(
     let run = |cwd: Option<&Path>, args: &[&str]| {
         run_claude(claude, account_dir, cwd, args, CLI_DEADLINE).is_ok()
     };
+    // A marketplace added from another source than settings now list for it
+    // (Workbench pinned its own before an organization listed it) is ignored,
+    // and its plugin won't load: add it again from theirs, in place.
+    if winner(listed).is_some_and(|p| declared_elsewhere(&p.errors.to_string())) {
+        let Some(spec) = declared_source(claude_dir) else {
+            return Some(Blocked::Reason(format!(
+                "Claude Code ignores the \"{MARKETPLACE}\" marketplace in {}: it was added from \
+                 another source than your settings list for it. Add it again from theirs: \
+                 `claude plugin marketplace add <that source>`, with CLAUDE_CONFIG_DIR set to \
+                 that folder for an extra account.",
+                claude_dir.display()
+            )));
+        };
+        run(None, &["plugin", "marketplace", "add", spec.as_str()]);
+        return None;
+    }
     // The organization's install, when it's the one that loads, names its own
     // source (perhaps a mirror): refresh it, never re-point it.
     if winner(listed).is_some_and(|p| p.scope == "managed") {
@@ -726,7 +784,8 @@ mod tests {
     /// `CLAUDE_CONFIG_DIR`, logs every other call to `argv.log`, and an install
     /// or update leaves `installs` as what `plugin list` shows. `add-fails` in
     /// that folder fails `marketplace add`; `add-declared` refuses it as the
-    /// CLI does when settings list the marketplace from another source.
+    /// CLI does when settings list the marketplace from another source; with
+    /// `after-add.json` there, an add leaves that as what `plugin list` shows.
     #[cfg(unix)]
     fn fake_claude(dir: &Path, installs: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -744,7 +803,8 @@ case "$*" in
       exit 1
     fi
     mkdir -p "$d/plugins"
-    printf '{"workbench":{"source":{"source":"github","repo":"starkey-digital/workbench","ref":"%s"}}}' "${4#*#}" > "$d/plugins/known_marketplaces.json";;
+    printf '{"workbench":{"source":{"source":"github","repo":"starkey-digital/workbench","ref":"%s"}}}' "${4#*#}" > "$d/plugins/known_marketplaces.json"
+    [ -e "$d/after-add.json" ] && cp "$d/after-add.json" "$d/list.json";;
   'plugin install '*|'plugin update '*) echo 'INSTALLS' > "$d/list.json";;
 esac
 "#;
@@ -859,6 +919,52 @@ esac
         // Something installed is judged: a stale copy still refuses the launch.
         fs::write(dir.join("list.json"), USER_0_70).unwrap();
         assert!(ensure().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn re_adds_an_ignored_marketplace_from_the_source_settings_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = fake_claude(tmp.path(), USER_0_70);
+        let dir = account(tmp.path());
+        // Workbench pinned its own tag before the organization listed `release`.
+        fs::write(
+            dir.join("remote-settings.json"),
+            json!({ "extraKnownMarketplaces": { "workbench": { "source": {
+                "source": "github", "repo": "starkey-digital/workbench", "ref": "release"
+            } } } })
+            .to_string(),
+        )
+        .unwrap();
+        let managed = |errors: Value| {
+            json!([{ "id": "workbench@workbench", "scope": "managed", "version": "0.71.0",
+                     "enabled": true, "errors": errors }])
+            .to_string()
+        };
+        let ignored = "Marketplace workbench is added but ignored. Its source doesn't match its \
+                       extraKnownMarketplaces entry in user or managed settings.";
+        fs::write(dir.join("list.json"), managed(json!([ignored]))).unwrap();
+        fs::write(dir.join("after-add.json"), managed(json!([]))).unwrap();
+
+        ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.71.0").unwrap();
+        assert_eq!(
+            calls(&dir),
+            "plugin marketplace add starkey-digital/workbench#release\n"
+        );
+    }
+
+    #[test]
+    fn spells_a_listed_source_as_marketplace_add_takes_it() {
+        let spec = |v: Value| add_spec(&v);
+        assert_eq!(
+            spec(json!({ "source": "github", "repo": "o/r", "ref": "release" })).as_deref(),
+            Some("o/r#release")
+        );
+        assert_eq!(
+            spec(json!({ "source": "git", "url": "https://git.example/o/r.git" })).as_deref(),
+            Some("https://git.example/o/r.git")
+        );
+        assert_eq!(spec(json!({ "source": "directory", "path": "/x" })), None);
     }
 
     #[cfg(unix)]
