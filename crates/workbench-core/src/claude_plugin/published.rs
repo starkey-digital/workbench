@@ -269,14 +269,21 @@ fn managed_settings_file() -> PathBuf {
 }
 
 /// `source` (an `extraKnownMarketplaces` entry's) as `marketplace add` takes
-/// it; `None` for a kind Workbench doesn't spell.
+/// it: a GitHub repo or git URL, at its `ref`. `None` for anything else, or a
+/// field not spelled here (a `path` inside the repo), which an add would drop
+/// and so still not match.
 fn add_spec(source: &Value) -> Option<String> {
-    let base = match source.get("source")?.as_str()? {
-        "github" => source.get("repo")?.as_str()?,
-        "git" | "url" => source.get("url")?.as_str()?,
+    let entry = source.as_object()?;
+    let field = |key: &str| entry.get(key)?.as_str();
+    let (base, known): (&str, [&str; 3]) = match field("source")? {
+        "github" => (field("repo")?, ["source", "repo", "ref"]),
+        "git" => (field("url")?, ["source", "url", "ref"]),
         _ => return None,
     };
-    Some(match source.get("ref").and_then(Value::as_str) {
+    if entry.keys().any(|key| !known.contains(&key.as_str())) {
+        return None;
+    }
+    Some(match field("ref") {
         Some(r) => format!("{base}#{r}"),
         None => base.to_string(),
     })
@@ -284,19 +291,43 @@ fn add_spec(source: &Value) -> Option<String> {
 
 /// Where the settings that win put the marketplace, for `marketplace add`:
 /// the organization's from claude.ai (`remote-settings.json`, cached in the
-/// config dir), then the machine's managed-settings file, then the person's.
-/// `None` when none of those lists it, or in a form not spelled here (a
-/// device-management profile isn't read).
-fn declared_source(claude_dir: &Path) -> Option<String> {
+/// config dir), the machine's managed-settings file, then the launch folder's
+/// and the person's. `None` when none of those lists it, or in a form not
+/// spelled here (a device-management profile isn't read).
+fn declared_source(claude_dir: &Path, project: Option<&Path>) -> Option<String> {
     let pointer = format!("/extraKnownMarketplaces/{MARKETPLACE}/source");
+    let folder = |name: &str| project.map(|p| p.join(".claude").join(name));
     [
-        claude_dir.join("remote-settings.json"),
-        managed_settings_file(),
-        claude_dir.join("settings.json"),
+        Some(claude_dir.join("remote-settings.json")),
+        Some(managed_settings_file()),
+        folder("settings.local.json"),
+        folder("settings.json"),
+        Some(claude_dir.join("settings.json")),
     ]
     .iter()
+    .flatten()
     .find_map(|file| read_json(file)?.pointer(&pointer).cloned())
     .and_then(|source| add_spec(&source))
+}
+
+/// What to do by hand when Claude Code ignores the marketplace and Workbench
+/// can't add it from the source the settings list (`tried`: the one it did).
+fn re_add_by_hand(claude_dir: &Path, account_dir: Option<&Path>, tried: Option<&str>) -> String {
+    let tried = tried.map_or_else(String::new, |spec| {
+        format!(
+            " Workbench added it again from {spec} (read from remote-settings.json, the \
+             managed-settings file or settings.json), and it's still ignored."
+        )
+    });
+    let account = account_dir.map_or_else(String::new, |dir| {
+        format!(", with CLAUDE_CONFIG_DIR set to \"{}\"", dir.display())
+    });
+    format!(
+        "Claude Code ignores the \"{MARKETPLACE}\" marketplace in {}: it was added from another \
+         source than your settings list for it.{tried} Add it again from the source your \
+         organization's settings list: run `claude plugin marketplace add <that source>`{account}.",
+        claude_dir.display()
+    )
 }
 
 /// Installs or updates the plugin in `claude_dir` through the CLI, as far as
@@ -313,33 +344,53 @@ fn bring_to(
     let run = |cwd: Option<&Path>, args: &[&str]| {
         run_claude(claude, account_dir, cwd, args, CLI_DEADLINE).is_ok()
     };
-    // A marketplace added from another source than settings now list for it
-    // (Workbench pinned its own before an organization listed it) is ignored,
-    // and its plugin won't load: add it again from theirs, in place.
-    if winner(listed).is_some_and(|p| declared_elsewhere(&p.errors.to_string())) {
-        let Some(spec) = declared_source(claude_dir) else {
-            return Some(Blocked::Reason(format!(
-                "Claude Code ignores the \"{MARKETPLACE}\" marketplace in {}: it was added from \
-                 another source than your settings list for it. Add it again from theirs: \
-                 `claude plugin marketplace add <that source>`, with CLAUDE_CONFIG_DIR set to \
-                 that folder for an extra account.",
-                claude_dir.display()
-            )));
-        };
-        run(None, &["plugin", "marketplace", "add", spec.as_str()]);
-        return None;
-    }
+    // Update the install that loads, where it is (a folder's from that folder).
+    let update = |rows: &[Listed]| match winner(rows).map(|p| p.scope.as_str()) {
+        Some(scope @ ("local" | "project")) => {
+            run(project, &["plugin", "update", MARKETPLACE_PLUGIN, "--scope", scope])
+        }
+        Some(scope @ "managed") => {
+            run(None, &["plugin", "update", MARKETPLACE_PLUGIN, "--scope", scope])
+        }
+        Some(_) => run(None, &["plugin", "update", MARKETPLACE_PLUGIN, "--scope", "user"]),
+        None => run(None, &["plugin", "install", MARKETPLACE_PLUGIN, "--scope", "user"]),
+    };
+    let ignored = |rows: &[Listed]| {
+        winner(rows).is_some_and(|p| declared_elsewhere(&p.errors.to_string()))
+    };
     // The organization's install, when it's the one that loads, names its own
     // source (perhaps a mirror): refresh it, never re-point it.
-    if winner(listed).is_some_and(|p| p.scope == "managed") {
+    if !ignored(listed) && winner(listed).is_some_and(|p| p.scope == "managed") {
         run(None, &["plugin", "marketplace", "update", MARKETPLACE]);
-        run(None, &["plugin", "update", MARKETPLACE_PLUGIN, "--scope", "managed"]);
+        update(listed);
         return None;
     }
     let pinned = Marketplace::Ours(Some(tag(want)));
     let cached = marketplace(claude_dir);
     if cached == Marketplace::Foreign {
         return Some(Blocked::Reason(foreign(claude_dir)));
+    }
+    // This repo's marketplace, added from another source than settings now
+    // list for it (Workbench pinned its own before an organization listed
+    // it), is ignored and its plugin won't load: add it again from theirs, in
+    // place, then update the install from there.
+    if ignored(listed) {
+        let Some(spec) = declared_source(claude_dir, project) else {
+            return Some(Blocked::Reason(re_add_by_hand(claude_dir, account_dir, None)));
+        };
+        let add = ["plugin", "marketplace", "add", spec.as_str()];
+        if let Err(said) = run_claude(claude, account_dir, None, &add, CLI_DEADLINE) {
+            return Some(Blocked::Reason(format!(
+                "Couldn't add the \"{MARKETPLACE}\" marketplace again from {spec}, the source \
+                 your settings list for it: {said}"
+            )));
+        }
+        let now = self::listed(claude, account_dir, project, READ_DEADLINE).unwrap_or_default();
+        if ignored(&now) {
+            return Some(Blocked::Reason(re_add_by_hand(claude_dir, account_dir, Some(&spec))));
+        }
+        update(&now);
+        return None;
     }
     let source = format!("{REPO}#{}", tag(want));
     if cached != pinned {
@@ -354,21 +405,21 @@ fn bring_to(
             CLI_DEADLINE,
         );
         if added.as_ref().is_err_and(|said| declared_elsewhere(said)) {
-            return Some(Blocked::Declared);
+            // Settings list it from their own source, which it already has
+            // (else its install would be ignored): update from there.
+            if winner(listed).is_none() {
+                return Some(Blocked::Declared);
+            }
+            run(None, &["plugin", "marketplace", "update", MARKETPLACE]);
+            update(listed);
+            return None;
         }
         if added.is_err() || marketplace(claude_dir) != pinned {
             log::warn!("[claude_plugin] couldn't point {MARKETPLACE} at {source}");
             return None;
         }
     }
-    // Update the install that loads, where it is (a folder's from that folder).
-    match winner(listed).map(|p| p.scope.as_str()) {
-        Some(scope @ ("local" | "project")) => {
-            run(project, &["plugin", "update", MARKETPLACE_PLUGIN, "--scope", scope])
-        }
-        Some(_) => run(None, &["plugin", "update", MARKETPLACE_PLUGIN, "--scope", "user"]),
-        None => run(None, &["plugin", "install", MARKETPLACE_PLUGIN, "--scope", "user"]),
-    };
+    update(listed);
     None
 }
 
@@ -921,13 +972,18 @@ esac
         assert!(ensure().is_err());
     }
 
+    /// One install row at `scope` and `version`, with load `errors`.
     #[cfg(unix)]
-    #[test]
-    fn re_adds_an_ignored_marketplace_from_the_source_settings_list() {
-        let tmp = tempfile::tempdir().unwrap();
-        let claude = fake_claude(tmp.path(), USER_0_70);
-        let dir = account(tmp.path());
-        // Workbench pinned its own tag before the organization listed `release`.
+    fn row_json(scope: &str, version: &str, errors: Value) -> String {
+        json!([{ "id": "workbench@workbench", "scope": scope, "version": version,
+                 "enabled": true, "errors": errors }])
+        .to_string()
+    }
+
+    /// An account where Workbench pinned its own tag before the organization
+    /// listed `release`, so Claude Code ignores the marketplace.
+    #[cfg(unix)]
+    fn ignored_marketplace(dir: &Path, scope: &str, version: &str) {
         fs::write(
             dir.join("remote-settings.json"),
             json!({ "extraKnownMarketplaces": { "workbench": { "source": {
@@ -936,21 +992,69 @@ esac
             .to_string(),
         )
         .unwrap();
-        let managed = |errors: Value| {
-            json!([{ "id": "workbench@workbench", "scope": "managed", "version": "0.71.0",
-                     "enabled": true, "errors": errors }])
-            .to_string()
-        };
         let ignored = "Marketplace workbench is added but ignored. Its source doesn't match its \
                        extraKnownMarketplaces entry in user or managed settings.";
-        fs::write(dir.join("list.json"), managed(json!([ignored]))).unwrap();
-        fs::write(dir.join("after-add.json"), managed(json!([]))).unwrap();
+        fs::write(dir.join("list.json"), row_json(scope, version, json!([ignored]))).unwrap();
+        fs::write(dir.join("after-add.json"), row_json(scope, version, json!([]))).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn re_adds_an_ignored_marketplace_from_the_source_settings_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = fake_claude(tmp.path(), &row_json("managed", "0.71.0", json!([])));
+        let dir = account(tmp.path());
+        ignored_marketplace(&dir, "managed", "0.71.0");
 
         ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.71.0").unwrap();
         assert_eq!(
             calls(&dir),
-            "plugin marketplace add starkey-digital/workbench#release\n"
+            "plugin marketplace add starkey-digital/workbench#release\n\
+             plugin update workbench@workbench --scope managed\n"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn updates_the_persons_stale_copy_once_the_marketplace_is_re_added() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = fake_claude(tmp.path(), &row_json("user", "0.71.0", json!([])));
+        let dir = account(tmp.path());
+        ignored_marketplace(&dir, "user", "0.70.0");
+
+        ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.71.0").unwrap();
+        assert_eq!(
+            calls(&dir),
+            "plugin marketplace add starkey-digital/workbench#release\n\
+             plugin update workbench@workbench --scope user\n"
+        );
+
+        // The next Workbench: its own tag is refused, and the install updates
+        // from the source the settings list (the fake still installs 0.71.0).
+        fs::remove_file(dir.join("argv.log")).unwrap();
+        fs::write(dir.join("add-declared"), "").unwrap();
+        assert!(ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.72.0").is_err());
+        assert_eq!(
+            calls(&dir),
+            "plugin marketplace add starkey-digital/workbench#plugin-v0.72.0\n\
+             plugin marketplace update workbench\n\
+             plugin update workbench@workbench --scope user\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ignored_marketplace_with_no_readable_source_says_what_to_do() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = fake_claude(tmp.path(), USER_0_70);
+        let dir = account(tmp.path());
+        ignored_marketplace(&dir, "user", "0.70.0");
+        fs::remove_file(dir.join("remote-settings.json")).unwrap();
+
+        let err = ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.71.0").unwrap_err();
+        assert!(err.to_string().contains("claude plugin marketplace add"), "{err}");
+        assert!(err.to_string().contains("CLAUDE_CONFIG_DIR"), "{err}");
+        assert_eq!(calls(&dir), "", "nothing re-pointed by guess");
     }
 
     #[test]
@@ -964,6 +1068,9 @@ esac
             spec(json!({ "source": "git", "url": "https://git.example/o/r.git" })).as_deref(),
             Some("https://git.example/o/r.git")
         );
+        // A field an add would drop, or another kind: by hand.
+        assert_eq!(spec(json!({ "source": "github", "repo": "o/r", "path": "x" })), None);
+        assert_eq!(spec(json!({ "source": "url", "url": "https://x/marketplace.json" })), None);
         assert_eq!(spec(json!({ "source": "directory", "path": "/x" })), None);
     }
 
