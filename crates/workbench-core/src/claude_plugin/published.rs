@@ -340,7 +340,7 @@ static DECLARED: Mutex<BTreeMap<PathBuf, Option<Instant>>> = Mutex::new(BTreeMap
 
 /// How long launches go ahead for Claude Code's install from the first; past
 /// it nothing came of them (the settings don't turn the plugin on, or the
-/// install failed), and a launch is refused saying so.
+/// install failed), and one launch is refused saying so, which restarts it.
 const DECLARED_GRACE: Duration = Duration::from_secs(5 * 60);
 
 /// Whether a launch with `listed` goes ahead unchecked: nothing is installed
@@ -361,11 +361,16 @@ fn awaits_claude(listed: &[Listed], claude_dir: &Path, project: Option<&Path>) -
     !first.is_some_and(|at| at.elapsed() >= DECLARED_GRACE)
 }
 
-fn never_installed(claude_dir: &Path) -> String {
+fn never_installed(claude_dir: &Path, account_dir: Option<&Path>) -> String {
+    let run = match account_dir {
+        Some(dir) => format!("`CLAUDE_CONFIG_DIR={} claude`", dir.display()),
+        None => "`claude`".to_string(),
+    };
     format!(
         "Claude Code's settings list the Workbench plugin's marketplace from their own source, \
          but Claude Code hasn't installed {MARKETPLACE_PLUGIN} in {}. Check that those settings \
-         also turn it on under enabledPlugins, then run `claude` once to install it.",
+         also turn it on under enabledPlugins, then run {run} once to install it, or start \
+         Claude again.",
         claude_dir.display()
     )
 }
@@ -578,7 +583,11 @@ fn fix(
         }
         Verdict::Wrong(why) => bail!(match blocked {
             Some(Blocked::Reason(reason)) => reason,
-            Some(Blocked::Declared) if after.is_empty() => never_installed(claude_dir),
+            Some(Blocked::Declared) if after.is_empty() => {
+                // Said once: the next launch goes ahead again, for Claude Code's install.
+                lock(&DECLARED).insert(claude_dir.to_path_buf(), None);
+                never_installed(claude_dir, account_dir)
+            }
             _ => why,
         }),
     }
