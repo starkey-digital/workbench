@@ -135,7 +135,7 @@ fn listed(
     deadline: Duration,
 ) -> Option<Vec<Listed>> {
     let list = ["plugin", "list", "--json"];
-    let out = run_claude(claude, account_dir, project, &list, deadline)?;
+    let out = run_claude(claude, account_dir, project, &list, deadline).ok()?;
     Some(applicable(serde_json::from_str(&out).ok()?, project))
 }
 
@@ -239,9 +239,25 @@ fn judge(listed: &[Listed], claude_dir: &Path, want: &str) -> Verdict {
     }
 }
 
+/// Why [`bring_to`] stopped short.
+#[derive(Debug, PartialEq)]
+enum Blocked {
+    /// Something the person must act on.
+    Reason(String),
+    /// Settings Claude Code reads (an organization's managed settings) list
+    /// the marketplace from their own source, so the CLI won't take it from
+    /// Workbench's: Claude Code installs the plugin they turn on as it starts.
+    Declared,
+}
+
+/// The CLI's refusal to add a marketplace that settings already list.
+fn declared_elsewhere(said: &str) -> bool {
+    said.contains("extraKnownMarketplaces")
+}
+
 /// Installs or updates the plugin in `claude_dir` through the CLI, as far as
-/// it can; the caller asks the CLI again for the result. A reason the person
-/// must act on, when it can't.
+/// it can; the caller asks the CLI again for the result. Why not, when it
+/// stopped short for a reason that matters.
 fn bring_to(
     claude: &Path,
     account_dir: Option<&Path>,
@@ -249,9 +265,9 @@ fn bring_to(
     project: Option<&Path>,
     listed: &[Listed],
     want: &str,
-) -> Option<String> {
+) -> Option<Blocked> {
     let run = |cwd: Option<&Path>, args: &[&str]| {
-        run_claude(claude, account_dir, cwd, args, CLI_DEADLINE).is_some()
+        run_claude(claude, account_dir, cwd, args, CLI_DEADLINE).is_ok()
     };
     // The organization's install, when it's the one that loads, names its own
     // source (perhaps a mirror): refresh it, never re-point it.
@@ -263,16 +279,24 @@ fn bring_to(
     let pinned = Marketplace::Ours(Some(tag(want)));
     let cached = marketplace(claude_dir);
     if cached == Marketplace::Foreign {
-        return Some(foreign(claude_dir));
+        return Some(Blocked::Reason(foreign(claude_dir)));
     }
     let source = format!("{REPO}#{}", tag(want));
     if cached != pinned {
         // `add` re-points a marketplace of that name in place, keeping its
         // installs; `remove` would uninstall them. Not re-pointed: leave the
         // install alone rather than update it from the old source.
-        if !run(None, &["plugin", "marketplace", "add", source.as_str()])
-            || marketplace(claude_dir) != pinned
-        {
+        let added = run_claude(
+            claude,
+            account_dir,
+            None,
+            &["plugin", "marketplace", "add", source.as_str()],
+            CLI_DEADLINE,
+        );
+        if added.as_ref().is_err_and(|said| declared_elsewhere(said)) {
+            return Some(Blocked::Declared);
+        }
+        if added.is_err() || marketplace(claude_dir) != pinned {
             log::warn!("[claude_plugin] couldn't point {MARKETPLACE} at {source}");
             return None;
         }
@@ -498,7 +522,19 @@ fn fix(
             Ok(())
         }
         Verdict::TurnedOff => Err(turned_off()),
-        Verdict::Wrong(why) => bail!(blocked.unwrap_or(why)),
+        // Waiting on Workbench would never end: the install comes with Claude.
+        Verdict::Wrong(_) if blocked == Some(Blocked::Declared) => {
+            log::info!(
+                "[claude_plugin] Claude Code's settings list {MARKETPLACE_PLUGIN} from their own \
+                 source; Claude Code installs it as it starts in {}",
+                claude_dir.display()
+            );
+            Ok(())
+        }
+        Verdict::Wrong(why) => bail!(match blocked {
+            Some(Blocked::Reason(reason)) => reason,
+            _ => why,
+        }),
     }
 }
 
@@ -634,7 +670,8 @@ mod tests {
     /// A stand-in `claude`: answers `plugin list` from a file in its
     /// `CLAUDE_CONFIG_DIR`, logs every other call to `argv.log`, and an install
     /// or update leaves `installs` as what `plugin list` shows. `add-fails` in
-    /// that folder fails `marketplace add`.
+    /// that folder fails `marketplace add`; `add-declared` refuses it as the
+    /// CLI does when settings list the marketplace from another source.
     #[cfg(unix)]
     fn fake_claude(dir: &Path, installs: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -647,6 +684,10 @@ echo "$*" >> "$d/argv.log"
 case "$*" in
   'plugin marketplace add '*)
     [ -e "$d/add-fails" ] && exit 1
+    if [ -e "$d/add-declared" ]; then
+      echo 'Failed to add marketplace: Cannot add marketplace "workbench": its source does not match its extraKnownMarketplaces entry in user or managed settings' >&2
+      exit 1
+    fi
     mkdir -p "$d/plugins"
     printf '{"workbench":{"source":{"source":"github","repo":"starkey-digital/workbench","ref":"%s"}}}' "${4#*#}" > "$d/plugins/known_marketplaces.json";;
   'plugin install '*|'plugin update '*) echo 'INSTALLS' > "$d/list.json";;
@@ -733,6 +774,31 @@ esac
             "plugin marketplace update workbench\n\
              plugin update workbench@workbench --scope managed\n"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_organizations_listing_not_yet_installed_lets_claude_install_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = fake_claude(tmp.path(), USER_0_70);
+        let dir = account(tmp.path());
+        fs::write(dir.join("add-declared"), "").unwrap();
+
+        // Nothing installed, and the CLI won't take Workbench's source: the
+        // launch goes ahead, for Claude Code to install the organization's copy.
+        ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.71.0").unwrap();
+        assert_eq!(
+            calls(&dir),
+            "plugin marketplace add starkey-digital/workbench#plugin-v0.71.0\n",
+            "no install of its own over the organization's listing"
+        );
+
+        // Any other failure still refuses the launch.
+        fs::remove_file(dir.join("argv.log")).unwrap();
+        fs::remove_file(dir.join("add-declared")).unwrap();
+        fs::write(dir.join("add-fails"), "").unwrap();
+        let err = ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.71.0").unwrap_err();
+        assert!(err.to_string().contains("isn't installed"), "{err}");
     }
 
     #[cfg(unix)]
