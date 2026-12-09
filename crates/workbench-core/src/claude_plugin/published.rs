@@ -18,7 +18,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -334,14 +334,40 @@ type RepairKey = (PathBuf, Option<PathBuf>);
 static REPAIRS: Mutex<BTreeMap<RepairKey, Arc<Repair>>> = Mutex::new(BTreeMap::new());
 
 /// Config dirs whose settings list the marketplace from their own source
-/// ([`Blocked::Declared`]), seen this run.
-static DECLARED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// ([`Blocked::Declared`]) this run, with when a launch first went ahead
+/// there for Claude Code to install the plugin.
+static DECLARED: Mutex<BTreeMap<PathBuf, Option<Instant>>> = Mutex::new(BTreeMap::new());
+
+/// How long launches go ahead for Claude Code's install from the first; past
+/// it nothing came of them (the settings don't turn the plugin on, or the
+/// install failed), and a launch is refused saying so.
+const DECLARED_GRACE: Duration = Duration::from_secs(5 * 60);
 
 /// Whether a launch with `listed` goes ahead unchecked: nothing is installed
 /// yet where settings list the marketplace, and only Claude Code, as it
-/// starts, installs the plugin they turn on. Anything installed is judged.
-fn awaits_claude(listed: &[Listed], claude_dir: &Path) -> bool {
-    listed.is_empty() && lock(&DECLARED).contains(claude_dir)
+/// starts, installs the plugin they turn on. Anything installed is judged. A
+/// launch in a folder (a real one, not the startup check) starts the grace.
+fn awaits_claude(listed: &[Listed], claude_dir: &Path, project: Option<&Path>) -> bool {
+    if !listed.is_empty() {
+        return false;
+    }
+    let mut declared = lock(&DECLARED);
+    let Some(first) = declared.get_mut(claude_dir) else {
+        return false;
+    };
+    if project.is_some() && first.is_none() {
+        *first = Some(Instant::now());
+    }
+    !first.is_some_and(|at| at.elapsed() >= DECLARED_GRACE)
+}
+
+fn never_installed(claude_dir: &Path) -> String {
+    format!(
+        "Claude Code's settings list the Workbench plugin's marketplace from their own source, \
+         but Claude Code hasn't installed {MARKETPLACE_PLUGIN} in {}. Check that those settings \
+         also turn it on under enabledPlugins, then run `claude` once to install it.",
+        claude_dir.display()
+    )
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -401,7 +427,7 @@ pub(super) fn ensure_in(
     match judge(&initial, claude_dir, want) {
         Verdict::Ready => return Ok(()),
         Verdict::TurnedOff => return Err(turned_off()),
-        Verdict::Wrong(_) if awaits_claude(&initial, claude_dir) => return Ok(()),
+        Verdict::Wrong(_) if awaits_claude(&initial, claude_dir, project) => return Ok(()),
         Verdict::Wrong(_) => {}
     }
     // One repair per account unless the install that loads is this folder's
@@ -444,7 +470,7 @@ pub(super) fn ensure_in(
             match judge(&now, claude_dir, want) {
                 Verdict::Ready => Ok(()),
                 Verdict::TurnedOff => Err(turned_off()),
-                Verdict::Wrong(_) if awaits_claude(&now, claude_dir) => Ok(()),
+                Verdict::Wrong(_) if awaits_claude(&now, claude_dir, project) => Ok(()),
                 Verdict::Wrong(why) => bail!(why),
             }
         }
@@ -529,7 +555,7 @@ fn fix(
         Verdict::Wrong(_) => bring_to(claude, account_dir, claude_dir, project, &now, want),
     };
     if blocked == Some(Blocked::Declared) {
-        lock(&DECLARED).insert(claude_dir.to_path_buf());
+        lock(&DECLARED).entry(claude_dir.to_path_buf()).or_default();
     }
     let after = look()?;
     match judge(&after, claude_dir, want) {
@@ -542,7 +568,7 @@ fn fix(
         }
         Verdict::TurnedOff => Err(turned_off()),
         // Waiting on Workbench would never end: the install comes with Claude.
-        Verdict::Wrong(_) if awaits_claude(&after, claude_dir) => {
+        Verdict::Wrong(_) if awaits_claude(&after, claude_dir, project) => {
             log::info!(
                 "[claude_plugin] Claude Code's settings list {MARKETPLACE_PLUGIN} from their own \
                  source; Claude Code installs it as it starts in {}",
@@ -552,6 +578,7 @@ fn fix(
         }
         Verdict::Wrong(why) => bail!(match blocked {
             Some(Blocked::Reason(reason)) => reason,
+            Some(Blocked::Declared) if after.is_empty() => never_installed(claude_dir),
             _ => why,
         }),
     }
