@@ -387,9 +387,7 @@ fn bring_to(
         }
         // Unanswered: stop here, so a failed read never passes for nothing
         // installed; the caller asks again.
-        let Some(now) = self::listed(claude, account_dir, project, READ_DEADLINE) else {
-            return None;
-        };
+        let now = self::listed(claude, account_dir, project, READ_DEADLINE)?;
         if ignored(&now) {
             return Some(Blocked::Reason(re_add_by_hand(claude_dir, account_dir, Some(&spec))));
         }
