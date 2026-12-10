@@ -325,56 +325,74 @@ fn declared_source(claude_dir: &Path, project: Option<&Path>) -> Option<(String,
         .and_then(|source| Some((add_spec(&source)?, source)))
 }
 
+/// The `plugin-v` version of a source when it's Workbench's own pin: this
+/// repo at a release's tag. Any other ref is the person's or an
+/// organization's choice.
+fn own_pin_version(source: &Value) -> Option<&str> {
+    let version = source.get("ref")?.as_str()?.strip_prefix("plugin-v")?;
+    is_our_source(source).then_some(version)
+}
+
+/// The person's `settings.json`, symlinks followed (a dotfiles link stays a link).
+fn user_settings_file(claude_dir: &Path) -> PathBuf {
+    let file = claude_dir.join("settings.json");
+    fs::canonicalize(&file).unwrap_or(file)
+}
+
+/// Sets the marketplace's listing in `file` (which must already list it) to
+/// `pin`, keeping the file's permissions; whether it did.
+fn write_pin(file: &Path, pin: &Value) -> bool {
+    let Some(mut settings) = read_json(file) else {
+        return false;
+    };
+    let Some(slot) = settings.pointer_mut(&declaration_pointer()) else {
+        return false;
+    };
+    *slot = pin.clone();
+    let mode = fs::metadata(file).map(|m| m.permissions());
+    let written = crate::paths::save_json(file, &settings).and_then(|()| {
+        if let Ok(mode) = mode {
+            fs::set_permissions(file, mode)?;
+        }
+        Ok(())
+    });
+    if let Err(e) = &written {
+        log::warn!("[claude_plugin] couldn't update {}: {e:#}", file.display());
+    }
+    written.is_ok()
+}
+
 /// `marketplace add` (default `--scope user`) records the source it added in
 /// the person's `settings.json`, and from then on refuses any other source,
 /// so Workbench's own pin (`plugin-v<version>`) would block every later
 /// release. Moves that pin to `source` when nothing above the person's
-/// settings lists the marketplace from elsewhere; true if it did. A ref the
-/// person chose (not a `plugin-v` tag) is theirs, and left alone.
-fn repin_own(claude_dir: &Path, project: Option<&Path>, source: &Value) -> bool {
+/// settings lists the marketplace from elsewhere, and returns the pin it
+/// replaced. A ref the person chose is theirs, and left alone; so is a newer
+/// release's pin (another Workbench sharing this config dir), so two
+/// versions never take turns re-pointing it.
+fn repin_own(claude_dir: &Path, project: Option<&Path>, source: &Value) -> Option<Value> {
     let pointer = declaration_pointer();
-    let mut files = declaration_files(claude_dir, project);
-    let Some(user_file) = files.pop() else {
-        return false;
-    };
-    let above = files
+    let user_file = user_settings_file(claude_dir);
+    // Launched from home, the folder's `.claude/settings.json` is the person's own.
+    let above = declaration_files(claude_dir, project)
         .iter()
+        .filter(|file| fs::canonicalize(file).map_or(true, |f| f != user_file))
         .find_map(|file| read_json(file)?.pointer(&pointer).cloned());
     if above.is_some_and(|listed| &listed != source) {
-        return false;
+        return None;
     }
-    let Some(mut settings) = read_json(&user_file) else {
-        return false;
-    };
-    let Some(pin) = settings.pointer_mut(&pointer) else {
-        return false;
-    };
-    let own = is_our_source(pin)
-        && pin
-            .get("ref")
-            .and_then(Value::as_str)
-            .is_some_and(|r| r.starts_with("plugin-v"));
-    if !own || pin == source {
-        return false;
+    let old = read_json(&user_file)?.pointer(&pointer)?.clone();
+    let old_version = own_pin_version(&old)?;
+    let backwards = own_pin_version(source).is_some_and(|new| newer(old_version, new));
+    if &old == source || backwards {
+        return None;
     }
-    *pin = source.clone();
-    let written = serde_json::to_string_pretty(&settings)
-        .map_err(anyhow::Error::from)
-        .and_then(|text| crate::paths::atomic_write(&user_file, &text));
-    match written {
-        Ok(()) => true,
-        Err(e) => {
-            log::warn!(
-                "[claude_plugin] couldn't update {}: {e:#}",
-                user_file.display()
-            );
-            false
-        }
-    }
+    write_pin(&user_file, source).then_some(old)
 }
 
 /// `marketplace add <spec>` (`source` as listed), retried once after moving
-/// Workbench's own pin when that pin is what the CLI refused it over.
+/// Workbench's own pin when that pin is what the CLI refused it over; a retry
+/// that fails puts the pin back, so it never disagrees with Claude Code's cache.
 fn add_marketplace(
     claude: &Path,
     account_dir: Option<&Path>,
@@ -393,7 +411,16 @@ fn add_marketplace(
         )
     };
     match add() {
-        Err(said) if declared_elsewhere(&said) && repin_own(claude_dir, project, source) => add(),
+        Err(said) if declared_elsewhere(&said) => {
+            let Some(old) = repin_own(claude_dir, project, source) else {
+                return Err(said);
+            };
+            let retried = add();
+            if retried.is_err() {
+                write_pin(&user_settings_file(claude_dir), &old);
+            }
+            retried
+        }
         added => added,
     }
 }
@@ -454,6 +481,8 @@ fn bring_to(
         return None;
     }
     let pinned = Marketplace::Ours(Some(tag(want)));
+    let source = format!("{REPO}#{}", tag(want));
+    let listed_as = serde_json::json!({ "source": "github", "repo": REPO, "ref": tag(want) });
     let cached = marketplace(claude_dir);
     if cached == Marketplace::Foreign {
         return Some(Blocked::Reason(foreign(claude_dir)));
@@ -465,6 +494,12 @@ fn bring_to(
     if ignored(listed) {
         let Some((spec, declared)) = declared_source(claude_dir, project) else {
             return Some(Blocked::Reason(re_add_by_hand(claude_dir, account_dir, None)));
+        };
+        // Workbench's own older pin is no source to go back to: add this
+        // release's, which moves that pin along.
+        let (spec, declared) = match own_pin_version(&declared) {
+            Some(_) => (source.clone(), listed_as.clone()),
+            None => (spec, declared),
         };
         if let Err(said) = add_marketplace(claude, account_dir, claude_dir, project, &spec, &declared) {
             return Some(Blocked::Reason(format!(
@@ -481,12 +516,10 @@ fn bring_to(
         update(&now);
         return None;
     }
-    let source = format!("{REPO}#{}", tag(want));
     if cached != pinned {
         // `add` re-points a marketplace of that name in place, keeping its
         // installs; `remove` would uninstall them. Not re-pointed: leave the
         // install alone rather than update it from the old source.
-        let listed_as = serde_json::json!({ "source": "github", "repo": REPO, "ref": tag(want) });
         let added = add_marketplace(
             claude,
             account_dir,
@@ -1224,7 +1257,7 @@ esac
         let ours = json!({ "source": "github", "repo": "starkey-digital/workbench", "ref": "plugin-v0.71.0" });
 
         user_pin(&dir, "release");
-        assert!(!repin_own(&dir, None, &ours), "a ref the person chose");
+        assert_eq!(repin_own(&dir, None, &ours), None, "a ref the person chose");
         assert_eq!(pinned_ref(&dir), "release");
 
         user_pin(&dir, "plugin-v0.70.0");
@@ -1236,17 +1269,53 @@ esac
             .to_string(),
         )
         .unwrap();
-        assert!(
-            !repin_own(&dir, None, &ours),
-            "the organization lists another source"
-        );
+        assert_eq!(repin_own(&dir, None, &ours), None, "the organization lists another source");
         assert_eq!(pinned_ref(&dir), "plugin-v0.70.0");
 
         // Re-adding from the organization's source moves the old pin to match it.
         let release =
             json!({ "ref": "release", "repo": "starkey-digital/workbench", "source": "github" });
-        assert!(repin_own(&dir, None, &release));
+        assert!(repin_own(&dir, None, &release).is_some());
         assert_eq!(pinned_ref(&dir), "release");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moves_the_pin_from_home_but_never_back_to_an_older_release() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let dir = home.join(".claude");
+        fs::create_dir_all(&dir).unwrap();
+        let tag = |v: &str| json!({ "source": "github", "repo": "starkey-digital/workbench", "ref": v });
+
+        // From home, the folder's settings are the person's: not a listing above.
+        user_pin(&dir, "plugin-v0.70.0");
+        assert!(repin_own(&dir, Some(home), &tag("plugin-v0.71.0")).is_some());
+        assert_eq!(pinned_ref(&dir), "plugin-v0.71.0");
+
+        assert_eq!(repin_own(&dir, None, &tag("plugin-v0.70.5")), None, "an older Workbench");
+        assert_eq!(pinned_ref(&dir), "plugin-v0.71.0");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_retry_that_fails_puts_the_pin_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = fake_claude(tmp.path(), USER_0_70);
+        let dir = account(tmp.path());
+        fs::write(dir.join("list.json"), USER_0_70).unwrap();
+        fs::write(dir.join("add-declared"), "").unwrap();
+        user_pin(&dir, "plugin-v0.70.0");
+
+        assert!(ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.71.0").is_err());
+        assert_eq!(
+            calls(&dir),
+            "plugin marketplace add starkey-digital/workbench#plugin-v0.71.0\n\
+             plugin marketplace add starkey-digital/workbench#plugin-v0.71.0\n\
+             plugin marketplace update workbench\n\
+             plugin update workbench@workbench --scope user\n"
+        );
+        assert_eq!(pinned_ref(&dir), "plugin-v0.70.0");
     }
 
     #[test]
