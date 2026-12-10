@@ -289,15 +289,15 @@ fn add_spec(source: &Value) -> Option<String> {
     })
 }
 
-/// Where the settings that win put the marketplace, for `marketplace add`:
+fn declaration_pointer() -> String {
+    format!("/extraKnownMarketplaces/{MARKETPLACE}/source")
+}
+
+/// The settings files that can list the marketplace, from the one that wins:
 /// the organization's from claude.ai (`remote-settings.json`, cached in the
-/// config dir), the machine's managed-settings file, then the launch folder's
-/// and the person's. `None` when none of those lists it, in a form not
-/// spelled here (a device-management profile isn't read), or from another
-/// repo (a mirror): added from there, it would be no longer this repo's
-/// marketplace, so that's left to the person.
-fn declared_source(claude_dir: &Path, project: Option<&Path>) -> Option<String> {
-    let pointer = format!("/extraKnownMarketplaces/{MARKETPLACE}/source");
+/// config dir), the machine's managed-settings file, the launch folder's, and
+/// last the person's (`settings.json` in the config dir).
+fn declaration_files(claude_dir: &Path, project: Option<&Path>) -> Vec<PathBuf> {
     let folder = |name: &str| project.map(|p| p.join(".claude").join(name));
     [
         Some(claude_dir.join("remote-settings.json")),
@@ -306,11 +306,123 @@ fn declared_source(claude_dir: &Path, project: Option<&Path>) -> Option<String> 
         folder("settings.json"),
         Some(claude_dir.join("settings.json")),
     ]
-    .iter()
+    .into_iter()
     .flatten()
-    .find_map(|file| read_json(file)?.pointer(&pointer).cloned())
-    .filter(is_our_source)
-    .and_then(|source| add_spec(&source))
+    .collect()
+}
+
+/// Where the settings that win put the marketplace, as `marketplace add`
+/// takes it and as listed. `None` when none of those lists it, in a form not
+/// spelled here (a device-management profile isn't read), or from another
+/// repo (a mirror): added from there, it would be no longer this repo's
+/// marketplace, so that's left to the person.
+fn declared_source(claude_dir: &Path, project: Option<&Path>) -> Option<(String, Value)> {
+    let pointer = declaration_pointer();
+    declaration_files(claude_dir, project)
+        .iter()
+        .find_map(|file| read_json(file)?.pointer(&pointer).cloned())
+        .filter(is_our_source)
+        .and_then(|source| Some((add_spec(&source)?, source)))
+}
+
+/// The `plugin-v` version of a source when it's Workbench's own pin: this
+/// repo at a release's tag. Any other ref is the person's or an
+/// organization's choice.
+fn own_pin_version(source: &Value) -> Option<&str> {
+    let version = source.get("ref")?.as_str()?.strip_prefix("plugin-v")?;
+    is_our_source(source).then_some(version)
+}
+
+/// The person's `settings.json`, symlinks followed (a dotfiles link stays a link).
+fn user_settings_file(claude_dir: &Path) -> PathBuf {
+    let file = claude_dir.join("settings.json");
+    fs::canonicalize(&file).unwrap_or(file)
+}
+
+/// Sets the marketplace's listing in `file` (which must already list it) to
+/// `pin`, keeping the file's permissions; whether it did.
+fn write_pin(file: &Path, pin: &Value) -> bool {
+    let Some(mut settings) = read_json(file) else {
+        return false;
+    };
+    let Some(slot) = settings.pointer_mut(&declaration_pointer()) else {
+        return false;
+    };
+    *slot = pin.clone();
+    let mode = fs::metadata(file).map(|m| m.permissions());
+    let written = crate::paths::save_json(file, &settings).and_then(|()| {
+        if let Ok(mode) = mode {
+            fs::set_permissions(file, mode)?;
+        }
+        Ok(())
+    });
+    if let Err(e) = &written {
+        log::warn!("[claude_plugin] couldn't update {}: {e:#}", file.display());
+    }
+    written.is_ok()
+}
+
+/// `marketplace add` (default `--scope user`) records the source it added in
+/// the person's `settings.json`, and from then on refuses any other source,
+/// so Workbench's own pin (`plugin-v<version>`) would block every later
+/// release. Moves that pin to `source` when nothing above the person's
+/// settings lists the marketplace from elsewhere, and returns the pin it
+/// replaced. A ref the person chose is theirs, and left alone; so is a newer
+/// release's pin (another Workbench sharing this config dir), so two
+/// versions never take turns re-pointing it.
+fn repin_own(claude_dir: &Path, project: Option<&Path>, source: &Value) -> Option<Value> {
+    let pointer = declaration_pointer();
+    let user_file = user_settings_file(claude_dir);
+    // Launched from home, the folder's `.claude/settings.json` is the person's own.
+    let above = declaration_files(claude_dir, project)
+        .iter()
+        .filter(|file| fs::canonicalize(file).map_or(true, |f| f != user_file))
+        .find_map(|file| read_json(file)?.pointer(&pointer).cloned());
+    if above.is_some_and(|listed| &listed != source) {
+        return None;
+    }
+    let old = read_json(&user_file)?.pointer(&pointer)?.clone();
+    let old_version = own_pin_version(&old)?;
+    let backwards = own_pin_version(source).is_some_and(|new| newer(old_version, new));
+    if &old == source || backwards {
+        return None;
+    }
+    write_pin(&user_file, source).then_some(old)
+}
+
+/// `marketplace add <spec>` (`source` as listed), retried once after moving
+/// Workbench's own pin when that pin is what the CLI refused it over; a retry
+/// that fails puts the pin back, so it never disagrees with Claude Code's cache.
+fn add_marketplace(
+    claude: &Path,
+    account_dir: Option<&Path>,
+    claude_dir: &Path,
+    project: Option<&Path>,
+    spec: &str,
+    source: &Value,
+) -> std::result::Result<String, String> {
+    let add = || {
+        run_claude(
+            claude,
+            account_dir,
+            None,
+            &["plugin", "marketplace", "add", spec],
+            CLI_DEADLINE,
+        )
+    };
+    match add() {
+        Err(said) if declared_elsewhere(&said) => {
+            let Some(old) = repin_own(claude_dir, project, source) else {
+                return Err(said);
+            };
+            let retried = add();
+            if retried.is_err() {
+                write_pin(&user_settings_file(claude_dir), &old);
+            }
+            retried
+        }
+        added => added,
+    }
 }
 
 /// What to do by hand when Claude Code ignores the marketplace and Workbench
@@ -369,6 +481,8 @@ fn bring_to(
         return None;
     }
     let pinned = Marketplace::Ours(Some(tag(want)));
+    let source = format!("{REPO}#{}", tag(want));
+    let listed_as = serde_json::json!({ "source": "github", "repo": REPO, "ref": tag(want) });
     let cached = marketplace(claude_dir);
     if cached == Marketplace::Foreign {
         return Some(Blocked::Reason(foreign(claude_dir)));
@@ -378,11 +492,16 @@ fn bring_to(
     // it), is ignored and its plugin won't load: add it again from theirs, in
     // place, then update the install from there.
     if ignored(listed) {
-        let Some(spec) = declared_source(claude_dir, project) else {
+        let Some((spec, declared)) = declared_source(claude_dir, project) else {
             return Some(Blocked::Reason(re_add_by_hand(claude_dir, account_dir, None)));
         };
-        let add = ["plugin", "marketplace", "add", spec.as_str()];
-        if let Err(said) = run_claude(claude, account_dir, None, &add, CLI_DEADLINE) {
+        // Workbench's own older pin is no source to go back to: add this
+        // release's, which moves that pin along.
+        let (spec, declared) = match own_pin_version(&declared) {
+            Some(_) => (source.clone(), listed_as.clone()),
+            None => (spec, declared),
+        };
+        if let Err(said) = add_marketplace(claude, account_dir, claude_dir, project, &spec, &declared) {
             return Some(Blocked::Reason(format!(
                 "Couldn't add the \"{MARKETPLACE}\" marketplace again from {spec}, the source \
                  your settings list for it: {said}"
@@ -397,17 +516,17 @@ fn bring_to(
         update(&now);
         return None;
     }
-    let source = format!("{REPO}#{}", tag(want));
     if cached != pinned {
         // `add` re-points a marketplace of that name in place, keeping its
         // installs; `remove` would uninstall them. Not re-pointed: leave the
         // install alone rather than update it from the old source.
-        let added = run_claude(
+        let added = add_marketplace(
             claude,
             account_dir,
-            None,
-            &["plugin", "marketplace", "add", source.as_str()],
-            CLI_DEADLINE,
+            claude_dir,
+            project,
+            &source,
+            &listed_as,
         );
         if added.as_ref().is_err_and(|said| declared_elsewhere(said)) {
             // Settings list it from their own source, which it already has
@@ -840,7 +959,8 @@ mod tests {
     /// `CLAUDE_CONFIG_DIR`, logs every other call to `argv.log`, and an install
     /// or update leaves `installs` as what `plugin list` shows. `add-fails` in
     /// that folder fails `marketplace add`; `add-declared` refuses it as the
-    /// CLI does when settings list the marketplace from another source; with
+    /// CLI does when settings list the marketplace from another source
+    /// (`pin-must-match`: unless `settings.json` has the added ref); with
     /// `after-add.json` there, an add leaves that as what `plugin list` shows.
     #[cfg(unix)]
     fn fake_claude(dir: &Path, installs: &str) -> PathBuf {
@@ -854,7 +974,7 @@ echo "$*" >> "$d/argv.log"
 case "$*" in
   'plugin marketplace add '*)
     [ -e "$d/add-fails" ] && exit 1
-    if [ -e "$d/add-declared" ]; then
+    if [ -e "$d/add-declared" ] || { [ -e "$d/pin-must-match" ] && ! grep -q "\"${4#*#}\"" "$d/settings.json"; }; then
       echo 'Failed to add marketplace: Cannot add marketplace "workbench": its source does not match its extraKnownMarketplaces entry in user or managed settings' >&2
       exit 1
     fi
@@ -1081,6 +1201,121 @@ esac
         let err = ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.71.0").unwrap_err();
         assert!(err.to_string().contains("claude plugin marketplace add"), "{err}");
         assert_eq!(calls(&dir), "", "nothing re-pointed at another repo");
+    }
+
+    /// The person's `settings.json` with the marketplace listed at `git_ref`.
+    #[cfg(unix)]
+    fn user_pin(dir: &Path, git_ref: &str) {
+        fs::write(
+            dir.join("settings.json"),
+            json!({ "model": "opus", "extraKnownMarketplaces": {
+                "workbench": { "source": {
+                    "source": "github", "repo": "starkey-digital/workbench", "ref": git_ref
+                } },
+                "other": { "source": { "source": "github", "repo": "o/r" } }
+            } })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    fn pinned_ref(dir: &Path) -> Value {
+        read_json(&dir.join("settings.json")).unwrap()["extraKnownMarketplaces"]["workbench"]
+            ["source"]["ref"]
+            .clone()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moves_its_own_pin_in_the_persons_settings_to_the_new_release() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = fake_claude(tmp.path(), &row_json("user", "0.71.0", json!([])));
+        let dir = account(tmp.path());
+        fs::write(dir.join("list.json"), USER_0_70).unwrap();
+        fs::write(dir.join("pin-must-match"), "").unwrap();
+        user_pin(&dir, "plugin-v0.70.0");
+
+        ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.71.0").unwrap();
+        assert_eq!(
+            calls(&dir),
+            "plugin marketplace add starkey-digital/workbench#plugin-v0.71.0\n\
+             plugin marketplace add starkey-digital/workbench#plugin-v0.71.0\n\
+             plugin update workbench@workbench --scope user\n"
+        );
+        assert_eq!(pinned_ref(&dir), "plugin-v0.71.0");
+        let settings = read_json(&dir.join("settings.json")).unwrap();
+        assert_eq!(settings["model"], "opus", "the rest of the file kept");
+        assert!(settings["extraKnownMarketplaces"]["other"].is_object());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leaves_a_pin_the_person_chose_or_an_organization_overrides() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = account(tmp.path());
+        let ours = json!({ "source": "github", "repo": "starkey-digital/workbench", "ref": "plugin-v0.71.0" });
+
+        user_pin(&dir, "release");
+        assert_eq!(repin_own(&dir, None, &ours), None, "a ref the person chose");
+        assert_eq!(pinned_ref(&dir), "release");
+
+        user_pin(&dir, "plugin-v0.70.0");
+        fs::write(
+            dir.join("remote-settings.json"),
+            json!({ "extraKnownMarketplaces": { "workbench": { "source": {
+                "source": "github", "repo": "starkey-digital/workbench", "ref": "release"
+            } } } })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(repin_own(&dir, None, &ours), None, "the organization lists another source");
+        assert_eq!(pinned_ref(&dir), "plugin-v0.70.0");
+
+        // Re-adding from the organization's source moves the old pin to match it.
+        let release =
+            json!({ "ref": "release", "repo": "starkey-digital/workbench", "source": "github" });
+        assert!(repin_own(&dir, None, &release).is_some());
+        assert_eq!(pinned_ref(&dir), "release");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moves_the_pin_from_home_but_never_back_to_an_older_release() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let dir = home.join(".claude");
+        fs::create_dir_all(&dir).unwrap();
+        let tag = |v: &str| json!({ "source": "github", "repo": "starkey-digital/workbench", "ref": v });
+
+        // From home, the folder's settings are the person's: not a listing above.
+        user_pin(&dir, "plugin-v0.70.0");
+        assert!(repin_own(&dir, Some(home), &tag("plugin-v0.71.0")).is_some());
+        assert_eq!(pinned_ref(&dir), "plugin-v0.71.0");
+
+        assert_eq!(repin_own(&dir, None, &tag("plugin-v0.70.5")), None, "an older Workbench");
+        assert_eq!(pinned_ref(&dir), "plugin-v0.71.0");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_retry_that_fails_puts_the_pin_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = fake_claude(tmp.path(), USER_0_70);
+        let dir = account(tmp.path());
+        fs::write(dir.join("list.json"), USER_0_70).unwrap();
+        fs::write(dir.join("add-declared"), "").unwrap();
+        user_pin(&dir, "plugin-v0.70.0");
+
+        assert!(ensure_in(&claude, Some(dir.as_path()), &dir, None, "0.71.0").is_err());
+        assert_eq!(
+            calls(&dir),
+            "plugin marketplace add starkey-digital/workbench#plugin-v0.71.0\n\
+             plugin marketplace add starkey-digital/workbench#plugin-v0.71.0\n\
+             plugin marketplace update workbench\n\
+             plugin update workbench@workbench --scope user\n"
+        );
+        assert_eq!(pinned_ref(&dir), "plugin-v0.70.0");
     }
 
     #[test]
