@@ -1072,11 +1072,13 @@ impl TerminalSession {
         (replay_of(&buffer), self.tx.subscribe())
     }
 
-    /// For a receiver that lagged: clear the screen and replay, on a fresh
+    /// For a receiver that lagged: reset the terminal and replay, on a fresh
     /// subscription (the old one would repeat what the replay holds).
     fn resync(&self) -> (Vec<u8>, broadcast::Receiver<Vec<u8>>) {
         let (replay, rx) = self.follow();
-        ([b"\x1b[2J\x1b[H".as_slice(), &replay].concat(), rx)
+        // RIS, not `CSI 2J`: a client that pushes erased screens into its scrollback
+        // (xterm's `scrollOnEraseInDisplay`) would keep the old copy above the replay.
+        ([b"\x1bc".as_slice(), &replay].concat(), rx)
     }
 
     /// The shell has exited. Unix only peeks: the zombie keeps its pid, and so

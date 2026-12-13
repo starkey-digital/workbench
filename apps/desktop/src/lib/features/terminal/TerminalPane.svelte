@@ -83,6 +83,11 @@
 	let inputLatencyTotalMsSinceLog = 0;
 	let pendingInputAtMs: number | null = null;
 
+	/** Set by onReset: the next frame replays history. */
+	let replayNext = false;
+	/** While xterm parses a replay: its OSC 52 copies are old, and must not overwrite the clipboard. */
+	let clipboardMuted = false;
+
 	let removeCopyListener: (() => void) | null = null;
 	let removeResidueGuard: (() => void) | null = null;
 	/** Set by onDestroy: the async onMount checks it after each await, so nothing outlives the pane. */
@@ -212,8 +217,13 @@
 			pendingInputAtMs = null;
 		}
 
+		// A replay is the attach's first frame or a lag resync, which the server starts with RIS.
+		const replay = replayNext || (bytes[0] === 0x1b && bytes[1] === 0x63);
+		replayNext = false;
+		if (replay) terminal?.write('', () => (clipboardMuted = true));
 		const start = performance.now();
 		terminal?.write(bytes, () => {
+			if (replay) clipboardMuted = false;
 			outputFlushesSinceLog += 1;
 			outputFlushMsSinceLog += performance.now() - start;
 		});
@@ -288,13 +298,18 @@
 			terminal.unicode.activeVersion = '11';
 			// OSC 52 copy (nvim, tmux, ssh) through the native clipboard: the webview's
 			// needs a user gesture, and these writes arrive from the socket. Write-only,
-			// so terminal output can never read the clipboard back.
+			// so terminal output can never read the clipboard back, and never clears it.
 			terminal.loadAddon(
 				new ClipboardAddon(undefined, {
 					readText: () => '',
 					writeText: (selection, text) => {
-						if (selection !== 'c') return;
-						writeText(text).catch((error) => log.warn('TerminalPane', 'OSC 52 copy failed', error));
+						// tmux's copy mode sends an empty selection, meaning the clipboard.
+						const sel: string = selection;
+						if (clipboardMuted || !text || (sel !== '' && !sel.includes('c'))) return;
+						// Returned, so xterm waits and back-to-back copies land in order.
+						return writeText(text).catch((error) =>
+							log.warn('TerminalPane', 'OSC 52 copy failed', error)
+						);
 					}
 				})
 			);
@@ -452,6 +467,7 @@
 					}
 				},
 				() => {
+					replayNext = true;
 					// Reset xterm before the server replays scrollback (re-attach path).
 					// In-band (RIS, which runs reset()), so output xterm hasn't parsed
 					// yet is cleared with the rest instead of printing after the reset.
