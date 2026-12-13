@@ -17,7 +17,8 @@ const ECHO_MS: u64 = 300;
 const QUIET_MS: u64 = 1500;
 /// A TUI turn closes after this long without output: a working Codex redraws
 /// its elapsed-time status every second, so this is a turn that ended without
-/// a `notify` (a crash, `/quit`, a host without the notify bridge).
+/// a `notify` (an interrupt, a crash, `/quit`, a host without the notify
+/// bridge).
 const TURN_CAP_MS: u64 = 5 * 60 * 1000;
 
 /// Monotonic, so a clock stepped back (NTP, a wake) can't hold a pane busy.
@@ -32,8 +33,7 @@ pub(super) struct Activity {
     output: AtomicU64,
     input: AtomicU64,
     /// When the TUI's open turn was submitted (an Enter typed, or its launch
-    /// prompt); `None` once it ended. A lock, not atomics, so an interrupt and
-    /// a submit in one input frame land in their byte order.
+    /// prompt); `None` once it ended (its `notify`, or [`TURN_CAP_MS`] quiet).
     turn: Mutex<Option<u64>>,
 }
 
@@ -41,17 +41,10 @@ impl Activity {
     pub(super) fn input(&self, bytes: &[u8]) {
         let now = now_ms();
         self.input.store(now, Ordering::Relaxed);
-        let mut turn = lock(&self.turn);
-        // Esc alone (not a key's escape sequence) interrupts a turn.
-        if bytes == b"\x1b" {
-            *turn = None;
-        }
-        for &b in bytes {
-            match b {
-                b'\r' => *turn = Some(now),
-                0x03 => *turn = None,
-                _ => {}
-            }
+        // No key ends a turn here: Esc and Ctrl-C may only clear a draft or
+        // close a menu. An interrupted turn stops redrawing and expires.
+        if bytes.contains(&b'\r') {
+            *lock(&self.turn) = Some(now);
         }
     }
 
@@ -196,28 +189,11 @@ mod tests {
     }
 
     #[test]
-    fn esc_or_ctrl_c_ends_a_turn_but_an_arrow_key_does_not() {
+    fn no_key_ends_a_turn() {
         let a = turn(5000, 1000);
-        a.input(b"\x1b[A");
-        assert!(a.turn_open(), "an arrow key is no interrupt");
         a.input(b"\x1b");
-        assert!(!a.turn_open());
-        let b = turn(5000, 1000);
-        b.input(&[0x03]);
-        assert!(!b.turn_open());
-    }
-
-    #[test]
-    fn one_frame_is_read_in_byte_order() {
-        let a = turn(5000, 1000);
-        a.input(b"\x03fix it\r");
-        assert!(
-            lock(&a.turn).is_some(),
-            "interrupted, then a new prompt sent"
-        );
-        let b = turn(5000, 1000);
-        b.input(b"\r\x03");
-        assert!(lock(&b.turn).is_none(), "sent, then interrupted");
+        a.input(&[0x03]);
+        assert!(a.turn_open(), "Esc or Ctrl-C may only clear a draft");
     }
 
     #[test]
