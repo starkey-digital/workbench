@@ -3,7 +3,7 @@
 //! desktop's native macOS views), which sees the same PTY a socket would.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use portable_pty::PtySize;
@@ -31,31 +31,36 @@ fn now_ms() -> u64 {
 pub(super) struct Activity {
     output: AtomicU64,
     input: AtomicU64,
-    /// The last Enter typed: a TUI's turn starts there.
-    submitted: AtomicU64,
-    /// The TUI said its turn ended (Codex's `notify`).
-    turn_ended: AtomicU64,
+    /// When the TUI's open turn was submitted (an Enter typed, or its launch
+    /// prompt); `None` once it ended. A lock, not atomics, so an interrupt and
+    /// a submit in one input frame land in their byte order.
+    turn: Mutex<Option<u64>>,
 }
 
 impl Activity {
     pub(super) fn input(&self, bytes: &[u8]) {
         let now = now_ms();
         self.input.store(now, Ordering::Relaxed);
-        if bytes.contains(&b'\r') {
-            self.submitted.store(now, Ordering::Relaxed);
+        let mut turn = lock(&self.turn);
+        // Esc alone (not a key's escape sequence) interrupts a turn.
+        if bytes == b"\x1b" {
+            *turn = None;
         }
-        // Esc alone (not a key's escape sequence) or Ctrl-C interrupts a turn.
-        if bytes == b"\x1b" || bytes.contains(&0x03) {
-            self.turn_ended.store(now, Ordering::Relaxed);
+        for &b in bytes {
+            match b {
+                b'\r' => *turn = Some(now),
+                0x03 => *turn = None,
+                _ => {}
+            }
         }
     }
 
     pub(super) fn submit(&self) {
-        self.submitted.store(now_ms(), Ordering::Relaxed);
+        *lock(&self.turn) = Some(now_ms());
     }
 
     pub(super) fn turn_ended(&self) {
-        self.turn_ended.store(now_ms(), Ordering::Relaxed);
+        *lock(&self.turn) = None;
     }
 
     /// Enter (or a launch prompt) since the TUI last ended a turn, and the TUI
@@ -63,30 +68,27 @@ impl Activity {
     /// output is quiet (a build that prints nothing for minutes). An Enter on
     /// an empty prompt or a menu draws nothing after the echo, so opens none.
     pub(super) fn turn_open(&self) -> bool {
-        self.expire(now_ms());
-        let submitted = self.submitted.load(Ordering::Relaxed);
-        submitted > self.turn_ended.load(Ordering::Relaxed)
-            && self.output.load(Ordering::Relaxed) > submitted
+        let mut turn = lock(&self.turn);
+        self.expire(&mut turn, now_ms());
+        turn.is_some_and(|at| self.output.load(Ordering::Relaxed) > at)
     }
 
-    /// A submit quiet for [`TURN_CAP_MS`] ends there, before any newer output
-    /// is stored, so a later redraw (a resize) can't revive it. It ends that
-    /// submit only: a newer one can still open a turn.
-    fn expire(&self, now: u64) {
-        let submitted = self.submitted.load(Ordering::Relaxed);
-        if submitted <= self.turn_ended.load(Ordering::Relaxed) {
-            return;
-        }
-        let last = submitted.max(self.output.load(Ordering::Relaxed));
-        if now.saturating_sub(last) >= TURN_CAP_MS {
-            self.turn_ended.fetch_max(submitted, Ordering::Relaxed);
+    /// A submit quiet for [`TURN_CAP_MS`] ends, checked before newer output is
+    /// stored, so a later redraw (a resize) can't revive it.
+    fn expire(&self, turn: &mut Option<u64>, now: u64) {
+        if let Some(at) = *turn {
+            let last = at.max(self.output.load(Ordering::Relaxed));
+            if now.saturating_sub(last) >= TURN_CAP_MS {
+                *turn = None;
+            }
         }
     }
 
     pub(super) fn output(&self) {
         let now = now_ms();
         if now.saturating_sub(self.input.load(Ordering::Relaxed)) > ECHO_MS {
-            self.expire(now);
+            let mut turn = lock(&self.turn);
+            self.expire(&mut turn, now);
             self.output.store(now, Ordering::Relaxed);
         }
     }
@@ -170,11 +172,11 @@ mod tests {
         now_ms() - ms
     }
 
-    /// A turn submitted 5s ago that has answered since.
-    fn answered() -> Activity {
+    /// A turn submitted `submitted` ms ago whose last output was `output` ms ago.
+    fn turn(submitted: u64, output: u64) -> Activity {
         let a = Activity::default();
-        a.submitted.store(ago(5000), Ordering::Relaxed);
-        a.output.store(ago(1000), Ordering::Relaxed);
+        *lock(&a.turn) = Some(ago(submitted));
+        a.output.store(ago(output), Ordering::Relaxed);
         a
     }
 
@@ -184,14 +186,10 @@ mod tests {
         a.output();
         assert!(!a.turn_open(), "output alone starts no turn");
         a.input(b"fix it");
-        assert_eq!(
-            a.submitted.load(Ordering::Relaxed),
-            0,
-            "typing isn't sending"
-        );
+        assert!(lock(&a.turn).is_none(), "typing isn't sending");
         a.input(b"\r");
         assert!(!a.turn_open(), "nothing past the echo yet: an empty Enter");
-        let a = answered();
+        let a = turn(5000, 1000);
         assert!(a.turn_open());
         a.turn_ended();
         assert!(!a.turn_open());
@@ -199,35 +197,41 @@ mod tests {
 
     #[test]
     fn esc_or_ctrl_c_ends_a_turn_but_an_arrow_key_does_not() {
-        let a = answered();
+        let a = turn(5000, 1000);
         a.input(b"\x1b[A");
         assert!(a.turn_open(), "an arrow key is no interrupt");
         a.input(b"\x1b");
         assert!(!a.turn_open());
-        let b = answered();
+        let b = turn(5000, 1000);
         b.input(&[0x03]);
         assert!(!b.turn_open());
     }
 
     #[test]
+    fn one_frame_is_read_in_byte_order() {
+        let a = turn(5000, 1000);
+        a.input(b"\x03fix it\r");
+        assert!(
+            lock(&a.turn).is_some(),
+            "interrupted, then a new prompt sent"
+        );
+        let b = turn(5000, 1000);
+        b.input(b"\r\x03");
+        assert!(lock(&b.turn).is_none(), "sent, then interrupted");
+    }
+
+    #[test]
     fn a_quiet_turn_expires_and_a_redraw_does_not_revive_it() {
-        let a = Activity::default();
-        a.submitted
-            .store(ago(TURN_CAP_MS + 2000), Ordering::Relaxed);
-        a.output.store(ago(TURN_CAP_MS + 1000), Ordering::Relaxed);
+        let a = turn(TURN_CAP_MS + 2000, TURN_CAP_MS + 1000);
         // The redraw lands before anyone asked whether the turn is open.
         a.output();
         assert!(!a.turn_open(), "a resize's redraw is no new submit");
-        a.submitted.store(ago(1000), Ordering::Relaxed);
-        a.output.store(ago(500), Ordering::Relaxed);
-        assert!(a.turn_open(), "a newer submit still opens one");
     }
 
     #[test]
     fn an_old_unanswered_enter_is_not_answered_by_a_redraw() {
         let a = Activity::default();
-        a.submitted
-            .store(ago(TURN_CAP_MS + 1000), Ordering::Relaxed);
+        *lock(&a.turn) = Some(ago(TURN_CAP_MS + 1000));
         a.output();
         assert!(!a.turn_open());
     }
@@ -236,10 +240,7 @@ mod tests {
     fn a_launch_prompt_opens_a_turn() {
         let a = Activity::default();
         a.submit();
-        assert!(a.submitted.load(Ordering::Relaxed) > 0);
-        a.submitted.store(ago(1000), Ordering::Relaxed);
-        a.output.store(ago(500), Ordering::Relaxed);
-        assert!(a.turn_open());
+        assert!(lock(&a.turn).is_some());
     }
 
     #[test]
