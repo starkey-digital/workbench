@@ -1,12 +1,14 @@
 import { agentWsUrl, DEFAULT_TIMEOUT_MS, SLOW_TIMEOUT_MS, withTimeout } from '@workbench/transport';
 import type {
 	AgentClientMsg,
+	AgentKind,
 	ChatTarget,
 	PluginAction,
 	PluginList,
 	TaskTranscript,
 	UsageLimit
 } from '@workbench/types';
+import type { ChangeScope } from './chat-changes.svelte';
 
 /** The chat's folder and account, which decide the plugins it sees. */
 export interface PluginTarget extends Pick<ChatTarget, 'projectPath' | 'worktreePath'> {
@@ -30,8 +32,17 @@ export interface AgentApi {
 	changePlugin?(target: PluginTarget, change: PluginChange): Promise<void>;
 	/** A subagent's own conversation; null until the CLI writes it. */
 	taskTranscript?(sessionId: string, taskId: string): Promise<TaskTranscript | null>;
+	/** The chat folder's changes as a unified diff; absent leaves the changes panel out. */
+	diff?(
+		agent: AgentKind,
+		sessionId: string,
+		scope: ChangeScope,
+		messageId?: string
+	): Promise<string>;
 }
 
+/** A diff snapshots the worktree first, which takes a while on a big checkout. */
+const DIFF_TIMEOUT_MS = 60_000;
 /** A plan-usage check can wait on a `claude -p /usage` run. */
 const USAGE_TIMEOUT_MS = 60_000;
 /** Listing a big repo's files for the `@` menu. */
@@ -96,6 +107,16 @@ export function agentClient(server: () => AgentServer | Promise<AgentServer>) {
 			return (
 				(await call<string[]>('GET', `/agent/files?${query}`, undefined, FILES_TIMEOUT_MS)) ?? []
 			);
+		},
+		async diff(
+			agent: AgentKind,
+			sessionId: string,
+			scope: ChangeScope,
+			messageId?: string
+		): Promise<string> {
+			const query = new URLSearchParams({ scope, ...(messageId ? { messageId } : {}) });
+			const at = `/agent/${agent}/${encodeURIComponent(sessionId)}/diff?${query}`;
+			return (await call<string>('GET', at, undefined, DIFF_TIMEOUT_MS)) ?? '';
 		},
 		taskTranscript(sessionId: string, taskId: string): Promise<TaskTranscript | null> {
 			return call<TaskTranscript>(

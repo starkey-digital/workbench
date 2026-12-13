@@ -5,6 +5,7 @@
 //! and the server's JSON API.
 
 pub mod chat_attachment;
+pub mod checkpoint;
 pub mod claude_accounts;
 pub mod claude_launch;
 pub mod claude_plugin;
