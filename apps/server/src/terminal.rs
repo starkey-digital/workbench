@@ -981,7 +981,7 @@ async fn attach(
     let (replay, mut rx) = session.follow();
 
     // Replay scrollback so a resumed terminal shows its history. Sent even when
-    // empty: the marker tells the client its first live frame is not history.
+    // empty, so the client learns that this server marks its replays.
     if !send_replay(&mut socket, replay).await {
         return;
     }
@@ -1110,14 +1110,11 @@ impl TerminalSession {
         (replay_of(&buffer), self.tx.subscribe())
     }
 
-    /// For a receiver that lagged: clear the screen and scrollback and replay, on a fresh
+    /// For a receiver that lagged: clear the screen and replay, on a fresh
     /// subscription (the old one would repeat what the replay holds).
     fn resync(&self) -> (Vec<u8>, broadcast::Receiver<Vec<u8>>) {
         let (replay, rx) = self.follow();
-        // `CSI 3J` too: the replay prints the history again, so the client's old
-        // scrollback would sit above it twice over. Not RIS: that would drop modes
-        // (bracketed paste, mouse) whose enabling sequences have left the ring.
-        ([b"\x1b[H\x1b[2J\x1b[3J".as_slice(), &replay].concat(), rx)
+        ([b"\x1b[2J\x1b[H".as_slice(), &replay].concat(), rx)
     }
 
     /// The shell has exited. Unix only peeks: the zombie keeps its pid, and so
