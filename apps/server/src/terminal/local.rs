@@ -3,7 +3,7 @@
 //! desktop's native macOS views), which sees the same PTY a socket would.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use portable_pty::PtySize;
@@ -15,8 +15,11 @@ use super::{lock, TerminalManager, TerminalSession};
 const ECHO_MS: u64 = 300;
 /// Busy until output has been quiet this long.
 const QUIET_MS: u64 = 1500;
-/// A TUI turn left open (a lost `notify`) closes after this long with
-/// neither input nor output.
+/// A TUI turn closes after this long without output: it ended without a
+/// `notify` (an interrupt, a crash, `/quit`, a host without the notify
+/// bridge). Long, because a TUI may print nothing while it works (Codex with
+/// `tui.animations` off, from any config layer): better a host awake for
+/// nothing than one asleep mid-turn.
 const TURN_CAP_MS: u64 = 30 * 60 * 1000;
 
 /// Monotonic, so a clock stepped back (NTP, a wake) can't hold a pane busy.
@@ -30,27 +33,35 @@ fn now_ms() -> u64 {
 pub(super) struct Activity {
     output: AtomicU64,
     input: AtomicU64,
-    /// The last Enter typed: a TUI's turn starts there.
-    submitted: AtomicU64,
-    /// The TUI said its turn ended (Codex's `notify`).
-    turn_ended: AtomicU64,
+    /// When the TUI's open turn was submitted (an Enter typed, or its launch
+    /// prompt); `None` once it ended (its `notify`, or [`TURN_CAP_MS`] quiet).
+    turn: Mutex<Option<u64>>,
 }
 
 impl Activity {
     pub(super) fn input(&self, bytes: &[u8]) {
         let now = now_ms();
         self.input.store(now, Ordering::Relaxed);
+        // No key ends a turn here: Esc and Ctrl-C may only clear a draft or
+        // close a menu. An interrupted turn stops redrawing and expires.
         if bytes.contains(&b'\r') {
-            self.submitted.store(now, Ordering::Relaxed);
+            // A turn the TUI already answered stays open from where it began;
+            // an Enter mid-turn (an empty composer) must not reset it.
+            let mut turn = lock(&self.turn);
+            self.expire(&mut turn, now);
+            let output = self.output.load(Ordering::Relaxed);
+            if !turn.is_some_and(|at| output > at) {
+                *turn = Some(now);
+            }
         }
     }
 
     pub(super) fn submit(&self) {
-        self.submitted.store(now_ms(), Ordering::Relaxed);
+        *lock(&self.turn) = Some(now_ms());
     }
 
     pub(super) fn turn_ended(&self) {
-        self.turn_ended.store(now_ms(), Ordering::Relaxed);
+        *lock(&self.turn) = None;
     }
 
     /// Enter (or a launch prompt) since the TUI last ended a turn, and the TUI
@@ -58,16 +69,27 @@ impl Activity {
     /// output is quiet (a build that prints nothing for minutes). An Enter on
     /// an empty prompt or a menu draws nothing after the echo, so opens none.
     pub(super) fn turn_open(&self) -> bool {
-        let submitted = self.submitted.load(Ordering::Relaxed);
-        let output = self.output.load(Ordering::Relaxed);
-        submitted > self.turn_ended.load(Ordering::Relaxed)
-            && output > submitted
-            && now_ms().saturating_sub(output) < TURN_CAP_MS
+        let mut turn = lock(&self.turn);
+        self.expire(&mut turn, now_ms());
+        turn.is_some_and(|at| self.output.load(Ordering::Relaxed) > at)
+    }
+
+    /// A submit quiet for [`TURN_CAP_MS`] ends, checked before newer output is
+    /// stored, so a later redraw (a resize) can't revive it.
+    fn expire(&self, turn: &mut Option<u64>, now: u64) {
+        if let Some(at) = *turn {
+            let last = at.max(self.output.load(Ordering::Relaxed));
+            if now.saturating_sub(last) >= TURN_CAP_MS {
+                *turn = None;
+            }
+        }
     }
 
     pub(super) fn output(&self) {
         let now = now_ms();
         if now.saturating_sub(self.input.load(Ordering::Relaxed)) > ECHO_MS {
+            let mut turn = lock(&self.turn);
+            self.expire(&mut turn, now);
             self.output.store(now, Ordering::Relaxed);
         }
     }
@@ -146,27 +168,69 @@ impl TerminalManager {
 mod tests {
     use super::*;
 
-    /// Output past the echo window, as a working TUI's spinner prints.
-    fn answer(a: &Activity) {
-        let back = now_ms() - 2 * ECHO_MS;
-        a.input.store(back, Ordering::Relaxed);
-        a.submitted.fetch_min(back, Ordering::Relaxed);
-        a.output();
+    /// `ms` before now on the activity clock.
+    fn ago(ms: u64) -> u64 {
+        now_ms() - ms
+    }
+
+    /// A turn submitted `submitted` ms ago whose last output was `output` ms ago.
+    fn turn(submitted: u64, output: u64) -> Activity {
+        let a = Activity::default();
+        *lock(&a.turn) = Some(ago(submitted));
+        a.output.store(ago(output), Ordering::Relaxed);
+        a
     }
 
     #[test]
-    fn a_tui_turn_runs_from_enter_to_its_end() {
+    fn a_tui_turn_runs_from_an_answered_enter_to_its_end() {
         let a = Activity::default();
         a.output();
         assert!(!a.turn_open(), "output alone starts no turn");
         a.input(b"fix it");
-        answer(&a);
-        assert!(!a.turn_open(), "typing isn't sending");
+        assert!(lock(&a.turn).is_none(), "typing isn't sending");
         a.input(b"\r");
         assert!(!a.turn_open(), "nothing past the echo yet: an empty Enter");
-        answer(&a);
+        let a = turn(5000, 1000);
         assert!(a.turn_open());
         a.turn_ended();
+        assert!(!a.turn_open());
+    }
+
+    #[test]
+    fn enter_mid_turn_keeps_it_open() {
+        let a = turn(5000, 1000);
+        a.input(b"\r");
+        assert!(a.turn_open());
+    }
+
+    #[test]
+    fn enter_after_an_expired_turn_starts_a_new_one() {
+        let a = turn(TURN_CAP_MS + 2000, TURN_CAP_MS + 1000);
+        a.input(b"\r");
+        assert!(lock(&a.turn).is_some_and(|at| at > ago(1000)));
+    }
+
+    #[test]
+    fn no_key_ends_a_turn() {
+        let a = turn(5000, 1000);
+        a.input(b"\x1b");
+        a.input(&[0x03]);
+        assert!(a.turn_open(), "Esc or Ctrl-C may only clear a draft");
+    }
+
+    #[test]
+    fn a_quiet_turn_expires_and_a_redraw_does_not_revive_it() {
+        let a = turn(TURN_CAP_MS + 2000, TURN_CAP_MS + 1000);
+        // The redraw lands before anyone asked whether the turn is open.
+        a.output();
+        assert!(!a.turn_open(), "a resize's redraw is no new submit");
+    }
+
+    #[test]
+    fn an_old_unanswered_enter_is_not_answered_by_a_redraw() {
+        let a = Activity::default();
+        *lock(&a.turn) = Some(ago(TURN_CAP_MS + 1000));
+        a.output();
         assert!(!a.turn_open());
     }
 
@@ -174,9 +238,7 @@ mod tests {
     fn a_launch_prompt_opens_a_turn() {
         let a = Activity::default();
         a.submit();
-        a.submitted.store(now_ms() - 1, Ordering::Relaxed);
-        a.output();
-        assert!(a.turn_open());
+        assert!(lock(&a.turn).is_some());
     }
 
     #[test]

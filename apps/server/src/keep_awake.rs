@@ -103,35 +103,51 @@ struct Child(std::process::Child);
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Hold for Child {
+    /// Never reads its output: a helper's own child (`tail`) may hold the pipe
+    /// open after it died, and this runs on the workspace publisher. Never
+    /// reaps it either (`WNOWAIT`): until `Drop` kills its group, the zombie
+    /// keeps its pid, so that group id can't go to another process.
     fn alive(&mut self) -> bool {
-        use std::io::Read;
-        if let Ok(None) = self.0.try_wait() {
+        // SAFETY: zeroed `siginfo_t` is valid; waitid only writes into it.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        let id = self.0.id() as libc::id_t;
+        if unsafe { libc::waitid(libc::P_PID, id, &mut info, flags) } != 0 {
+            let e = std::io::Error::last_os_error();
+            tracing::warn!("keep awake: can't check the sleep blocker: {e}");
+            return false;
+        }
+        // SAFETY: filled in by waitid; 0 means the child hasn't exited.
+        if unsafe { info.si_pid() } == 0 {
             return true;
         }
-        let mut why = String::new();
-        if let Some(stderr) = self.0.stderr.as_mut() {
-            let _ = stderr.take(512).read_to_string(&mut why);
-        }
-        tracing::warn!("keep awake: the sleep blocker exited: {}", why.trim());
+        tracing::warn!("keep awake: the sleep blocker exited");
         false
     }
 }
 
+/// The whole group: a helper's `tail` would otherwise outlive it.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Drop for Child {
     fn drop(&mut self) {
-        let _ = self.0.kill();
+        // SAFETY: signals the group `spawn` made for this child alone; its
+        // leader is unreaped until the `wait` below, so the id is still ours.
+        unsafe { libc::killpg(self.0.id() as libc::pid_t, libc::SIGKILL) };
         let _ = self.0.wait();
     }
 }
 
+/// In its own process group (`posix_spawnattr_setpgroup`, no fork), so its
+/// release reaches everything it started.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn spawn(mut cmd: std::process::Command) -> Option<Box<dyn Hold>> {
+    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     match cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
         .spawn()
     {
         Ok(child) => Some(Box::new(Child(child))),
@@ -155,16 +171,12 @@ fn acquire() -> Option<Box<dyn Hold>> {
 /// logind. Never GNOME's `idle`: that would also stop the screen locking.
 #[cfg(target_os = "linux")]
 fn acquire() -> Option<Box<dyn Hold>> {
-    struct Linux {
-        logind: Box<dyn Hold>,
-        gnome: Option<Box<dyn Hold>>,
-    }
+    /// Either one blocks sleep on its own: a host may refuse one and grant the other.
+    struct Linux(Vec<Box<dyn Hold>>);
     impl Hold for Linux {
         fn alive(&mut self) -> bool {
-            if self.gnome.as_mut().is_some_and(|g| !g.alive()) {
-                self.gnome = None;
-            }
-            self.logind.alive()
+            self.0.retain_mut(|h| h.alive());
+            !self.0.is_empty()
         }
     }
     let pid = std::process::id().to_string();
@@ -178,7 +190,7 @@ fn acquire() -> Option<Box<dyn Hold>> {
             "--mode=block",
         ])
         .args(until_exit);
-    let logind = spawn(logind)?;
+    let logind = spawn(logind);
     let gnome = workbench_core::paths::find_on_path(&["gnome-session-inhibit"]).and_then(|bin| {
         let mut cmd = workbench_core::shell::command(bin);
         cmd.args([
@@ -192,7 +204,8 @@ fn acquire() -> Option<Box<dyn Hold>> {
         .args(until_exit);
         spawn(cmd)
     });
-    Some(Box::new(Linux { logind, gnome }))
+    let holds: Vec<_> = logind.into_iter().chain(gnome).collect();
+    (!holds.is_empty()).then(|| Box::new(Linux(holds)) as Box<dyn Hold>)
 }
 
 #[cfg(windows)]
@@ -315,6 +328,39 @@ mod tests {
         rig.at(121, false);
         assert_eq!(rig.live(), 0);
         assert!(!rig.awake.held());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_helper_dies_with_its_children_and_its_exit_is_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let mut cmd = workbench_core::shell::command("/bin/sh");
+        cmd.arg("-c")
+            .arg(r#"sleep 30 & echo $! > "$0"; wait"#)
+            .arg(&pid_file);
+        let mut hold = spawn(cmd).unwrap();
+        let child: libc::pid_t = (0..100)
+            .find_map(|_| {
+                std::thread::sleep(Duration::from_millis(20));
+                std::fs::read_to_string(&pid_file).ok()?.trim().parse().ok()
+            })
+            .unwrap();
+        assert!(hold.alive());
+        drop(hold);
+        // SAFETY: signal 0 only checks the pid exists.
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            (unsafe { libc::kill(child, 0) }) != 0
+        });
+        assert!(gone, "the helper's child outlived its release");
+
+        let mut done = spawn(workbench_core::shell::command("/usr/bin/true")).unwrap();
+        let exited = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            !done.alive()
+        });
+        assert!(exited);
     }
 
     #[test]
