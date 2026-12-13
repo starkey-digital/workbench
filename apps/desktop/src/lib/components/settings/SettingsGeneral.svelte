@@ -91,6 +91,15 @@
 	</SettingsRow>
 </SettingsSection>
 
+<SettingsSection title="Power">
+	<SettingsToggle
+		label="Keep awake while agents work"
+		description="Stop this computer idle-sleeping while a Claude or Codex turn or subagent runs, and for two minutes after, so work started from your phone finishes. Closing the lid still sleeps it."
+		checked={store.keepAwakeWhileWorking}
+		onCheckedChange={(v) => store.set('keepAwakeWhileWorking', v)}
+	/>
+</SettingsSection>
+
 <SettingsSection title="Sidebar">
 	<SettingsToggle
 		label="Git tab"

@@ -12,6 +12,7 @@ use workbench_core::workspace::{CodexMode, Command, Effect, PaneKind};
 
 use super::{lock, PaneRuntime, Status, WorkspaceService};
 use crate::agent::{AgentKind, AgentSummary};
+use crate::keep_awake::KeepAwake;
 use crate::terminal::TerminalMeta;
 
 /// The least time between two snapshots.
@@ -19,6 +20,10 @@ pub(super) const GAP: Duration = Duration::from_millis(150);
 /// Re-read this often anyway: busy decays and a trust dialog appears without
 /// any list changing.
 const TICK: Duration = Duration::from_secs(1);
+/// Unwatched, the app's service still looks this often while there are panes:
+/// a Codex TUI's busy is its output, which wakes nothing, and it may need the
+/// host kept awake.
+const AWAKE_TICK: Duration = Duration::from_secs(15);
 
 pub(super) fn start(service: WorkspaceService) {
     follow_codex_notify(&service);
@@ -30,8 +35,9 @@ pub(super) fn start(service: WorkspaceService) {
 }
 
 /// Folds and publishes on a command, or on a process change while there are
-/// panes; ticks (busy decay, a trust dialog) only while someone watches.
-/// With no panes and nobody watching it sleeps until something happens.
+/// panes; ticks (busy decay, a trust dialog) while someone watches or the host
+/// is held awake, and slowly otherwise in the app (see [`AWAKE_TICK`]). With
+/// no panes and nobody watching it sleeps until something happens.
 async fn publish_loop(service: WorkspaceService) {
     let Some(ctx) = service.ctx() else {
         return;
@@ -48,16 +54,17 @@ async fn publish_loop(service: WorkspaceService) {
             let _ = tokio::task::spawn_blocking(move || {
                 s.fold();
                 s.publish();
+                s.follow_work();
             })
             .await;
             next = Instant::now() + GAP;
         }
-        let ticking = service.has_panes() && service.watched();
+        let tick = service.tick();
         tokio::select! {
             _ = service.0.dirty.notified() => pending = true,
             _ = changed(&mut terminals) => pending = false,
             _ = changed(&mut sessions) => pending = false,
-            _ = tokio::time::sleep(TICK), if ticking => pending = false,
+            _ = tokio::time::sleep(tick.unwrap_or(TICK)), if tick.is_some() => pending = false,
         }
     }
 }
@@ -87,6 +94,9 @@ fn follow_codex_notify(service: &WorkspaceService) {
         let Some((thread, _)) = crate::hook_bridge::codex_turn_ended(&codex) else {
             continue;
         };
+        if let Some(ctx) = service.ctx() {
+            ctx.terminals.turn_ended(&pane_id);
+        }
         let is_codex = lock(&service.0.state)
             .model
             .pane(&pane_id)
@@ -104,6 +114,39 @@ impl WorkspaceService {
             .workspaces
             .iter()
             .any(|w| w.tabs.iter().any(|t| !t.panes.is_empty()))
+    }
+
+    /// Hold the host awake while any pane's agent runs a turn or a subagent.
+    /// Background shells don't count: one may never end (a dev server).
+    fn follow_work(&self) {
+        let Some(awake) = &self.0.awake else {
+            return;
+        };
+        if !self.has_panes() {
+            awake.release();
+            return;
+        }
+        let working = lock(&self.0.state)
+            .runtime
+            .values()
+            .any(|rt| rt.busy || rt.turn_open || rt.running_tasks.agents > 0);
+        awake.update(working, std::time::Instant::now());
+    }
+
+    /// How often to fold with nothing else happening; `None`: not at all.
+    fn tick(&self) -> Option<Duration> {
+        let awake = self.0.awake.as_ref();
+        if awake.is_some_and(KeepAwake::held) {
+            return Some(TICK);
+        }
+        if !self.has_panes() {
+            return None;
+        }
+        if self.watched() {
+            Some(TICK)
+        } else {
+            awake.map(|_| AWAKE_TICK)
+        }
     }
 
     /// A client follows the snapshots (beyond the publisher's own handle).
@@ -235,6 +278,7 @@ impl PaneRuntime {
     /// No session reports for the pane: nothing runs, waits or ended a turn.
     fn clear_activity(&mut self) {
         self.busy = false;
+        self.turn_open = false;
         self.busy_since = None;
         self.turn_ended_at = None;
         self.running = None;
@@ -250,10 +294,12 @@ fn terminal_status(rt: &mut PaneRuntime, term: Option<&TerminalMeta>, tui: bool)
         Some(t) if t.alive => {
             rt.status = Status::Running;
             rt.busy = tui && t.busy;
+            rt.turn_open = tui && t.turn_open;
         }
         _ if rt.terminal_id.is_some() => {
             rt.status = Status::Exited;
             rt.busy = false;
+            rt.turn_open = false;
         }
         _ => {}
     }
