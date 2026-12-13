@@ -231,6 +231,21 @@ fn edit_config(content: &str, script_path: &str) -> Result<ConfigEdit> {
     })
 }
 
+/// Codex's TUI redraws its working timer every second (`tui.animations`,
+/// default on), so a turn that prints nothing for minutes still shows output.
+pub fn tui_animates() -> bool {
+    fs::read_to_string(paths::codex_config_dir().join("config.toml"))
+        .map_or(true, |text| animates(&text))
+}
+
+fn animates(config: &str) -> bool {
+    config
+        .parse::<Document>()
+        .ok()
+        .and_then(|doc| doc.get("tui")?.get("animations")?.as_bool())
+        .unwrap_or(true)
+}
+
 pub fn check_codex_config_status() -> crate::types::IntegrationStatus {
     let dir = paths::codex_config_dir();
     let script = workbench_codex_notify_script_path();
@@ -288,6 +303,15 @@ pub fn ensure_codex_config() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tui_animates_unless_told_not_to() {
+        assert!(animates(""));
+        assert!(animates("[tui]\nanimations = true\n"));
+        assert!(!animates("[tui]\nanimations = false\n"));
+        assert!(!animates("tui.animations = false\n"));
+        assert!(animates("not toml ["));
+    }
 
     #[test]
     fn root_keys_are_inserted_before_tables_and_comments_do_not_count() {

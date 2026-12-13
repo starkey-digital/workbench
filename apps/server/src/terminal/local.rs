@@ -20,6 +20,9 @@ const QUIET_MS: u64 = 1500;
 /// a `notify` (an interrupt, a crash, `/quit`, a host without the notify
 /// bridge).
 const TURN_CAP_MS: u64 = 5 * 60 * 1000;
+/// The cap for a TUI that doesn't redraw while it works (Codex with
+/// `tui.animations = false`): quiet output says nothing there.
+const STILL_TURN_CAP_MS: u64 = 30 * 60 * 1000;
 
 /// Monotonic, so a clock stepped back (NTP, a wake) can't hold a pane busy.
 /// Counted from an hour in, so 0 still means never and a test can step back.
@@ -35,6 +38,8 @@ pub(super) struct Activity {
     /// When the TUI's open turn was submitted (an Enter typed, or its launch
     /// prompt); `None` once it ended (its `notify`, or [`TURN_CAP_MS`] quiet).
     turn: Mutex<Option<u64>>,
+    /// The TUI shows nothing while it works: quiet turns last longer.
+    still: std::sync::atomic::AtomicBool,
 }
 
 impl Activity {
@@ -50,6 +55,10 @@ impl Activity {
 
     pub(super) fn submit(&self) {
         *lock(&self.turn) = Some(now_ms());
+    }
+
+    pub(super) fn still(&self) {
+        self.still.store(true, Ordering::Relaxed);
     }
 
     pub(super) fn turn_ended(&self) {
@@ -71,7 +80,12 @@ impl Activity {
     fn expire(&self, turn: &mut Option<u64>, now: u64) {
         if let Some(at) = *turn {
             let last = at.max(self.output.load(Ordering::Relaxed));
-            if now.saturating_sub(last) >= TURN_CAP_MS {
+            let cap = if self.still.load(Ordering::Relaxed) {
+                STILL_TURN_CAP_MS
+            } else {
+                TURN_CAP_MS
+            };
+            if now.saturating_sub(last) >= cap {
                 *turn = None;
             }
         }
@@ -202,6 +216,13 @@ mod tests {
         // The redraw lands before anyone asked whether the turn is open.
         a.output();
         assert!(!a.turn_open(), "a resize's redraw is no new submit");
+    }
+
+    #[test]
+    fn a_tui_that_does_not_redraw_gets_the_longer_cap() {
+        let a = turn(TURN_CAP_MS + 2000, TURN_CAP_MS + 1000);
+        a.still();
+        assert!(a.turn_open());
     }
 
     #[test]
