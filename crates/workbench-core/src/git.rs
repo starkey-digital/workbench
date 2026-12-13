@@ -44,6 +44,21 @@ pub(crate) fn git_output(args: &[&str], cwd: &str) -> Result<String> {
 }
 
 pub(crate) fn git_output_env(args: &[&str], cwd: &str, env: &[(&str, &str)]) -> Result<String> {
+    let stdout = git_bytes(args, cwd, env)?;
+    Ok(String::from_utf8_lossy(&stdout).trim_end().to_string())
+}
+
+/// `git`'s stdout as it wrote it: paths in `-z` output keep bytes that aren't UTF-8.
+pub(crate) fn git_bytes<S: AsRef<std::ffi::OsStr>>(
+    args: &[S],
+    cwd: &str,
+    env: &[(&str, &str)],
+) -> Result<Vec<u8>> {
+    let words: Vec<String> = args
+        .iter()
+        .map(|a| a.as_ref().to_string_lossy().into_owned())
+        .collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let output = crate::shell::run_with_timeout(
         crate::shell::tool("git")
             .args(args)
@@ -55,18 +70,15 @@ pub(crate) fn git_output_env(args: &[&str], cwd: &str, env: &[(&str, &str)]) -> 
             .env("GIT_OPTIONAL_LOCKS", "0")
             // No terminal credential prompt: nobody can answer it, so it would hang.
             .env("GIT_TERMINAL_PROMPT", "0"),
-        git_timeout(args),
+        git_timeout(&words),
     )
-    .with_context(|| format!("Failed to run git {}", args.first().unwrap_or(&"")))?;
+    .with_context(|| format!("Failed to run git {}", words.first().unwrap_or(&"")))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         bail!("{stderr}");
     }
-
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .trim_end()
-        .to_string())
+    Ok(output.stdout)
 }
 
 fn list_ignored_paths(repo_root: &str) -> Result<Vec<String>> {

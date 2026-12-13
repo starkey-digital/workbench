@@ -21,6 +21,8 @@ const FIRST: &str = "11111111-1111-4111-8111-111111111111";
 const SECOND: &str = "22222222-2222-4222-8222-222222222222";
 const REPLY: &str = "33333333-3333-4333-8333-333333333333";
 const OTHER: &str = "5e5e5e5e-0000-4000-8000-000000000002";
+/// Has a checkpoint but isn't in the conversation, so its rewind can't cut.
+const LOST: &str = "44444444-4444-4444-8444-444444444444";
 
 /// Logs its argv to `$FAKE_CLAUDE_ARGS` and every stdin line to
 /// `$FAKE_CLAUDE_LOG`; `/resume` moves it to the other session, as the
@@ -99,6 +101,7 @@ async fn rewind_restores_files_and_restarts_before_the_prompt() {
     // turn then edits a file and makes another.
     std::fs::write(project.join("a.txt"), "before\n").unwrap();
     assert!(workbench_core::checkpoint::record(&project, SECOND).unwrap());
+    assert!(workbench_core::checkpoint::record(&project, LOST).unwrap());
     std::fs::write(project.join("a.txt"), "after\n").unwrap();
     std::fs::write(project.join("made.txt"), "new\n").unwrap();
     std::fs::write(
@@ -156,6 +159,17 @@ async fn rewind_restores_files_and_restarts_before_the_prompt() {
     assert!(
         project.join("made.txt").exists(),
         "a refused restore touches nothing"
+    );
+    // Files and conversation: the conversation can't be cut at a message it
+    // doesn't have, so the files stay too.
+    ws.send(Message::Text(rewind(LOST, true, false)))
+        .await
+        .unwrap();
+    let reply = next_json(&mut ws).await;
+    assert!(reply["error"].as_str().is_some(), "{reply}");
+    assert!(
+        project.join("made.txt").exists(),
+        "a conversation rewind that fails its checks leaves the files"
     );
 
     let turn = support::get(

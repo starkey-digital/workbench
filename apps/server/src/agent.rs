@@ -142,6 +142,11 @@ pub struct AgentSummary {
 
 /// Between Claude Code's trust dialog appearing and it reading keys.
 const TRUST_SETTLE: Duration = Duration::from_secs(1);
+
+/// A restart with nothing to do before the old `claude` stops.
+fn no_hook() -> Result<()> {
+    Ok(())
+}
 /// After answering the trust dialog, how long before answering once more.
 const TRUST_RETRY: Duration = Duration::from_secs(5);
 
@@ -659,13 +664,16 @@ impl AgentManager {
     /// Rewind a terminal session's conversation: its terminal restarts as
     /// `claude --resume <id> --resume-session-at=<fork>` under the same id, and
     /// clients re-attach (`replaced`). Blocking: waits for the new one to attach.
+    /// `before` runs once every check has passed, just before the old
+    /// `claude` stops (a file restore), and an error from it stops the rewind.
     pub fn rewind_terminal(
         &self,
         terminals: &crate::terminal::TerminalManager,
         session: &Arc<AgentSession>,
         message_id: &str,
+        before: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
-        self.restart_terminal(terminals, session, "Rewind", true, None, |launch| {
+        let plan = |launch: &Launch| {
             let Launch::Claude {
                 session_id,
                 config_dir,
@@ -678,7 +686,8 @@ impl AgentManager {
                 .ok_or_else(|| anyhow::anyhow!("the session has no history to rewind"))?;
             let fork = workbench_core::claude_transcript::fork_point(&history, message_id)?;
             Ok((Some(fork), permission_mode.clone()))
-        })
+        };
+        self.restart_terminal(terminals, session, "Rewind", true, None, before, plan)
     }
 
     /// Restart a terminal session's `claude` under the same id and mode, a
@@ -689,7 +698,7 @@ impl AgentManager {
         terminals: &crate::terminal::TerminalManager,
         session: &Arc<AgentSession>,
     ) -> Result<()> {
-        self.restart_terminal(terminals, session, "Restart it", false, None, |launch| {
+        let plan = |launch: &Launch| {
             let Launch::Claude {
                 permission_mode, ..
             } = launch
@@ -697,7 +706,8 @@ impl AgentManager {
                 bail!("only Claude terminal sessions restart");
             };
             Ok((None, permission_mode.clone()))
-        })
+        };
+        self.restart_terminal(terminals, session, "Restart it", false, None, no_hook, plan)
     }
 
     /// Switch a terminal session's permission mode: a plugin can't change the
@@ -712,9 +722,9 @@ impl AgentManager {
         if !workbench_core::claude_launch::PERMISSION_MODES.contains(&mode) {
             bail!("unknown permission mode: {mode}");
         }
-        self.restart_terminal(terminals, session, "Change the mode", true, None, |_| {
-            Ok((None, Some(mode.to_string())))
-        })
+        let plan = |_: &Launch| Ok((None, Some(mode.to_string())));
+        let what = "Change the mode";
+        self.restart_terminal(terminals, session, what, true, None, no_hook, plan)
     }
 
     /// Move an idle terminal session to another Claude account: its terminal
@@ -741,6 +751,7 @@ impl AgentManager {
             "Switch the account",
             true,
             to,
+            no_hook,
             |launch| {
                 let Launch::Claude {
                     permission_mode, ..
@@ -754,8 +765,9 @@ impl AgentManager {
     }
 
     /// Restart an idle terminal session's `claude` under the same id, or under
-    /// the account `to` names; `plan` reads its launch and picks where it
+    /// the account `to` names, running `before` once every check has passed; `plan` reads its launch and picks where it
     /// resumes and the mode it runs in.
+    #[allow(clippy::too_many_arguments)]
     fn restart_terminal(
         &self,
         terminals: &crate::terminal::TerminalManager,
@@ -763,6 +775,7 @@ impl AgentManager {
         what: &str,
         idle_only: bool,
         to: Option<(Option<String>, Option<std::path::PathBuf>)>,
+        before: impl FnOnce() -> Result<()>,
         plan: impl FnOnce(&Launch) -> Result<(Option<String>, Option<String>)>,
     ) -> Result<()> {
         let link = session
@@ -818,6 +831,7 @@ impl AgentManager {
         if idle_only {
             session.idle_meta()?;
         }
+        before()?;
         if to.is_some() {
             // Picks resolved against the old login's models may not exist on the new one.
             forget_picks(&self.model_picks, &self.effort_picks, &session_id);

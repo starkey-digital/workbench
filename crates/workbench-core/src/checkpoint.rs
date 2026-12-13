@@ -5,16 +5,18 @@
 //! A checkpoint is a commit of the whole worktree (tracked files plus
 //! untracked ones `.gitignore` doesn't exclude), built in a temporary index so
 //! the real index, HEAD and stash are never touched, and kept under
-//! `refs/workbench/checkpoints/<message id>`. Refs are shared by every
-//! worktree of a repository; message ids are unique, so they never collide.
+//! `refs/workbench/checkpoints/<message id>`. Refs are shared by every linked
+//! worktree of a repository, so each commit names the worktree it was taken
+//! in, and a restore or a diff against the files refuses another worktree's.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
-use crate::git::{git_output, git_output_env};
+use crate::git::{git_bytes, git_output, git_output_env};
 
 const PREFIX: &str = "refs/workbench/checkpoints/";
 /// Checkpoints kept per repository; the oldest beyond this are dropped.
@@ -23,6 +25,8 @@ const KEEP: usize = 500;
 const DIFF_LIMIT: usize = 1024 * 1024;
 /// Paths per `checkout-index` call, well inside any OS's argument limit.
 const CHUNK: usize = 200;
+/// The commit message line naming the worktree a checkpoint was taken in.
+const WORKTREE: &str = "Workbench-Worktree: ";
 
 /// Which changes a diff shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,10 +69,17 @@ impl Restore {
 
 const NO_CHECKPOINT: &str =
     "no checkpoint for this message (it was sent before Workbench kept them, or outside a git repository)";
+const OTHER_WORKTREE: &str = "this message's checkpoint was taken in another worktree";
 
 struct Repo {
     top: String,
     git_dir: PathBuf,
+}
+
+/// The worktree as it was at one moment, not yet saved under a message.
+pub struct Snapshot {
+    repo: Repo,
+    tree: String,
 }
 
 /// The repository `cwd` is in; `None` outside one (or in a bare one).
@@ -86,7 +97,7 @@ fn repo(cwd: &Path) -> Option<Repo> {
 }
 
 /// Message ids become ref names: only the characters a UUID or a Codex item id use.
-fn valid_id(id: &str) -> bool {
+pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id
@@ -139,40 +150,77 @@ fn empty_tree(repo: &Repo) -> Result<String> {
     git_output(&["mktree"], &repo.top)
 }
 
-fn checkpoint(repo: &Repo, id: &str) -> Option<String> {
+/// The worktree `cwd` is in, as it is now; `None` outside a repository.
+pub fn capture(cwd: &Path) -> Result<Option<Snapshot>> {
+    let Some(repo) = repo(cwd) else {
+        return Ok(None);
+    };
+    let tree = worktree_tree(&repo)?;
+    Ok(Some(Snapshot { repo, tree }))
+}
+
+/// A message's checkpoint and the worktree it was taken in.
+fn checkpoint(repo: &Repo, id: &str) -> Option<(String, String)> {
     if !valid_id(id) {
         return None;
     }
     let spec = format!("{}^{{commit}}", ref_name(id));
-    git_output(&["rev-parse", "--verify", "--quiet", &spec], &repo.top).ok()
+    let commit = git_output(&["rev-parse", "--verify", "--quiet", &spec], &repo.top).ok()?;
+    let body = git_output(&["cat-file", "commit", &commit], &repo.top).ok()?;
+    let worktree = body
+        .lines()
+        .find_map(|l| l.strip_prefix(WORKTREE))
+        .unwrap_or_default()
+        .to_string();
+    Some((commit, worktree))
 }
 
-/// Save the worktree as `message_id`'s checkpoint. False when there is
-/// nothing to do: not a repository, or it already has one.
+/// This worktree's checkpoint for `id`: `Err` when it belongs to another.
+fn own_checkpoint(repo: &Repo, id: &str) -> Result<Option<String>> {
+    match checkpoint(repo, id) {
+        Some((commit, worktree)) if worktree == repo.top => Ok(Some(commit)),
+        Some(_) => bail!("{OTHER_WORKTREE}"),
+        None => Ok(None),
+    }
+}
+
+/// Save the worktree as it is now as `message_id`'s checkpoint.
 pub fn record(cwd: &Path, message_id: &str) -> Result<bool> {
     if !valid_id(message_id) {
         bail!("not a message id: {message_id}");
     }
-    let Some(repo) = repo(cwd) else {
-        return Ok(false);
-    };
-    if checkpoint(&repo, message_id).is_some() {
+    match capture(cwd)? {
+        Some(snapshot) => save(&snapshot, message_id),
+        None => Ok(false),
+    }
+}
+
+/// Save a snapshot taken earlier (as a prompt was sent) as `message_id`'s
+/// checkpoint. False when the message already has one.
+pub fn save(snapshot: &Snapshot, message_id: &str) -> Result<bool> {
+    if !valid_id(message_id) {
+        bail!("not a message id: {message_id}");
+    }
+    let repo = &snapshot.repo;
+    if checkpoint(repo, message_id).is_some() {
         return Ok(false);
     }
-    let tree = worktree_tree(&repo)?;
     let who = [
         ("GIT_AUTHOR_NAME", "Workbench"),
         ("GIT_AUTHOR_EMAIL", "workbench@localhost"),
         ("GIT_COMMITTER_NAME", "Workbench"),
         ("GIT_COMMITTER_EMAIL", "workbench@localhost"),
     ];
-    let message = format!("Workbench checkpoint {message_id}");
+    let message = format!(
+        "Workbench checkpoint {message_id}\n\n{WORKTREE}{}",
+        repo.top
+    );
     let commit = git_output_env(
         &[
             "-c",
             "commit.gpgSign=false",
             "commit-tree",
-            &tree,
+            &snapshot.tree,
             "-m",
             &message,
         ],
@@ -180,7 +228,7 @@ pub fn record(cwd: &Path, message_id: &str) -> Result<bool> {
         &who,
     )?;
     git_output(&["update-ref", &ref_name(message_id), &commit], &repo.top)?;
-    prune(&repo);
+    prune(repo);
     Ok(true)
 }
 
@@ -211,9 +259,9 @@ pub fn diff(cwd: &Path, scope: Scope) -> Result<String> {
     };
     let (from, to) = match scope {
         Scope::Turn { from, to } => {
-            let from = checkpoint(&repo, from).context(NO_CHECKPOINT)?;
+            let from = own_checkpoint(&repo, from)?.context(NO_CHECKPOINT)?;
             let to = match to {
-                Some(next) => checkpoint(&repo, next)
+                Some(next) => own_checkpoint(&repo, next)?
                     .context("the next message has no checkpoint, so this turn's end is unknown")?,
                 None => worktree_tree(&repo)?,
             };
@@ -251,14 +299,29 @@ pub fn diff(cwd: &Path, scope: Scope) -> Result<String> {
     Ok(diff)
 }
 
-/// Where HEAD left the default branch: its remote copy if there is one.
+/// Where HEAD left the default branch: its remote copy if there is one, else
+/// a local `main` or `master`.
 fn branch_base(repo: &Repo) -> Result<String> {
     let default = crate::git::get_default_branch(&repo.top)?;
     let remote = format!("origin/{default}");
-    [remote.as_str(), default.as_str()]
+    [remote.as_str(), default.as_str(), "main", "master"]
         .iter()
         .find_map(|base| git_output(&["merge-base", "HEAD", base], &repo.top).ok())
         .with_context(|| format!("no common history with {default}"))
+}
+
+/// A path as git wrote it in `-z` output.
+fn path_of(bytes: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(OsStr::from_bytes(bytes))
+    }
+    // Git for Windows writes paths as UTF-8.
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+    }
 }
 
 /// Put the worktree back as it was at `message_id`'s checkpoint: changed and
@@ -268,8 +331,10 @@ pub fn restore(cwd: &Path, message_id: &str, dry_run: bool) -> Result<Restore> {
     let Some(repo) = repo(cwd) else {
         return Ok(Restore::refused(NO_CHECKPOINT));
     };
-    let Some(saved) = checkpoint(&repo, message_id) else {
-        return Ok(Restore::refused(NO_CHECKPOINT));
+    let saved = match own_checkpoint(&repo, message_id) {
+        Ok(Some(commit)) => commit,
+        Ok(None) => return Ok(Restore::refused(NO_CHECKPOINT)),
+        Err(e) => return Ok(Restore::refused(&e.to_string())),
     };
     let now = worktree_tree(&repo)?;
     // Now to the checkpoint: the change a restore makes.
@@ -298,8 +363,8 @@ pub fn restore(cwd: &Path, message_id: &str, dry_run: bool) -> Result<Restore> {
 }
 
 /// `(status, path)` per changed file, renames split into a delete and an add.
-fn name_status(repo: &Repo, range: &[&str; 2]) -> Result<Vec<(char, String)>> {
-    let out = git_output(
+fn name_status(repo: &Repo, range: &[&str; 2]) -> Result<Vec<(u8, PathBuf)>> {
+    let out = git_bytes(
         &[
             "diff",
             "--name-status",
@@ -309,11 +374,12 @@ fn name_status(repo: &Repo, range: &[&str; 2]) -> Result<Vec<(char, String)>> {
             range[1],
         ],
         &repo.top,
+        &[],
     )?;
-    let mut fields = out.split('\0').filter(|f| !f.is_empty());
+    let mut fields = out.split(|&b| b == 0).filter(|f| !f.is_empty());
     let mut changes = Vec::new();
     while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
-        changes.push((status.chars().next().unwrap_or('M'), path.to_string()));
+        changes.push((status[0], path_of(path)));
     }
     Ok(changes)
 }
@@ -343,18 +409,14 @@ fn line_counts(repo: &Repo, range: &[&str; 2]) -> Result<(u64, u64)> {
         .fold((0, 0), |(a, d), (i, x)| (a + i, d + x)))
 }
 
-fn write_back(repo: &Repo, saved: &str, changes: &[(char, String)]) -> Result<()> {
-    let index = TempIndex::new(repo)?;
-    git_output_env(&["read-tree", saved], &repo.top, &index.env())?;
+fn write_back(repo: &Repo, saved: &str, changes: &[(u8, PathBuf)]) -> Result<()> {
     // `D` here: the file isn't in the checkpoint, so it was made since.
-    let (made, kept): (Vec<_>, Vec<_>) = changes.iter().partition(|(status, _)| *status == 'D');
-    for chunk in kept.chunks(CHUNK) {
-        let mut args = vec!["checkout-index", "-f", "--"];
-        args.extend(chunk.iter().map(|(_, path)| path.as_str()));
-        git_output_env(&args, &repo.top, &index.env())?;
-    }
+    let (made, kept): (Vec<_>, Vec<_>) = changes.iter().partition(|(status, _)| *status == b'D');
+    // Removed first: on a case-insensitive volume a file renamed only in case
+    // is one file under both names, and removing it after writing the old
+    // name back would take the restored file with it.
     for (_, path) in made {
-        if Path::new(path)
+        if path
             .components()
             .any(|c| !matches!(c, Component::Normal(_)))
         {
@@ -363,11 +425,21 @@ fn write_back(repo: &Repo, saved: &str, changes: &[(char, String)]) -> Result<()
         let file = Path::new(&repo.top).join(path);
         match fs::symlink_metadata(&file) {
             // A submodule's folder is left alone.
-            Ok(meta) if !meta.is_dir() => {
-                fs::remove_file(&file).with_context(|| format!("could not remove {path}"))?
-            }
+            Ok(meta) if !meta.is_dir() => fs::remove_file(&file)
+                .with_context(|| format!("could not remove {}", path.display()))?,
             _ => {}
         }
+    }
+    let index = TempIndex::new(repo)?;
+    git_output_env(&["read-tree", saved], &repo.top, &index.env())?;
+    for chunk in kept.chunks(CHUNK) {
+        let mut args: Vec<&OsStr> = vec![
+            OsStr::new("checkout-index"),
+            OsStr::new("-f"),
+            OsStr::new("--"),
+        ];
+        args.extend(chunk.iter().map(|(_, path)| path.as_os_str()));
+        git_bytes(&args, &repo.top, &index.env())?;
     }
     Ok(())
 }

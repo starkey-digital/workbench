@@ -119,6 +119,9 @@ pub struct AgentSession {
     early_ttl_reads: Mutex<(String, u8)>,
     /// User messages this session has asked for a worktree checkpoint of.
     checkpointed: Mutex<HashSet<String>>,
+    /// The worktree as the last chat prompt went out, for that message's
+    /// checkpoint once its id arrives.
+    prompt_snapshot: Mutex<Option<(Instant, workbench_core::checkpoint::Snapshot)>>,
 }
 
 /// The command a chat process starts from: cwd, pipes, the inherited
@@ -354,6 +357,7 @@ impl AgentSession {
             transcript_path: Mutex::new(None),
             early_ttl_reads: Mutex::new((String::new(), EARLY_TTL_READS)),
             checkpointed: Mutex::new(HashSet::new()),
+            prompt_snapshot: Mutex::new(None),
         });
         let flusher = Arc::downgrade(&session);
         session
@@ -757,13 +761,19 @@ impl AgentSession {
         files: &[PromptFile],
         now: bool,
     ) -> Result<()> {
-        if self.link.is_some() && !(images.is_empty() && files.is_empty()) {
+        // Before the CLI has the prompt, so none of its turn is in it.
+        self.snapshot_for_prompt();
+        let sent = if self.link.is_some() && !(images.is_empty() && files.is_empty()) {
             super::attachment::attachments_saved(&self.id(), text, images, files).and_then(
                 |(text, paths)| self.run("prompt", |d| d.prompt_attached(&text, &paths, now)),
             )
         } else {
             self.run("prompt", |d| d.prompt(text, images, files, now))
+        };
+        if sent.is_err() {
+            self.drop_prompt_snapshot();
         }
+        sent
     }
 
     pub fn approve(

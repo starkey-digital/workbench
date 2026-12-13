@@ -168,3 +168,91 @@ fn ids_that_are_not_ref_safe_are_refused() {
         assert!(record(repo.path(), bad).is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn a_snapshot_taken_as_the_prompt_went_out_is_what_gets_saved() {
+    let repo = repo_with(&[("a.txt", "one\n")]);
+    let dir = repo.path();
+    let snapshot = capture(dir).unwrap().unwrap();
+    // The turn starts editing before the message's id is known.
+    fs::write(dir.join("a.txt"), "edited\n").unwrap();
+    assert!(save(&snapshot, A).unwrap());
+    let turn = diff(dir, Scope::Turn { from: A, to: None }).unwrap();
+    assert!(turn.contains("-one") && turn.contains("+edited"), "{turn}");
+}
+
+#[test]
+fn another_worktrees_checkpoint_is_neither_restored_nor_diffed_against() {
+    let repo = repo_with(&[("a.txt", "one\n")]);
+    let dir = repo.path();
+    record(dir, A).unwrap();
+    let sibling = tempfile::tempdir().unwrap();
+    let linked = sibling.path().join("linked");
+    git(
+        dir,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "other",
+            linked.to_str().unwrap(),
+        ],
+    );
+    fs::write(linked.join("only-here.txt"), "mine\n").unwrap();
+
+    let refused = restore(&linked, A, false).unwrap();
+    assert!(!refused.can_rewind, "{refused:?}");
+    assert!(refused.error.unwrap().contains("another worktree"));
+    assert!(linked.join("only-here.txt").exists());
+    assert!(diff(&linked, Scope::Turn { from: A, to: None }).is_err());
+    assert!(
+        restore(dir, A, true).unwrap().can_rewind,
+        "its own worktree still can"
+    );
+}
+
+#[test]
+fn a_branch_diff_finds_a_local_master() {
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "master"]);
+    fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "base"]);
+    git(dir.path(), &["checkout", "-q", "-b", "feat"]);
+    fs::write(dir.path().join("a.txt"), "two\n").unwrap();
+    assert!(diff(dir.path(), Scope::Branch).unwrap().contains("+two"));
+}
+
+#[test]
+fn a_case_only_rename_restores_to_the_old_name() {
+    let repo = repo_with(&[("keep.txt", "k\n")]);
+    let dir = repo.path();
+    fs::write(dir.join("notes.txt"), "saved\n").unwrap();
+    if !dir.join("NOTES.txt").exists() {
+        return; // a case-sensitive volume: the two names are two files
+    }
+    record(dir, A).unwrap();
+    fs::rename(dir.join("notes.txt"), dir.join("NOTES.txt")).unwrap();
+    assert!(restore(dir, A, false).unwrap().can_rewind);
+    let names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.contains(&"notes.txt".to_string()), "{names:?}");
+    assert_eq!(read(dir, "notes.txt").as_deref(), Some("saved\n"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn names_that_are_not_utf8_are_removed_by_their_own_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+    let repo = repo_with(&[("draft\u{FFFD}.txt", "saved\n")]);
+    let dir = repo.path();
+    record(dir, A).unwrap();
+    let raw = dir.join(std::ffi::OsStr::from_bytes(b"draft\xff.txt"));
+    fs::write(&raw, "made since\n").unwrap();
+    restore(dir, A, false).unwrap();
+    assert!(!raw.exists());
+    assert_eq!(read(dir, "draft\u{FFFD}.txt").as_deref(), Some("saved\n"));
+}

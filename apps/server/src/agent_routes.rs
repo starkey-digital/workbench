@@ -483,8 +483,9 @@ fn handle(
 
 /// Files come back from Workbench's own checkpoint of the message
 /// (`workbench_core::checkpoint`), not Claude's, which a plugin can't reach.
-/// They are restored before the conversation is cut, so a failed restore
-/// leaves both as they were.
+/// With the conversation too, they are restored only once every check of the
+/// conversation rewind has passed, just before its restart; the worktree is
+/// saved first and put back if the restore or the restart fails.
 fn rewind(
     state: &AppState,
     session: &Arc<AgentSession>,
@@ -493,37 +494,68 @@ fn rewind(
     conversation: bool,
     dry_run: bool,
 ) -> anyhow::Result<Option<Value>> {
+    use workbench_core::checkpoint;
     if session.kind != AgentKind::Claude {
         anyhow::bail!("Codex chats can't rewind");
     }
     if !workbench_core::claude_transcript::is_uuid(message_id) {
         anyhow::bail!("message id must be a UUID");
     }
+    let cwd = session.cwd();
     if dry_run {
         return code
-            .then(|| workbench_core::checkpoint::restore(&session.cwd(), message_id, true))
+            .then(|| checkpoint::restore(&cwd, message_id, true))
             .transpose()?
             .map(serde_json::to_value)
             .transpose()
             .map_err(Into::into);
     }
+    if !code {
+        if conversation {
+            state
+                .agents
+                .rewind_terminal(&state.terminals, session, message_id, || Ok(()))?;
+        }
+        return Ok(None);
+    }
     // Refused mid-turn: the files are still changing.
     session.idle_meta()?;
-    let files = if code {
-        let restored = workbench_core::checkpoint::restore(&session.cwd(), message_id, false)?;
-        if !restored.can_rewind {
-            anyhow::bail!(restored.error.unwrap_or_default());
+    let preview = checkpoint::restore(&cwd, message_id, true)?;
+    if !preview.can_rewind {
+        anyhow::bail!(preview.error.unwrap_or_default());
+    }
+    let backup = format!("rewind-{}", uuid::Uuid::new_v4());
+    let mut restored = None;
+    let mut restore = || -> anyhow::Result<()> {
+        checkpoint::record(&cwd, &backup)?;
+        let result = checkpoint::restore(&cwd, message_id, false);
+        if result.is_err() {
+            undo(&cwd, &backup);
         }
-        Some(serde_json::to_value(restored)?)
-    } else {
-        None
+        restored = Some(result?);
+        Ok(())
     };
     if conversation {
-        state
+        let cut = state
             .agents
-            .rewind_terminal(&state.terminals, session, message_id)?;
+            .rewind_terminal(&state.terminals, session, message_id, &mut restore);
+        if let Err(e) = cut {
+            if restored.is_some() {
+                undo(&cwd, &backup);
+            }
+            return Err(e);
+        }
+    } else {
+        restore()?;
     }
-    Ok(files)
+    Ok(Some(serde_json::to_value(restored)?))
+}
+
+/// Put back the worktree a failed rewind saved before touching it.
+fn undo(cwd: &std::path::Path, backup: &str) {
+    if let Err(e) = workbench_core::checkpoint::restore(cwd, backup, false) {
+        tracing::error!("a failed rewind could not put the files back: {e:#}");
+    }
 }
 
 async fn stream(
