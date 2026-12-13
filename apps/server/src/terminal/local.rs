@@ -15,9 +15,10 @@ use super::{lock, TerminalManager, TerminalSession};
 const ECHO_MS: u64 = 300;
 /// Busy until output has been quiet this long.
 const QUIET_MS: u64 = 1500;
-/// A TUI turn left open (a lost `notify`) closes after this long with
-/// neither input nor output.
-const TURN_CAP_MS: u64 = 30 * 60 * 1000;
+/// A TUI turn closes after this long without output: a working Codex redraws
+/// its elapsed-time status every second, so this is a turn that ended without
+/// a `notify` (a crash, `/quit`, a host without the notify bridge).
+const TURN_CAP_MS: u64 = 5 * 60 * 1000;
 
 /// Monotonic, so a clock stepped back (NTP, a wake) can't hold a pane busy.
 /// Counted from an hour in, so 0 still means never and a test can step back.
@@ -42,6 +43,10 @@ impl Activity {
         self.input.store(now, Ordering::Relaxed);
         if bytes.contains(&b'\r') {
             self.submitted.store(now, Ordering::Relaxed);
+        }
+        // Esc alone (not a key's escape sequence) or Ctrl-C interrupts a turn.
+        if bytes == b"\x1b" || bytes.contains(&0x03) {
+            self.turn_ended.store(now, Ordering::Relaxed);
         }
     }
 
@@ -167,6 +172,22 @@ mod tests {
         answer(&a);
         assert!(a.turn_open());
         a.turn_ended();
+        assert!(!a.turn_open());
+    }
+
+    #[test]
+    fn esc_or_ctrl_c_ends_a_turn_but_an_arrow_key_does_not() {
+        let a = Activity::default();
+        a.input(b"\r");
+        answer(&a);
+        a.input(b"\x1b[A");
+        answer(&a);
+        assert!(a.turn_open(), "an arrow key is no interrupt");
+        a.input(b"\x1b");
+        assert!(!a.turn_open());
+        a.input(b"\r");
+        answer(&a);
+        a.input(&[0x03]);
         assert!(!a.turn_open());
     }
 

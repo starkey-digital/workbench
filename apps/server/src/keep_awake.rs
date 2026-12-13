@@ -103,35 +103,44 @@ struct Child(std::process::Child);
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Hold for Child {
+    /// Never reads its output: a helper's own child (`tail`) may hold the pipe
+    /// open after it died, and this runs on the workspace publisher.
     fn alive(&mut self) -> bool {
-        use std::io::Read;
-        if let Ok(None) = self.0.try_wait() {
-            return true;
+        match self.0.try_wait() {
+            Ok(None) => true,
+            Ok(Some(status)) => {
+                tracing::warn!("keep awake: the sleep blocker exited ({status})");
+                false
+            }
+            Err(e) => {
+                tracing::warn!("keep awake: can't check the sleep blocker: {e}");
+                false
+            }
         }
-        let mut why = String::new();
-        if let Some(stderr) = self.0.stderr.as_mut() {
-            let _ = stderr.take(512).read_to_string(&mut why);
-        }
-        tracing::warn!("keep awake: the sleep blocker exited: {}", why.trim());
-        false
     }
 }
 
+/// The whole group: a helper's `tail` would otherwise outlive it.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Drop for Child {
     fn drop(&mut self) {
-        let _ = self.0.kill();
+        // SAFETY: signals the group `spawn` made for this child alone.
+        unsafe { libc::killpg(self.0.id() as libc::pid_t, libc::SIGKILL) };
         let _ = self.0.wait();
     }
 }
 
+/// In its own process group (`posix_spawnattr_setpgroup`, no fork), so its
+/// release reaches everything it started.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn spawn(mut cmd: std::process::Command) -> Option<Box<dyn Hold>> {
+    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     match cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
         .spawn()
     {
         Ok(child) => Some(Box::new(Child(child))),
@@ -155,16 +164,12 @@ fn acquire() -> Option<Box<dyn Hold>> {
 /// logind. Never GNOME's `idle`: that would also stop the screen locking.
 #[cfg(target_os = "linux")]
 fn acquire() -> Option<Box<dyn Hold>> {
-    struct Linux {
-        logind: Box<dyn Hold>,
-        gnome: Option<Box<dyn Hold>>,
-    }
+    /// Either one blocks sleep on its own: a host may refuse one and grant the other.
+    struct Linux(Vec<Box<dyn Hold>>);
     impl Hold for Linux {
         fn alive(&mut self) -> bool {
-            if self.gnome.as_mut().is_some_and(|g| !g.alive()) {
-                self.gnome = None;
-            }
-            self.logind.alive()
+            self.0.retain_mut(|h| h.alive());
+            !self.0.is_empty()
         }
     }
     let pid = std::process::id().to_string();
@@ -178,7 +183,7 @@ fn acquire() -> Option<Box<dyn Hold>> {
             "--mode=block",
         ])
         .args(until_exit);
-    let logind = spawn(logind)?;
+    let logind = spawn(logind);
     let gnome = workbench_core::paths::find_on_path(&["gnome-session-inhibit"]).and_then(|bin| {
         let mut cmd = workbench_core::shell::command(bin);
         cmd.args([
@@ -192,7 +197,8 @@ fn acquire() -> Option<Box<dyn Hold>> {
         .args(until_exit);
         spawn(cmd)
     });
-    Some(Box::new(Linux { logind, gnome }))
+    let holds: Vec<_> = logind.into_iter().chain(gnome).collect();
+    (!holds.is_empty()).then(|| Box::new(Linux(holds)) as Box<dyn Hold>)
 }
 
 #[cfg(windows)]
