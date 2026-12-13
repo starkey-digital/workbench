@@ -963,6 +963,8 @@ export type AgentServerMsg =
 			claudeAccountId?: string | null;
 			/** The server answers `{t:'resync'}` with a fresh snapshot; absent from older servers. */
 			resync?: boolean;
+			/** Changes this client hadn't been sent yet were on their way; absent from older servers. */
+			inFlight?: boolean;
 	  }
 	| { t: 'cachePolicy'; policy: CachePolicy }
 	/** `[index, item]` pairs that were added or changed. */

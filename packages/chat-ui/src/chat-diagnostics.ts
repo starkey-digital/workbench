@@ -172,7 +172,8 @@ export class ChatMonitor {
 
 	/** Compare the chat with the snapshot a resync brought; report what disagreed. */
 	checkDrift(reason: ResyncReason, local: ChatShape, server: ChatShape): void {
-		// Mid-turn, items and answers may still be on their way; busy can't be.
+		// Mid-turn, items and answers may still be on their way; busy can't be
+		// once the snapshot says nothing was (`inFlight`).
 		const settled = !server.busy || !local.busy;
 		const mismatched = (Object.keys(local) as (keyof ChatShape)[]).filter(
 			(k) => local[k] !== server[k] && (k === 'busy' || settled)
@@ -213,14 +214,22 @@ export class ChatMonitor {
 		};
 	}
 
-	/** A frame that couldn't be read or applied; only the error's class goes out. */
-	frameError(error: unknown): void {
+	/** A frame that couldn't be read or applied; only the error's class and the frame's shape go out. */
+	frameError(error: unknown, data?: unknown): void {
 		this.trace('frame-error');
+		const text = typeof data === 'string' ? data : null;
 		this.report?.({
 			type: 'frame-error',
 			agent: this.agent,
 			mismatched: [],
-			fields: { typeError: error instanceof TypeError, syntaxError: error instanceof SyntaxError },
+			fields: {
+				typeError: error instanceof TypeError,
+				syntaxError: error instanceof SyntaxError,
+				// A binary frame, or a cut-off one, never comes from the server's serializer.
+				binary: data !== undefined && text === null,
+				length: text?.length ?? null,
+				endsWithBrace: text === null ? null : text.trimEnd().endsWith('}')
+			},
 			trace: this.entries()
 		});
 	}

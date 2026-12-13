@@ -330,7 +330,7 @@ export class AgentChat {
 				// Possibly half applied: a fresh snapshot puts it right. A parse
 				// error quotes the frame, which a console breadcrumb would carry off.
 				console.warn('[AgentChat] bad frame', e instanceof SyntaxError ? 'unparseable' : e);
-				this.monitor.frameError(e);
+				this.monitor.frameError(e, event.data);
 				this.resync('frame-error');
 			}
 		};
@@ -415,8 +415,10 @@ export class AgentChat {
 				const reason = this.resyncFor;
 				this.resyncFor = null;
 				// Only a chat that looked fine can show unexplained drift: a misaligned
-				// update or a bad frame was traced already.
-				const check = reason === 'show' || reason === 'stale' || reason === 'manual';
+				// update or a bad frame was traced already. A change still on its way
+				// (a turn starting as the pane is shown) isn't drift either.
+				const check =
+					!msg.inFlight && (reason === 'show' || reason === 'stale' || reason === 'manual');
 				if (check && this.status === 'live' && msg.sessionId === this.sessionId)
 					this.monitor.checkDrift(reason, this.shape(), chatShape(msg.items, msg.start, msg.meta));
 				this.clearOwedResync();

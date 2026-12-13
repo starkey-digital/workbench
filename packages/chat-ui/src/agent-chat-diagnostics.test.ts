@@ -135,10 +135,25 @@ describe('AgentChat diagnostics', () => {
 		expect(report).toHaveBeenCalledWith(
 			expect.objectContaining({
 				type: 'frame-error',
-				fields: { typeError: false, syntaxError: true }
+				fields: {
+					typeError: false,
+					syntaxError: true,
+					binary: false,
+					length: 24,
+					endsWithBrace: false
+				}
 			})
 		);
 		expect(ws.sent).toEqual([{ t: 'resync' }]);
+	});
+
+	it('takes a turn starting as the snapshot is taken for news on its way, not drift', async () => {
+		const { chat, ws, report } = await connected(false);
+		vi.advanceTimersByTime(10_000);
+		chat.resync();
+		ws.emit({ ...snapshot(true), inFlight: true });
+		expect(chat.meta?.busy).toBe(true);
+		expect(report).not.toHaveBeenCalled();
 	});
 
 	it('Resync now skips the throttle', async () => {

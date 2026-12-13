@@ -95,6 +95,11 @@ impl Frames {
         self.tx.subscribe()
     }
 
+    /// Changes wait for the next `update` frame.
+    pub fn pending(&self) -> bool {
+        lock(&self.outbox.0).dirty
+    }
+
     /// Note changed items (and maybe meta) for the next `update` frame.
     pub fn mark(&self, changed: &[usize]) {
         let (outbox, due) = &*self.outbox;

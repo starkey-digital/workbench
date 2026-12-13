@@ -478,7 +478,7 @@ async fn stream(
     mut revoked: watch::Receiver<bool>,
     every_meta: bool,
 ) -> &'static str {
-    let Some((snapshot, mut rx)) = subscribe(&session).await else {
+    let Some((snapshot, mut rx)) = subscribe(&session, false).await else {
         return "snapshot failed";
     };
     let already_exited = session.has_exited();
@@ -508,7 +508,7 @@ async fn stream(
                         "chat {}: client asked for a resync",
                         short_id(&session.id())
                     );
-                    let Some((snapshot, fresh)) = subscribe(&session).await else {
+                    let Some((snapshot, fresh)) = subscribe(&session, !rx.is_empty()).await else {
                         return "snapshot failed";
                     };
                     rx = fresh;
@@ -553,7 +553,7 @@ async fn stream(
                     // Fell behind: start over from a fresh snapshot.
                     Err(broadcast::error::RecvError::Lagged(n)) => {
                         tracing::info!("chat {}: client fell {n} frames behind; resynced", short_id(&session.id()));
-                        let Some((snapshot, fresh)) = subscribe(&session).await else {
+                        let Some((snapshot, fresh)) = subscribe(&session, true).await else {
                             return "snapshot failed";
                         };
                         rx = fresh;
@@ -605,9 +605,10 @@ fn is_resync(text: &str) -> bool {
 /// The snapshot is built under the session's driver lock: off the async workers.
 async fn subscribe(
     session: &Arc<AgentSession>,
+    behind: bool,
 ) -> Option<(String, broadcast::Receiver<Arc<crate::agent::Frame>>)> {
     let session = session.clone();
-    tokio::task::spawn_blocking(move || session.subscribe())
+    tokio::task::spawn_blocking(move || session.subscribe(behind))
         .await
         .ok()
 }
