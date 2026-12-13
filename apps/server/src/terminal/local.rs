@@ -65,9 +65,16 @@ impl Activity {
     pub(super) fn turn_open(&self) -> bool {
         let submitted = self.submitted.load(Ordering::Relaxed);
         let output = self.output.load(Ordering::Relaxed);
-        submitted > self.turn_ended.load(Ordering::Relaxed)
-            && output > submitted
-            && now_ms().saturating_sub(output) < TURN_CAP_MS
+        if submitted <= self.turn_ended.load(Ordering::Relaxed) || output <= submitted {
+            return false;
+        }
+        let now = now_ms();
+        if now.saturating_sub(output) < TURN_CAP_MS {
+            return true;
+        }
+        // Expired: ended for good, so a later redraw (a resize) can't revive it.
+        self.turn_ended.store(now, Ordering::Relaxed);
+        false
     }
 
     pub(super) fn output(&self) {
@@ -151,25 +158,33 @@ impl TerminalManager {
 mod tests {
     use super::*;
 
-    /// Output past the echo window, as a working TUI's spinner prints.
-    fn answer(a: &Activity) {
-        let back = now_ms() - 2 * ECHO_MS;
-        a.input.store(back, Ordering::Relaxed);
-        a.submitted.fetch_min(back, Ordering::Relaxed);
-        a.output();
+    /// `ms` before now on the activity clock.
+    fn ago(ms: u64) -> u64 {
+        now_ms() - ms
+    }
+
+    /// A turn submitted 5s ago that has answered since.
+    fn answered() -> Activity {
+        let a = Activity::default();
+        a.submitted.store(ago(5000), Ordering::Relaxed);
+        a.output.store(ago(1000), Ordering::Relaxed);
+        a
     }
 
     #[test]
-    fn a_tui_turn_runs_from_enter_to_its_end() {
+    fn a_tui_turn_runs_from_an_answered_enter_to_its_end() {
         let a = Activity::default();
         a.output();
         assert!(!a.turn_open(), "output alone starts no turn");
         a.input(b"fix it");
-        answer(&a);
-        assert!(!a.turn_open(), "typing isn't sending");
+        assert_eq!(
+            a.submitted.load(Ordering::Relaxed),
+            0,
+            "typing isn't sending"
+        );
         a.input(b"\r");
         assert!(!a.turn_open(), "nothing past the echo yet: an empty Enter");
-        answer(&a);
+        let a = answered();
         assert!(a.turn_open());
         a.turn_ended();
         assert!(!a.turn_open());
@@ -177,26 +192,34 @@ mod tests {
 
     #[test]
     fn esc_or_ctrl_c_ends_a_turn_but_an_arrow_key_does_not() {
-        let a = Activity::default();
-        a.input(b"\r");
-        answer(&a);
+        let a = answered();
         a.input(b"\x1b[A");
-        answer(&a);
         assert!(a.turn_open(), "an arrow key is no interrupt");
         a.input(b"\x1b");
         assert!(!a.turn_open());
-        a.input(b"\r");
-        answer(&a);
-        a.input(&[0x03]);
+        let b = answered();
+        b.input(&[0x03]);
+        assert!(!b.turn_open());
+    }
+
+    #[test]
+    fn a_quiet_turn_expires_and_a_redraw_does_not_revive_it() {
+        let a = Activity::default();
+        a.submitted
+            .store(ago(TURN_CAP_MS + 2000), Ordering::Relaxed);
+        a.output.store(ago(TURN_CAP_MS + 1000), Ordering::Relaxed);
         assert!(!a.turn_open());
+        a.output.store(now_ms(), Ordering::Relaxed);
+        assert!(!a.turn_open(), "a resize's redraw is no new submit");
     }
 
     #[test]
     fn a_launch_prompt_opens_a_turn() {
         let a = Activity::default();
         a.submit();
-        a.submitted.store(now_ms() - 1, Ordering::Relaxed);
-        a.output();
+        assert!(a.submitted.load(Ordering::Relaxed) > 0);
+        a.submitted.store(ago(1000), Ordering::Relaxed);
+        a.output.store(ago(500), Ordering::Relaxed);
         assert!(a.turn_open());
     }
 
