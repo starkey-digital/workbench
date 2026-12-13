@@ -83,8 +83,6 @@
 	let inputLatencyTotalMsSinceLog = 0;
 	let pendingInputAtMs: number | null = null;
 
-	/** Set by onReset: the next frame replays history. */
-	let replayNext = false;
 	/** While xterm parses a replay: its OSC 52 copies are old, and must not overwrite the clipboard. */
 	let clipboardMuted = false;
 
@@ -207,7 +205,7 @@
 	}
 
 	/** Write PTY bytes into xterm: it batches parsing itself and skips rendering while hidden. */
-	function writeTerminalData(bytes: Uint8Array) {
+	function writeTerminalData(bytes: Uint8Array, replay: boolean) {
 		outputEventsSinceLog += 1;
 		outputBytesSinceLog += bytes.length;
 
@@ -217,9 +215,6 @@
 			pendingInputAtMs = null;
 		}
 
-		// A replay is the attach's first frame or a lag resync, which the server starts with RIS.
-		const replay = replayNext || (bytes[0] === 0x1b && bytes[1] === 0x63);
-		replayNext = false;
 		if (replay) terminal?.write('', () => (clipboardMuted = true));
 		const start = performance.now();
 		terminal?.write(bytes, () => {
@@ -452,8 +447,8 @@
 			// On attach the server replays scrollback: reset xterm first so it isn't printed twice.
 			conn = new TerminalConnection(
 				terminalId,
-				(bytes: Uint8Array) => {
-					writeTerminalData(bytes);
+				(bytes: Uint8Array, replay: boolean) => {
+					writeTerminalData(bytes, replay);
 				},
 				({ reason, code }: TerminalExitInfo) => {
 					if (reason === 'taken_over' || reason === 'dropped') {
@@ -467,11 +462,12 @@
 					}
 				},
 				() => {
-					replayNext = true;
 					// Reset xterm before the server replays scrollback (re-attach path).
 					// In-band (RIS, which runs reset()), so output xterm hasn't parsed
 					// yet is cleared with the rest instead of printing after the reset.
-					terminal?.write('\x1bc');
+					// CAN first: it aborts a sequence the dropped socket cut off, where
+					// RIS's ESC would complete it (an OSC 52 copy of old text).
+					terminal?.write('\x18\x1bc');
 				},
 				server.address
 			);

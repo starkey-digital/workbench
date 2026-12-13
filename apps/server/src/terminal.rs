@@ -16,7 +16,9 @@
 //! `{"t":"takeover"}` — another client has attached (epoch bumped, old socket
 //! will be closed); `{"t":"exit","code":<n|null>}` — shell exited;
 //! `{"t":"revoked"}` — the listener this socket came through stopped (server
-//! mode off / token rotated), so the socket is closed.
+//! mode off / token rotated), so the socket is closed; `{"t":"replay"}` — the
+//! next binary frame is history (attach replay, lag resync), whose side effects
+//! (OSC 52 clipboard writes) a client must not run again.
 //!
 //! Single-attacher lease: only ONE client may drive input at a time. When a new
 //! client attaches the server:
@@ -765,6 +767,12 @@ fn revoked_frame() -> Message {
     Message::Text(r#"{"t":"revoked"}"#.to_string())
 }
 
+/// Send history as one binary frame, marked by `{"t":"replay"}` before it.
+async fn send_replay(socket: &mut WebSocket, bytes: Vec<u8>) -> bool {
+    ws_send(socket, Message::Text(r#"{"t":"replay"}"#.to_string())).await
+        && ws_send(socket, Message::Binary(bytes)).await
+}
+
 /// Block until a freshly spawned shell is ready for input: a settling delay,
 /// then its startup output (banner, prompt) going quiet.
 ///
@@ -944,7 +952,7 @@ async fn attach(
     let (replay, mut rx) = session.follow();
 
     // Replay scrollback so a resumed terminal shows its history.
-    if !replay.is_empty() && !ws_send(&mut socket, Message::Binary(replay)).await {
+    if !replay.is_empty() && !send_replay(&mut socket, replay).await {
         return;
     }
 
@@ -1011,7 +1019,7 @@ async fn attach(
                         // leaving the terminal corrupted.
                         let (resync, fresh) = session.resync();
                         rx = fresh;
-                        if !ws_send(&mut socket, Message::Binary(resync)).await {
+                        if !send_replay(&mut socket, resync).await {
                             break;
                         }
                         continue;
@@ -1072,13 +1080,15 @@ impl TerminalSession {
         (replay_of(&buffer), self.tx.subscribe())
     }
 
-    /// For a receiver that lagged: reset the terminal and replay, on a fresh
+    /// For a receiver that lagged: clear the screen and scrollback and replay, on a fresh
     /// subscription (the old one would repeat what the replay holds).
     fn resync(&self) -> (Vec<u8>, broadcast::Receiver<Vec<u8>>) {
         let (replay, rx) = self.follow();
-        // RIS, not `CSI 2J`: a client that pushes erased screens into its scrollback
-        // (xterm's `scrollOnEraseInDisplay`) would keep the old copy above the replay.
-        ([b"\x1bc".as_slice(), &replay].concat(), rx)
+        // `CSI 3J` after `CSI 2J`: a client that pushes erased screens into its
+        // scrollback (xterm's `scrollOnEraseInDisplay`) would otherwise keep the old
+        // copy above the replay. Not RIS: that would drop modes (bracketed paste,
+        // mouse) whose enabling sequences have left the ring.
+        ([b"\x1b[H\x1b[2J\x1b[3J".as_slice(), &replay].concat(), rx)
     }
 
     /// The shell has exited. Unix only peeks: the zombie keeps its pid, and so

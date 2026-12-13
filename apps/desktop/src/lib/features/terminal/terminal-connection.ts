@@ -45,7 +45,7 @@ export class TerminalConnection {
 	readonly terminalId: string;
 
 	private ws: WebSocket | null = null;
-	private readonly onData: (data: TerminalDataPayload) => void;
+	private readonly onData: (data: TerminalDataPayload, replay: boolean) => void;
 	private readonly onExit: (info: TerminalExitInfo) => void;
 	private readonly onReset?: () => void;
 
@@ -59,14 +59,15 @@ export class TerminalConnection {
 	private exitDelivered = false;
 
 	/**
-	 * @param onData  Called with raw PTY output bytes as they arrive.
+	 * @param onData  Called with raw PTY output bytes as they arrive; `replay` marks
+	 *                history the server flagged with `{"t":"replay"}`.
 	 * @param onExit  Called exactly once when the session ends or is taken over.
 	 * @param onReset Called before scrollback replay, so it isn't printed twice.
 	 * @param server  The server the terminal runs on.
 	 */
 	constructor(
 		terminalId: string,
-		onData: (data: TerminalDataPayload) => void,
+		onData: (data: TerminalDataPayload, replay: boolean) => void,
 		onExit: (info: TerminalExitInfo) => void,
 		onReset?: () => void,
 		private readonly server: () => Promise<ServerAddress> = loopbackServer
@@ -104,6 +105,7 @@ export class TerminalConnection {
 		// The first binary frame is scrollback replay — reset xterm before it so
 		// re-attached history isn't duplicated into the still-mounted terminal.
 		let firstFrame = true;
+		let replayNext = false;
 
 		const ws = new WebSocket(wsUrl);
 		ws.binaryType = 'arraybuffer';
@@ -128,11 +130,15 @@ export class TerminalConnection {
 						firstFrame = false;
 						this.onReset?.();
 					}
-					this.onData(new Uint8Array(event.data));
+					const replay = replayNext;
+					replayNext = false;
+					this.onData(new Uint8Array(event.data), replay);
 				} else if (typeof event.data === 'string') {
 					const frame = parseTerminalControlFrame(event.data);
 					if (frame) breadcrumb('terminal.ws', frame.t);
-					if (frame?.t === 'takeover') {
+					if (frame?.t === 'replay') {
+						replayNext = true;
+					} else if (frame?.t === 'takeover') {
 						this.deliverExit({ reason: 'taken_over' });
 					} else if (frame?.t === 'exit') {
 						this.deliverExit({ reason: 'ended', code: frame.code ?? undefined });
