@@ -3,7 +3,7 @@
 //! (`modlink`). Lines fold through the [`Driver`], and every change goes to
 //! attached clients (desktop chat pane, phone) as `update` frames.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -117,6 +117,14 @@ pub struct AgentSession {
     /// Early reads of the cache's lifetime left, for the id they're for
     /// (`learn_cache_ttl_early`).
     early_ttl_reads: Mutex<(String, u8)>,
+    /// User messages this session has asked for a worktree checkpoint of.
+    checkpointed: Mutex<HashSet<String>>,
+    /// The worktree as each chat prompt went out, for its message's
+    /// checkpoint once the echo with its text arrives.
+    prompt_snapshots: Mutex<Vec<checkpoints::PromptSnapshot>>,
+    /// Held shared by each chat prompt from its check to its send, and
+    /// exclusively by a file rewind: no chat prompt starts a turn under a restore.
+    prompt_gate: std::sync::RwLock<()>,
 }
 
 /// The command a chat process starts from: cwd, pipes, the inherited
@@ -351,6 +359,9 @@ impl AgentSession {
             upkept_for: Mutex::new(None),
             transcript_path: Mutex::new(None),
             early_ttl_reads: Mutex::new((String::new(), EARLY_TTL_READS)),
+            checkpointed: Mutex::new(HashSet::new()),
+            prompt_snapshots: Mutex::new(Vec::new()),
+            prompt_gate: std::sync::RwLock::new(()),
         });
         let flusher = Arc::downgrade(&session);
         session
@@ -754,12 +765,28 @@ impl AgentSession {
         files: &[PromptFile],
         now: bool,
     ) -> Result<()> {
+        let Ok(_gate) = self.prompt_gate.try_read() else {
+            bail!("Wait for the rewind to finish.");
+        };
+        // Before the CLI has the prompt, so none of its turn is in it.
+        let snapshot = (text != KEEPALIVE_PROMPT)
+            .then(|| self.snapshot_now())
+            .flatten();
         if self.link.is_some() && !(images.is_empty() && files.is_empty()) {
-            super::attachment::attachments_saved(&self.id(), text, images, files).and_then(
-                |(text, paths)| self.run("prompt", |d| d.prompt_attached(&text, &paths, now)),
+            let (text, paths) =
+                super::attachment::attachments_saved(&self.id(), text, images, files)?;
+            // Keyed by the text the echo will carry: the files' `@` mentions included.
+            let waiting = self.await_echo(&text, snapshot);
+            self.sent(
+                waiting,
+                self.run("prompt", |d| d.prompt_attached(&text, &paths, now)),
             )
         } else {
-            self.run("prompt", |d| d.prompt(text, images, files, now))
+            let waiting = self.await_echo(text, snapshot);
+            self.sent(
+                waiting,
+                self.run("prompt", |d| d.prompt(text, images, files, now)),
+            )
         }
     }
 
@@ -878,7 +905,7 @@ impl AgentSession {
 
     /// The session's meta, or an error while a turn runs: a rewind then
     /// would race the edits and messages still being made.
-    pub(super) fn idle_meta(&self) -> Result<TranscriptMeta> {
+    pub(crate) fn idle_meta(&self) -> Result<TranscriptMeta> {
         let d = lock(&self.driver);
         let meta = d.view().meta().clone();
         if meta.busy || d.view().waiting_on().is_some() {
@@ -1022,6 +1049,9 @@ impl AgentSession {
         let was_busy = d.view().meta().busy;
         let effects = d.apply_line(line);
         self.note_busy(was_busy, d.view(), || line_kind(line));
+        if !effects.snapshot {
+            self.checkpoint_new(d.view(), &effects.items);
+        }
         // Set by the echo, not the send: a keep-alive the plugin dropped (a turn
         // typed at the terminal was running) must not swallow that turn's end.
         if effects.keepalive {
@@ -1367,6 +1397,9 @@ fn bounded_line(reader: &mut impl BufRead, limit: usize) -> std::io::Result<Opti
         .map(Some)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
+
+#[path = "session_checkpoints.rs"]
+mod checkpoints;
 
 #[cfg(test)]
 impl AgentSession {

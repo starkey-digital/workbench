@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import type { AgentKind, DiscoveredClaudeSession, GitFileStatus } from '@workbench/types';
 	import { cn } from '@workbench/ui';
+	import { DiffView } from '@workbench/chat-ui';
 	import type { MobileClient } from './client.svelte';
 	import type { ReviewFolder } from './project-review.svelte';
 	import Sheet from './Sheet.svelte';
@@ -161,13 +162,9 @@
 					{selected.file.path} · {selected.staged ? 'staged' : 'working tree'}
 				</p>
 				{#if review.diff !== null}
-					<pre
-						class="max-h-[50vh] overflow-auto rounded-lg bg-wb-bg p-3 font-mono text-[11px] leading-relaxed">{#each review.diff.split('\n') as line, i (i)}<span
-								class={cn(
-									line.startsWith('+') && 'text-wb-ok',
-									line.startsWith('-') && 'text-wb-err'
-								)}>{line}&#10;</span
-							>{/each}</pre>
+					<div class="max-h-[50vh] overflow-auto">
+						<DiffView text={review.diff} />
+					</div>
 				{/if}
 			{:else}
 				{#if review.status && !review.status.files.length}<p class="py-3 text-xs text-wb-ink-soft">

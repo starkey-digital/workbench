@@ -98,6 +98,14 @@ pub fn router(state: AppState) -> Router {
             get(crate::agent_routes::agent_task_transcript),
         )
         .route(
+            "/agent/claude/:id/diff",
+            get(crate::agent_routes::agent_diff),
+        )
+        .route(
+            "/agent/codex/:id/diff",
+            get(crate::agent_routes::agent_diff),
+        )
+        .route(
             "/agent/claude/:id/ws",
             get(crate::agent_routes::agent_attach),
         )

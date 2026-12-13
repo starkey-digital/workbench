@@ -35,6 +35,7 @@ import {
 import type { ElicitationValue } from './elicitation-form';
 import { previewUrl } from './attachment-intake';
 import { chatArtifacts } from './artifacts';
+import { ChatChanges } from './chat-changes.svelte';
 import { ChatDraft } from './chat-draft.svelte';
 import { codexTaskOutput } from './codex-helpers';
 import { settlePending, type PendingPrompt } from './pending';
@@ -250,6 +251,7 @@ export class AgentChat {
 		this.body = body;
 		this.api = api;
 		this.agent = body.agent ?? 'claude';
+		this.changes = this.makeChanges();
 		this.monitor = new ChatMonitor(this.agent, this.onStale, opts.report, opts.breadcrumb);
 		this.sessionId = body.sessionId;
 		this.accountId = body.claudeAccountId;
@@ -674,6 +676,23 @@ export class AgentChat {
 			this.fileList = { at: now, files: files.catch(() => []) };
 		}
 		return this.fileList.files;
+	}
+
+	/** The changes panel; null on a server without the diff route. */
+	readonly changes: ChatChanges | null;
+
+	private makeChanges(): ChatChanges | null {
+		const diff = this.api.diff;
+		if (!diff) return null;
+		return new ChatChanges(
+			(scope, messageId) => diff.call(this.api, this.agent, this.sessionId, scope, messageId),
+			() => {
+				for (let i = this.items.length - 1; i >= 0; i--) {
+					if (this.items[i].kind === 'user') return this.items[i].id;
+				}
+				return null;
+			}
+		);
 	}
 
 	/**
