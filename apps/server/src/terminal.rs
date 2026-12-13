@@ -187,16 +187,10 @@ impl TerminalManager {
             .collect()
     }
 
-    /// Its TUI was launched with a prompt (a turn starts as Enter would), or
-    /// shows nothing while it works (`still`: quiet turns last longer).
-    pub fn follow_tui(&self, id: &str, prompted: bool, still: bool) {
+    /// Its TUI was launched with a prompt: a turn starts as Enter would.
+    pub fn submitted(&self, id: &str) {
         if let Some(session) = self.get(id) {
-            if still {
-                session.activity.still();
-            }
-            if prompted {
-                session.activity.submit();
-            }
+            session.activity.submit();
         }
     }
 
@@ -660,7 +654,6 @@ fn create(
         .codex_session
         .as_ref()
         .is_some_and(workbench_core::codex_launch::starts_turn);
-    let still = body.codex_session.is_some() && !workbench_core::codex_config::tui_animates();
     let command = match body.codex_session.take() {
         Some(codex) => Some(workbench_core::codex_launch::terminal_command(
             &codex,
@@ -739,8 +732,8 @@ fn create(
         &mod_env,
         body.native,
     );
-    if let Ok(meta) = &created {
-        terminals.follow_tui(&meta.id, starts_turn, still);
+    if let (Ok(meta), true) = (&created, starts_turn) {
+        terminals.submitted(&meta.id);
     }
     match (&created, &token) {
         (Ok(meta), Some(token)) => agents.set_grant_terminal(token, &meta.id),
