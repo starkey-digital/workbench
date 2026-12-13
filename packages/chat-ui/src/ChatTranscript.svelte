@@ -3,6 +3,7 @@
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import HistoryIcon from '@lucide/svelte/icons/history';
+	import FileDiffIcon from '@lucide/svelte/icons/file-diff';
 	import PaperclipIcon from '@lucide/svelte/icons/paperclip';
 	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
 	import ZapIcon from '@lucide/svelte/icons/zap';
@@ -213,7 +214,7 @@
 					</span>
 				{/if}
 				{@render attachedFiles(block.item.files ?? [])}
-				{#if block.item.text || chat.canRewind}
+				{#if block.item.text || chat.canRewind || chat.changes}
 					<div class="user-row flex items-center gap-1.5">
 						{#if chat.canRewind && chat.rewind?.messageId !== user.id}
 							<button
@@ -224,6 +225,18 @@
 								onclick={() => chat.beginRewind(user.id, user.text)}
 							>
 								<HistoryIcon class="size-3.5" />
+							</button>
+						{/if}
+						{#if chat.changes}
+							{@const changes = chat.changes}
+							<button
+								type="button"
+								class="rewind-btn rounded-md p-1 text-wb-ink-soft hover:text-wb-ink focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none"
+								title="Changes from this message"
+								aria-label="Show the changes made after this message"
+								onclick={() => changes.show('turn', user.id)}
+							>
+								<FileDiffIcon class="size-3.5" />
 							</button>
 						{/if}
 						{#if user.text}

@@ -1,6 +1,7 @@
 //! Rewinding a Claude chat against a fake `claude` (set via
-//! `WORKBENCH_CLAUDE_BIN`): files can't be restored from a terminal chat, and
-//! a conversation rewind restarts the terminal resumed before the prompt, and
+//! `WORKBENCH_CLAUDE_BIN`): files come back from the message's worktree
+//! checkpoint (and a message without one says so), a turn's diff runs from
+//! that checkpoint, a conversation rewind restarts the terminal resumed before the prompt, and
 //! a `/resume` in the terminal shows the resumed session's history. Its own
 //! test binary because it points `HOME` at a temp dir.
 #![cfg(unix)]
@@ -79,7 +80,7 @@ fn prompts(snapshot: &Value) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn rewind_restarts_before_the_prompt_and_says_files_stay() {
+async fn rewind_restores_files_and_restarts_before_the_prompt() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let fake = tmp.path().join("fake-claude.sh");
@@ -94,6 +95,12 @@ async fn rewind_restarts_before_the_prompt_and_says_files_stay() {
         .unwrap()
         .success();
     assert!(ok, "git init");
+    // The second prompt's checkpoint, as its live arrival takes one; the
+    // turn then edits a file and makes another.
+    std::fs::write(project.join("a.txt"), "before\n").unwrap();
+    assert!(workbench_core::checkpoint::record(&project, SECOND).unwrap());
+    std::fs::write(project.join("a.txt"), "after\n").unwrap();
+    std::fs::write(project.join("made.txt"), "new\n").unwrap();
     std::fs::write(
         tmp.path().join("projects.json"),
         json!({ "projects": [{ "name": "test", "path": project }] }).to_string(),
@@ -124,26 +131,79 @@ async fn rewind_restarts_before_the_prompt_and_says_files_stay() {
     let snapshot = next_json(&mut ws).await;
     assert_eq!(prompts(&snapshot), ["first", "second"]);
 
-    let rewind = |code: bool, dry_run: bool| {
-        json!({"t": "rewind", "messageId": SECOND, "code": code, "conversation": true,
+    let rewind = |message: &str, code: bool, dry_run: bool| {
+        json!({"t": "rewind", "messageId": message, "code": code, "conversation": true,
             "dryRun": dry_run})
         .to_string()
     };
-    ws.send(Message::Text(rewind(true, true))).await.unwrap();
+    // History from before checkpoints: the files can't come back.
+    ws.send(Message::Text(rewind(FIRST, true, true)))
+        .await
+        .unwrap();
     let reply = next_json(&mut ws).await;
     assert_eq!(reply["t"], "rewind");
     assert_eq!(reply["error"], Value::Null);
     assert_eq!(reply["files"]["canRewind"], false, "{reply}");
-    assert!(reply["files"]["error"].as_str().unwrap().contains("git"));
-
-    ws.send(Message::Text(rewind(true, false))).await.unwrap();
+    assert!(reply["files"]["error"]
+        .as_str()
+        .unwrap()
+        .contains("checkpoint"));
+    ws.send(Message::Text(rewind(FIRST, true, false)))
+        .await
+        .unwrap();
     let reply = next_json(&mut ws).await;
     assert!(reply["error"].as_str().is_some(), "{reply}");
+    assert!(
+        project.join("made.txt").exists(),
+        "a refused restore touches nothing"
+    );
 
-    ws.send(Message::Text(rewind(false, false))).await.unwrap();
+    let turn = support::get(
+        &base,
+        &format!("/agent/claude/{SID}/diff?scope=turn&messageId={SECOND}"),
+    )
+    .await;
+    let turn = turn.as_str().unwrap();
+    assert!(
+        turn.contains("-before") && turn.contains("+after") && turn.contains("+new"),
+        "{turn}"
+    );
+    let uncommitted = support::get(
+        &base,
+        &format!("/agent/claude/{SID}/diff?scope=uncommitted"),
+    )
+    .await;
+    assert!(
+        uncommitted.as_str().unwrap().contains("+after"),
+        "{uncommitted}"
+    );
+
+    ws.send(Message::Text(rewind(SECOND, true, true)))
+        .await
+        .unwrap();
+    let reply = next_json(&mut ws).await;
+    assert_eq!(reply["files"]["canRewind"], true, "{reply}");
+    assert_eq!(
+        reply["files"]["filesChanged"].as_array().unwrap().len(),
+        2,
+        "{reply}"
+    );
+    assert!(
+        project.join("made.txt").exists(),
+        "a preview touches nothing"
+    );
+
+    ws.send(Message::Text(rewind(SECOND, true, false)))
+        .await
+        .unwrap();
     let reply = next_json(&mut ws).await;
     assert_eq!(reply["error"], Value::Null, "{reply}");
     assert_eq!(next_json(&mut ws).await["t"], "replaced");
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "before\n"
+    );
+    assert!(!project.join("made.txt").exists());
 
     // Re-attaching (as clients do on `replaced`) finds the conversation cut
     // before the prompt, under the same id.

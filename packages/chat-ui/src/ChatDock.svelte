@@ -5,7 +5,9 @@
 	import type { AgentChat } from './agent-chat.svelte';
 	import { accountChoices, agentName, limitNotice } from './chat-format';
 	import { promptSuggestions } from './artifacts';
+	import FileDiffIcon from '@lucide/svelte/icons/file-diff';
 	import ChatCacheHint from './ChatCacheHint.svelte';
+	import ChatChanges from './ChatChanges.svelte';
 	import ChatComposer from './ChatComposer.svelte';
 	import ChatCompacting from './ChatCompacting.svelte';
 	import ChatGoal from './ChatGoal.svelte';
@@ -62,6 +64,11 @@
 		description: 'Install, switch on or off, update and remove plugins'
 	};
 	const PLUGIN_NAMES = ['plugin', 'plugins'];
+	/** The CLI's `/diff` is a terminal dialog; chat shows its own panel. */
+	const DIFF: SlashCommand = {
+		name: 'diff',
+		description: "Show this turn's, the uncommitted or the branch's changes"
+	};
 
 	const plugins = $derived(chat.plugins());
 	/** The sheet is open for one account's plugins; moving to another closes it. */
@@ -89,8 +96,12 @@
 	const commands = $derived([
 		RESUME,
 		...(plugins ? [PLUGIN] : []),
+		...(chat.changes ? [DIFF] : []),
 		...chat.commands.filter(
-			(c) => c.name !== 'resume' && !(plugins && PLUGIN_NAMES.includes(c.name))
+			(c) =>
+				c.name !== 'resume' &&
+				!(plugins && PLUGIN_NAMES.includes(c.name)) &&
+				!(chat.changes && c.name === DIFF.name)
 		)
 	]);
 	const disabledReason = $derived.by(() => {
@@ -110,6 +121,10 @@
 	function onCommand(command: string): boolean {
 		if (plugins && PLUGIN_NAMES.includes(command)) {
 			openPlugins();
+			return true;
+		}
+		if (chat.changes && command === DIFF.name) {
+			void chat.changes.show('turn');
 			return true;
 		}
 		if (command !== 'resume') return false;
@@ -164,6 +179,9 @@
 			onClose={() => (openFor = null)}
 		/>
 	{/if}
+	{#if chat.changes?.open}
+		<ChatChanges changes={chat.changes} />
+	{/if}
 	{#if chat.meta?.mods?.length && chat.live}
 		<ChatMods mods={chat.meta.mods} {onShowTerminal} />
 	{/if}
@@ -200,6 +218,19 @@
 				onEffort={(effort) => chat.setEffort(effort)}
 				onAccount={(id) => chat.setAccount(id)}
 			/>
+			{#if chat.changes}
+				{@const changes = chat.changes}
+				<button
+					type="button"
+					class="flex size-7 shrink-0 items-center justify-center rounded-md text-wb-ink-mute hover:bg-wb-panel2 hover:text-wb-ink focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none aria-pressed:text-wb-accent"
+					title="Changes (/diff)"
+					aria-label="Show changes"
+					aria-pressed={changes.open}
+					onclick={() => (changes.open ? changes.close() : void changes.show('turn'))}
+				>
+					<FileDiffIcon class="size-3.5" />
+				</button>
+			{/if}
 		{/snippet}
 	</ChatComposer>
 </div>

@@ -123,6 +123,51 @@ pub async fn agent_task_transcript(
     .map(Json)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffQuery {
+    /// `turn` (needs `message_id`), `uncommitted` or `branch`.
+    scope: String,
+    message_id: Option<String>,
+}
+
+/// A chat folder's changes as one unified diff: a turn's (from its message's
+/// checkpoint to the next one's, or to now), everything uncommitted, or the
+/// whole branch.
+pub async fn agent_diff(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<DiffQuery>,
+) -> ApiResult<Json<String>> {
+    use workbench_core::checkpoint::{self, Scope};
+    let session = find(&state, &id)?;
+    let next = match (q.scope.as_str(), &q.message_id) {
+        ("turn", Some(message_id)) => session
+            .next_message(message_id)
+            .map_err(|e| ApiError::bad_request(e.to_string()))?,
+        ("turn", None) => return Err(ApiError::bad_request("messageId is required")),
+        ("uncommitted" | "branch", _) => None,
+        _ => {
+            return Err(ApiError::bad_request(
+                "scope is turn, uncommitted or branch",
+            ))
+        }
+    };
+    crate::routes::blocking(move || {
+        let scope = match q.scope.as_str() {
+            "turn" => Scope::Turn {
+                from: q.message_id.as_deref().unwrap_or_default(),
+                to: next.as_deref(),
+            },
+            "uncommitted" => Scope::Uncommitted,
+            _ => Scope::Branch,
+        };
+        checkpoint::diff(&session.cwd(), scope)
+    })
+    .await
+    .map(Json)
+}
+
 fn find(state: &AppState, id: &str) -> Result<Arc<AgentSession>, ApiError> {
     state.agents.get(id).ok_or_else(|| ApiError {
         status: StatusCode::NOT_FOUND,
@@ -436,12 +481,10 @@ fn handle(
     reply.map(|()| None)
 }
 
-/// A plugin has no way to restore Claude's file checkpoints: a code rewind
-/// answers `canRewind: false`, which the rewind panel shows as its own note,
-/// and a real one is refused before the conversation is touched.
-const NO_FILE_REWIND: &str =
-    "files can't be restored in a terminal chat yet. Rewind the conversation only, or undo the changes with git.";
-
+/// Files come back from Workbench's own checkpoint of the message
+/// (`workbench_core::checkpoint`), not Claude's, which a plugin can't reach.
+/// They are restored before the conversation is cut, so a failed restore
+/// leaves both as they were.
 fn rewind(
     state: &AppState,
     session: &Arc<AgentSession>,
@@ -456,13 +499,25 @@ fn rewind(
     if !workbench_core::claude_transcript::is_uuid(message_id) {
         anyhow::bail!("message id must be a UUID");
     }
-    if code && !dry_run {
-        anyhow::bail!("{NO_FILE_REWIND}");
-    }
-    let files = code.then(|| json!({"canRewind": false, "error": NO_FILE_REWIND}));
     if dry_run {
-        return Ok(files);
+        return code
+            .then(|| workbench_core::checkpoint::restore(&session.cwd(), message_id, true))
+            .transpose()?
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(Into::into);
     }
+    // Refused mid-turn: the files are still changing.
+    session.idle_meta()?;
+    let files = if code {
+        let restored = workbench_core::checkpoint::restore(&session.cwd(), message_id, false)?;
+        if !restored.can_rewind {
+            anyhow::bail!(restored.error.unwrap_or_default());
+        }
+        Some(serde_json::to_value(restored)?)
+    } else {
+        None
+    };
     if conversation {
         state
             .agents

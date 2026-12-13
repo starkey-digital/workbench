@@ -40,9 +40,14 @@ pub(crate) fn git_timeout(args: &[&str]) -> Duration {
 }
 
 pub(crate) fn git_output(args: &[&str], cwd: &str) -> Result<String> {
+    git_output_env(args, cwd, &[])
+}
+
+pub(crate) fn git_output_env(args: &[&str], cwd: &str, env: &[(&str, &str)]) -> Result<String> {
     let output = crate::shell::run_with_timeout(
         crate::shell::tool("git")
             .args(args)
+            .envs(env.iter().copied())
             .current_dir(cwd)
             // Reads (`status` refreshing the index) must not write .git/index: the git
             // watcher sees that write as a change and polls again, and the lock it takes
