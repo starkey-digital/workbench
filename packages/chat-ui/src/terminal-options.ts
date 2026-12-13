@@ -11,6 +11,5 @@ export const TERMINAL_OPTIONS = {
 	cursorBlink: true,
 	/** Ambiguous-width glyphs (⏺ ✻ ●, Nerd Font icons) are scaled into their cell. */
 	rescaleOverlappingGlyphs: true,
-	minimumContrastRatio: 4.5,
-	windowOptions: { getWinSizePixels: true, getCellSizePixels: true, getWinSizeChars: true }
+	minimumContrastRatio: 4.5
 } as const;

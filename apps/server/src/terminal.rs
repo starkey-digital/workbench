@@ -951,8 +951,9 @@ async fn attach(
     // (which would drop it) nor land in both (which would duplicate it).
     let (replay, mut rx) = session.follow();
 
-    // Replay scrollback so a resumed terminal shows its history.
-    if !replay.is_empty() && !send_replay(&mut socket, replay).await {
+    // Replay scrollback so a resumed terminal shows its history. Sent even when
+    // empty: the marker tells the client its first live frame is not history.
+    if !send_replay(&mut socket, replay).await {
         return;
     }
 

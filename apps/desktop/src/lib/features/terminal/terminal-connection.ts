@@ -106,6 +106,8 @@ export class TerminalConnection {
 		// re-attached history isn't duplicated into the still-mounted terminal.
 		let firstFrame = true;
 		let replayNext = false;
+		/** The server marks its replays: no need to guess that the first frame is one. */
+		let marked = false;
 
 		const ws = new WebSocket(wsUrl);
 		ws.binaryType = 'arraybuffer';
@@ -126,10 +128,8 @@ export class TerminalConnection {
 
 			ws.onmessage = (event: MessageEvent) => {
 				if (event.data instanceof ArrayBuffer) {
-					// An unmarked first frame is history too: servers before the marker
-					// sent it bare. On newer ones it is live only for a new terminal's
-					// very first output.
-					const replay = replayNext || firstFrame;
+					// Servers before the marker sent their attach replay bare, as the first frame.
+					const replay = replayNext || (firstFrame && !marked);
 					replayNext = false;
 					if (firstFrame) {
 						firstFrame = false;
@@ -141,6 +141,7 @@ export class TerminalConnection {
 					if (frame) breadcrumb('terminal.ws', frame.t);
 					if (frame?.t === 'replay') {
 						replayNext = true;
+						marked = true;
 					} else if (frame?.t === 'takeover') {
 						this.deliverExit({ reason: 'taken_over' });
 					} else if (frame?.t === 'exit') {
