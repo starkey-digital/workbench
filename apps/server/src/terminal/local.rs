@@ -45,7 +45,13 @@ impl Activity {
         // No key ends a turn here: Esc and Ctrl-C may only clear a draft or
         // close a menu. An interrupted turn stops redrawing and expires.
         if bytes.contains(&b'\r') {
-            *lock(&self.turn) = Some(now);
+            // A turn the TUI already answered stays open from where it began;
+            // an Enter mid-turn (an empty composer) must not reset it.
+            let mut turn = lock(&self.turn);
+            let output = self.output.load(Ordering::Relaxed);
+            if !turn.is_some_and(|at| output > at) {
+                *turn = Some(now);
+            }
         }
     }
 
@@ -187,6 +193,13 @@ mod tests {
         assert!(a.turn_open());
         a.turn_ended();
         assert!(!a.turn_open());
+    }
+
+    #[test]
+    fn enter_mid_turn_keeps_it_open() {
+        let a = turn(5000, 1000);
+        a.input(b"\r");
+        assert!(a.turn_open());
     }
 
     #[test]
