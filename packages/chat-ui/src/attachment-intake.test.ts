@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatAttachment } from '@workbench/types';
 import {
+	LARGE_PASTE_BYTES,
+	pastedTextFile,
 	addAttachments,
 	fileToAttachment,
 	fileToChatImage,
@@ -87,5 +89,29 @@ describe('attachment intake', () => {
 		const list = Object.assign(files, { item: (i: number) => files[i] }) as unknown as FileList;
 		expect(filesIn(list).map((f) => f.name)).toEqual(['a.png', 'b.txt']);
 		expect(filesIn(null)).toEqual([]);
+	});
+});
+
+describe('pastedTextFile', () => {
+	it('leaves an ordinary paste inline', () => {
+		expect(pastedTextFile('hello')).toBeNull();
+		expect(pastedTextFile('x'.repeat(LARGE_PASTE_BYTES - 1))).toBeNull();
+	});
+
+	it('attaches a big paste as a text file named by its lines', () => {
+		const text = `${'a'.repeat(LARGE_PASTE_BYTES)}\nb\nc`;
+		expect(pastedTextFile(text)).toEqual({
+			mediaType: 'text/plain',
+			data: text,
+			name: 'Pasted text (3 lines).txt'
+		});
+	});
+
+	it('counts UTF-8 bytes, not characters', () => {
+		expect(pastedTextFile('é'.repeat(LARGE_PASTE_BYTES / 2))).not.toBeNull();
+	});
+
+	it('pastes inline what no text attachment could take', () => {
+		expect(pastedTextFile('x'.repeat(MAX_TEXT_BYTES + 1))).toBeNull();
 	});
 });
