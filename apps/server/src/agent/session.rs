@@ -122,8 +122,9 @@ pub struct AgentSession {
     /// The worktree as each chat prompt went out, for its message's
     /// checkpoint once the echo with its text arrives.
     prompt_snapshots: Mutex<Vec<checkpoints::PromptSnapshot>>,
-    /// A file rewind is running: prompts wait, so no turn edits the files under it.
-    rewinding: AtomicBool,
+    /// Held shared by each chat prompt from its check to its send, and
+    /// exclusively by a file rewind: no chat prompt starts a turn under a restore.
+    prompt_gate: std::sync::RwLock<()>,
 }
 
 /// The command a chat process starts from: cwd, pipes, the inherited
@@ -360,7 +361,7 @@ impl AgentSession {
             early_ttl_reads: Mutex::new((String::new(), EARLY_TTL_READS)),
             checkpointed: Mutex::new(HashSet::new()),
             prompt_snapshots: Mutex::new(Vec::new()),
-            rewinding: AtomicBool::new(false),
+            prompt_gate: std::sync::RwLock::new(()),
         });
         let flusher = Arc::downgrade(&session);
         session
@@ -764,22 +765,29 @@ impl AgentSession {
         files: &[PromptFile],
         now: bool,
     ) -> Result<()> {
-        if self.rewinding.load(Ordering::SeqCst) {
+        let Ok(_gate) = self.prompt_gate.try_read() else {
             bail!("Wait for the rewind to finish.");
-        }
+        };
         // Before the CLI has the prompt, so none of its turn is in it.
-        let snapshot = (text != KEEPALIVE_PROMPT).then(|| self.snapshot_for_prompt(text));
-        let sent = if self.link.is_some() && !(images.is_empty() && files.is_empty()) {
-            super::attachment::attachments_saved(&self.id(), text, images, files).and_then(
-                |(text, paths)| self.run("prompt", |d| d.prompt_attached(&text, &paths, now)),
+        let snapshot = (text != KEEPALIVE_PROMPT)
+            .then(|| self.snapshot_now())
+            .flatten();
+        if self.link.is_some() && !(images.is_empty() && files.is_empty()) {
+            let (text, paths) =
+                super::attachment::attachments_saved(&self.id(), text, images, files)?;
+            // Keyed by the text the echo will carry: the files' `@` mentions included.
+            let waiting = self.await_echo(&text, snapshot);
+            self.sent(
+                waiting,
+                self.run("prompt", |d| d.prompt_attached(&text, &paths, now)),
             )
         } else {
-            self.run("prompt", |d| d.prompt(text, images, files, now))
-        };
-        if sent.is_err() {
-            self.drop_prompt_snapshot(snapshot.flatten());
+            let waiting = self.await_echo(text, snapshot);
+            self.sent(
+                waiting,
+                self.run("prompt", |d| d.prompt(text, images, files, now)),
+            )
         }
-        sent
     }
 
     pub fn approve(

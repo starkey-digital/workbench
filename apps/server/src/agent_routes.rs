@@ -141,12 +141,12 @@ pub async fn agent_diff(
 ) -> ApiResult<Json<String>> {
     use workbench_core::checkpoint::{self, Scope};
     let session = find(&state, &id)?;
-    let later = match (q.scope.as_str(), &q.message_id) {
+    let next = match (q.scope.as_str(), &q.message_id) {
         ("turn", Some(message_id)) => session
-            .later_messages(message_id)
+            .next_message(message_id)
             .map_err(|e| ApiError::bad_request(e.to_string()))?,
         ("turn", None) => return Err(ApiError::bad_request("messageId is required")),
-        ("uncommitted" | "branch", _) => Vec::new(),
+        ("uncommitted" | "branch", _) => None,
         _ => {
             return Err(ApiError::bad_request(
                 "scope is turn, uncommitted or branch",
@@ -157,7 +157,7 @@ pub async fn agent_diff(
         let scope = match q.scope.as_str() {
             "turn" => Scope::Turn {
                 from: q.message_id.as_deref().unwrap_or_default(),
-                later: &later,
+                to: next.as_deref(),
             },
             "uncommitted" => Scope::Uncommitted,
             _ => Scope::Branch,
@@ -521,7 +521,7 @@ fn rewind(
     }
     // No prompt starts a turn under the restore; refused mid-turn, since the
     // files are still changing.
-    let _rewinding = session.begin_rewind()?;
+    let _rewinding = session.begin_rewind();
     session.idle_meta()?;
     let preview = checkpoint::restore(&cwd, message_id, true)?;
     if !preview.can_rewind {

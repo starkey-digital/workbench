@@ -75,27 +75,20 @@ fn a_turn_diff_runs_from_its_message_to_the_next_or_to_now() {
         dir,
         Scope::Turn {
             from: A,
-            later: &["not-checkpointed".into(), B.into()],
+            to: Some(B),
         },
     )
     .unwrap();
     assert!(first.contains("-one") && first.contains("+two"));
     assert!(!first.contains("b.txt"));
-    let latest = diff(
-        dir,
-        Scope::Turn {
-            from: B,
-            later: &[],
-        },
-    )
-    .unwrap();
+    let latest = diff(dir, Scope::Turn { from: B, to: None }).unwrap();
     assert!(latest.contains("+later") && !latest.contains("+two"));
 
     let missing = diff(
         dir,
         Scope::Turn {
             from: "nope",
-            later: &[],
+            to: None,
         },
     )
     .unwrap_err();
@@ -184,14 +177,7 @@ fn a_snapshot_taken_as_the_prompt_went_out_is_what_gets_saved() {
     // The turn starts editing before the message's id is known.
     fs::write(dir.join("a.txt"), "edited\n").unwrap();
     assert!(save(&snapshot, A).unwrap());
-    let turn = diff(
-        dir,
-        Scope::Turn {
-            from: A,
-            later: &[],
-        },
-    )
-    .unwrap();
+    let turn = diff(dir, Scope::Turn { from: A, to: None }).unwrap();
     assert!(turn.contains("-one") && turn.contains("+edited"), "{turn}");
 }
 
@@ -219,14 +205,7 @@ fn another_worktrees_checkpoint_is_neither_restored_nor_diffed_against() {
     assert!(!refused.can_rewind, "{refused:?}");
     assert!(refused.error.unwrap().contains("another worktree"));
     assert!(linked.join("only-here.txt").exists());
-    assert!(diff(
-        &linked,
-        Scope::Turn {
-            from: A,
-            later: &[]
-        }
-    )
-    .is_err());
+    assert!(diff(&linked, Scope::Turn { from: A, to: None }).is_err());
     assert!(
         restore(dir, A, true).unwrap().can_rewind,
         "its own worktree still can"
@@ -323,4 +302,33 @@ fn a_backup_puts_the_worktree_back_and_is_then_dropped() {
     assert_eq!(read(dir, "a.txt").as_deref(), Some("agent's\n"));
     assert_eq!(read(dir, "new.txt").as_deref(), Some("agent's too\n"));
     assert_eq!(git(dir, &["for-each-ref", BACKUPS]), "");
+}
+
+#[test]
+fn a_folder_made_since_gives_way_to_the_file_it_replaced() {
+    let repo = repo_with(&[("a.txt", "one\n")]);
+    let dir = repo.path();
+    fs::write(dir.join("config"), "a file\n").unwrap();
+    record(dir, A).unwrap();
+    fs::remove_file(dir.join("config")).unwrap();
+    fs::create_dir(dir.join("config")).unwrap();
+    fs::write(dir.join("config/settings.json"), "{}\n").unwrap();
+
+    assert!(restore(dir, A, false).unwrap().can_rewind);
+    assert_eq!(read(dir, "config").as_deref(), Some("a file\n"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_ignored_file_differing_only_in_case_from_one_made_since_stays() {
+    let repo = repo_with(&[("a.txt", "one\n")]);
+    let dir = repo.path();
+    fs::write(dir.join("settings.local"), "saved\n").unwrap();
+    record(dir, A).unwrap();
+    fs::write(dir.join(".git/info/exclude"), "settings.local\n").unwrap();
+    fs::write(dir.join("settings.local"), "mine now\n").unwrap();
+    fs::write(dir.join("SETTINGS.local"), "made since\n").unwrap();
+
+    assert!(!restore(dir, A, false).unwrap().can_rewind);
+    assert_eq!(read(dir, "settings.local").as_deref(), Some("mine now\n"));
 }

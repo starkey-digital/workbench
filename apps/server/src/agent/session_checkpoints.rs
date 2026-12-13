@@ -35,43 +35,48 @@ pub(super) struct PromptSnapshot {
     snapshot: Snapshot,
 }
 
-/// Holds off prompts while a file rewind runs; dropped when it ends.
-pub struct Rewinding<'a>(&'a AgentSession);
-
-impl Drop for Rewinding<'_> {
-    fn drop(&mut self) {
-        self.0.rewinding.store(false, Ordering::SeqCst);
-    }
+/// Holds off chat prompts while a file rewind runs; dropped when it ends.
+pub struct Rewinding<'a> {
+    _gate: std::sync::RwLockWriteGuard<'a, ()>,
 }
 
 impl AgentSession {
-    /// Take the worktree as a chat prompt goes out, before the CLI has it.
-    /// Its sequence number, to drop it if the prompt isn't sent.
-    pub(super) fn snapshot_for_prompt(&self, text: &str) -> Option<u64> {
-        let snapshot = checkpoint::capture(&self.cwd()).unwrap_or_else(|e| {
+    /// The worktree now, before a chat prompt goes to the CLI.
+    pub(super) fn snapshot_now(&self) -> Option<Snapshot> {
+        checkpoint::capture(&self.cwd()).unwrap_or_else(|e| {
             tracing::warn!("could not snapshot the worktree: {e:#}");
             None
-        })?;
+        })
+    }
+
+    /// Keep a prompt's snapshot for the echo carrying `text`. A newer prompt
+    /// with the same text replaces an older one's: that one's echo never came
+    /// (refused on the way), or it would be the same message sent again.
+    pub(super) fn await_echo(&self, text: &str, snapshot: Option<Snapshot>) -> Option<u64> {
+        let snapshot = snapshot?;
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let text = text.trim().to_string();
         let mut waiting = lock(&self.prompt_snapshots);
-        waiting.retain(|p| p.at.elapsed() < SNAPSHOT_FOR);
+        waiting.retain(|p| p.at.elapsed() < SNAPSHOT_FOR && p.text != text);
         if waiting.len() >= WAITING {
             waiting.remove(0);
         }
         waiting.push(PromptSnapshot {
             seq,
             at: Instant::now(),
-            text: text.trim().to_string(),
+            text,
             snapshot,
         });
         Some(seq)
     }
 
-    pub(super) fn drop_prompt_snapshot(&self, seq: Option<u64>) {
-        if let Some(seq) = seq {
+    /// A prompt that didn't go out has no echo to wait for.
+    pub(super) fn sent(&self, waiting: Option<u64>, sent: Result<()>) -> Result<()> {
+        if let (Err(_), Some(seq)) = (&sent, waiting) {
             lock(&self.prompt_snapshots).retain(|p| p.seq != seq);
         }
+        sent
     }
 
     /// A user message just arrived (not history being loaded): its prompt's
@@ -109,17 +114,18 @@ impl AgentSession {
         }
     }
 
-    /// Hold off prompts for a file rewind; refused while another runs.
-    pub fn begin_rewind(&self) -> Result<Rewinding<'_>> {
-        if self.rewinding.swap(true, Ordering::SeqCst) {
-            bail!("A rewind is already running.");
+    /// Hold off chat prompts for a file rewind. Waits for prompts already
+    /// past their check to be sent (their turn then shows as busy) and for
+    /// any other rewind to end.
+    pub fn begin_rewind(&self) -> Rewinding<'_> {
+        Rewinding {
+            _gate: self.prompt_gate.write().unwrap_or_else(|e| e.into_inner()),
         }
-        Ok(Rewinding(self))
     }
 
-    /// The user messages after `message_id`: the first with a checkpoint
-    /// ends its turn (prompts sent mid-turn, or typed in the terminal, have none).
-    pub fn later_messages(&self, message_id: &str) -> Result<Vec<String>> {
+    /// The user message after `message_id` whose checkpoint ends its turn
+    /// (prompts sent mid-turn joined it); `None` for the latest.
+    pub fn next_message(&self, message_id: &str) -> Result<Option<String>> {
         let d = lock(&self.driver);
         let mut users = d.view().items().iter().filter_map(|item| match item {
             TranscriptItem::User { id, .. } => Some(id.as_str()),
@@ -128,9 +134,6 @@ impl AgentSession {
         if !users.any(|id| id == message_id) {
             bail!("no message {message_id} in this chat");
         }
-        Ok(users
-            .filter(|id| !stands_in(id))
-            .map(String::from)
-            .collect())
+        Ok(users.find(|id| !stands_in(id)).map(String::from))
     }
 }

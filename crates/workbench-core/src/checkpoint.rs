@@ -37,10 +37,9 @@ const WORKTREE: &str = "Workbench-Worktree: ";
 /// Which changes a diff shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope<'a> {
-    /// From this message's checkpoint to the first of the `later` messages
-    /// that has one, or to the worktree as it is now when none come after it
-    /// (the latest turn).
-    Turn { from: &'a str, later: &'a [String] },
+    /// From this message's checkpoint to the next message's, or to the
+    /// worktree as it is now when `to` is `None` (the latest turn).
+    Turn { from: &'a str, to: Option<&'a str> },
     /// HEAD to the worktree, untracked files included.
     Uncommitted,
     /// Where this branch left the default branch, to the worktree.
@@ -87,6 +86,8 @@ struct Repo {
 pub struct Snapshot {
     repo: Repo,
     tree: String,
+    /// The worktree's id when the tree was taken.
+    worktree: String,
 }
 
 /// A rewind's copy of the worktree, to put back if it fails.
@@ -207,8 +208,13 @@ pub fn capture(cwd: &Path) -> Result<Option<Snapshot>> {
     let Some(repo) = repo(cwd) else {
         return Ok(None);
     };
+    let worktree = worktree_id(&repo)?;
     let tree = worktree_tree(&repo)?;
-    Ok(Some(Snapshot { repo, tree }))
+    Ok(Some(Snapshot {
+        repo,
+        tree,
+        worktree,
+    }))
 }
 
 /// This worktree's id, made on first use. It lives in the worktree's own git
@@ -310,7 +316,12 @@ fn commit(snapshot: &Snapshot, ref_name: &str, title: &str) -> Result<()> {
         ("GIT_COMMITTER_NAME", "Workbench"),
         ("GIT_COMMITTER_EMAIL", "workbench@localhost"),
     ];
-    let message = format!("{title}\n\n{WORKTREE}{}", worktree_id(repo)?);
+    // Saved later than taken: a worktree replaced at the same path meanwhile
+    // has another id, and must not get this tree as its own.
+    if worktree_id(repo)? != snapshot.worktree {
+        bail!("the worktree was replaced since the snapshot");
+    }
+    let message = format!("{title}\n\n{WORKTREE}{}", snapshot.worktree);
     let commit = git_output_env(
         &[
             "-c",
@@ -353,19 +364,13 @@ pub fn diff(cwd: &Path, scope: Scope) -> Result<String> {
         bail!("not a git repository");
     };
     let (from, to) = match scope {
-        Scope::Turn { from, later } => {
+        Scope::Turn { from, to } => {
             let from = own_checkpoint(&repo, from)?.context(NO_CHECKPOINT)?;
-            let to = if later.is_empty() {
-                worktree_tree(&repo)?
-            } else {
-                let mut found = None;
-                for id in later {
-                    if let Some(commit) = own_checkpoint(&repo, id)? {
-                        found = Some(commit);
-                        break;
-                    }
-                }
-                found.context("no later message has a checkpoint, so this turn's end is unknown")?
+            let to = match to {
+                Some(next) => own_checkpoint(&repo, next)?.context(
+                    "the next message has no checkpoint (it was typed in the terminal), so this turn's end is unknown",
+                )?,
+                None => worktree_tree(&repo)?,
             };
             (from, to)
         }
@@ -449,22 +454,9 @@ fn restore_ref(repo: &Repo, ref_name: &str, dry_run: bool) -> Result<Restore> {
     // Now to the checkpoint: the change a restore makes.
     let range = [now.as_str(), saved.as_str()];
     let changes = name_status(repo, &range)?;
-    // `A`: in the checkpoint, not in the worktree's tree. Something on disk
-    // there is a file git ignores now, which no backup holds: never
-    // overwritten. Unless it's a file the restore removes, under a name that
-    // differs only in case (one file on a case-insensitive volume).
-    let removed: std::collections::HashSet<String> = changes
-        .iter()
-        .filter(|(status, _)| *status == b'D')
-        .map(|(_, path)| path.to_string_lossy().to_lowercase())
-        .collect();
-    if let Some((_, path)) = changes.iter().find(|(status, path)| {
-        *status == b'A'
-            && !removed.contains(&path.to_string_lossy().to_lowercase())
-            && Path::new(&repo.top).join(path).symlink_metadata().is_ok()
-    }) {
+    if let Some(path) = in_the_way(repo, &changes) {
         return Ok(Restore::refused(&format!(
-            "{} is in the way (git ignores it now); move it to restore the files",
+            "{} is in the way (git doesn't see it, so nothing could bring it back); move it to restore the files",
             path.display()
         )));
     }
@@ -488,6 +480,81 @@ fn restore_ref(repo: &Repo, ref_name: &str, dry_run: bool) -> Result<Restore> {
         insertions,
         deletions,
     })
+}
+
+/// A path the restore writes where something sits that it can't bring back:
+/// `A` (in the checkpoint, not in the worktree's tree) yet on disk, so git
+/// ignores it now. Fine only when it is what the restore removes anyway: a
+/// file made since under a name differing only in case (one file on a
+/// case-insensitive volume), or a folder holding nothing but such files.
+fn in_the_way(repo: &Repo, changes: &[(u8, PathBuf)]) -> Option<PathBuf> {
+    let top = Path::new(&repo.top);
+    let removed: std::collections::HashSet<&Path> = changes
+        .iter()
+        .filter(|(status, _)| *status == b'D')
+        .map(|(_, path)| path.as_path())
+        .collect();
+    changes
+        .iter()
+        .filter(|(status, _)| *status == b'A')
+        .map(|(_, path)| path)
+        .find(|path| {
+            let Ok(meta) = top.join(path).symlink_metadata() else {
+                return false;
+            };
+            if meta.is_dir() {
+                return !only_removed(top, path, &removed);
+            }
+            !removed.iter().any(|gone| {
+                gone.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase()
+                    && same_entry(&top.join(gone), &top.join(path))
+            })
+        })
+        .cloned()
+}
+
+/// Everything under the folder `rel` is among the files the restore removes.
+fn only_removed(top: &Path, rel: &Path, removed: &std::collections::HashSet<&Path>) -> bool {
+    let Ok(entries) = fs::read_dir(top.join(rel)) else {
+        return false;
+    };
+    entries.flatten().all(|entry| {
+        let rel = rel.join(entry.file_name());
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => only_removed(top, &rel, removed),
+            Ok(_) => removed.contains(rel.as_path()),
+            Err(_) => false,
+        }
+    })
+}
+
+/// Two names for one directory entry (a case-insensitive volume).
+fn same_entry(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!(
+            (a.symlink_metadata(), b.symlink_metadata()),
+            (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino()
+        )
+    }
+    // Windows volumes are case-insensitive.
+    #[cfg(not(unix))]
+    {
+        a.symlink_metadata().is_ok() && b.symlink_metadata().is_ok()
+    }
+}
+
+/// Remove `dir` and the folders under it once they're empty; what's left stays.
+fn remove_empty_dirs(dir: &Path) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                remove_empty_dirs(&entry.path());
+            }
+        }
+    }
+    let _ = fs::remove_dir(dir);
 }
 
 /// `(status, path)` per changed file, renames split into a delete and an add.
@@ -556,6 +623,13 @@ fn write_back(repo: &Repo, saved: &str, changes: &[(u8, PathBuf)]) -> Result<()>
             Ok(meta) if !meta.is_dir() => fs::remove_file(&file)
                 .with_context(|| format!("could not remove {}", path.display()))?,
             _ => {}
+        }
+    }
+    // A folder emptied above, where the checkpoint has a file.
+    for (_, path) in &kept {
+        let file = Path::new(&repo.top).join(path);
+        if file.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            remove_empty_dirs(&file);
         }
     }
     let index = TempIndex::new(repo)?;
