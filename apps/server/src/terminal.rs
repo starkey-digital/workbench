@@ -1084,10 +1084,9 @@ impl TerminalSession {
     /// subscription (the old one would repeat what the replay holds).
     fn resync(&self) -> (Vec<u8>, broadcast::Receiver<Vec<u8>>) {
         let (replay, rx) = self.follow();
-        // `CSI 3J` after `CSI 2J`: a client that pushes erased screens into its
-        // scrollback (xterm's `scrollOnEraseInDisplay`) would otherwise keep the old
-        // copy above the replay. Not RIS: that would drop modes (bracketed paste,
-        // mouse) whose enabling sequences have left the ring.
+        // `CSI 3J` too: the replay prints the history again, so the client's old
+        // scrollback would sit above it twice over. Not RIS: that would drop modes
+        // (bracketed paste, mouse) whose enabling sequences have left the ring.
         ([b"\x1b[H\x1b[2J\x1b[3J".as_slice(), &replay].concat(), rx)
     }
 

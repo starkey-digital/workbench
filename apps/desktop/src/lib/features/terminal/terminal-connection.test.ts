@@ -273,7 +273,7 @@ describe('TerminalConnection', () => {
 			expect(onData).toHaveBeenCalledTimes(3);
 		});
 
-		it('flags only the frame after a replay marker as history', async () => {
+		it('flags the first frame and the frame after a replay marker as history', async () => {
 			const { ws, onData } = await connectAndOpen();
 
 			ws.recvBinary(new Uint8Array([1]));
@@ -281,7 +281,8 @@ describe('TerminalConnection', () => {
 			ws.recvBinary(new Uint8Array([2]));
 			ws.recvBinary(new Uint8Array([3]));
 
-			expect(onData.mock.calls.map((call) => call[1])).toEqual([false, true, false]);
+			// The first frame counts as history even unmarked (older servers).
+			expect(onData.mock.calls.map((call) => call[1])).toEqual([true, true, false]);
 		});
 	});
 

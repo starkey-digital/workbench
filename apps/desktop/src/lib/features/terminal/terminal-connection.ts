@@ -126,12 +126,15 @@ export class TerminalConnection {
 
 			ws.onmessage = (event: MessageEvent) => {
 				if (event.data instanceof ArrayBuffer) {
+					// An unmarked first frame is history too: servers before the marker
+					// sent it bare. On newer ones it is live only for a new terminal's
+					// very first output.
+					const replay = replayNext || firstFrame;
+					replayNext = false;
 					if (firstFrame) {
 						firstFrame = false;
 						this.onReset?.();
 					}
-					const replay = replayNext;
-					replayNext = false;
 					this.onData(new Uint8Array(event.data), replay);
 				} else if (typeof event.data === 'string') {
 					const frame = parseTerminalControlFrame(event.data);

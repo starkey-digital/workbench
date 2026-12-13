@@ -11,8 +11,6 @@ export const TERMINAL_OPTIONS = {
 	cursorBlink: true,
 	/** Ambiguous-width glyphs (⏺ ✻ ●, Nerd Font icons) are scaled into their cell. */
 	rescaleOverlappingGlyphs: true,
-	/** `CSI 2J` pushes the screen into scrollback, as Terminal.app and iTerm do. */
-	scrollOnEraseInDisplay: true,
 	minimumContrastRatio: 4.5,
 	windowOptions: { getWinSizePixels: true, getCellSizePixels: true, getWinSizeChars: true }
 } as const;
