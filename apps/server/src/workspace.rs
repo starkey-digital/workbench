@@ -72,6 +72,9 @@ pub struct PaneRuntime {
     /// Bumped by every spawn (start, restart, mode switch), so a client knows
     /// to re-attach even when it never saw the pane stop.
     pub generation: u64,
+    /// A Codex TUI's turn is open: Enter typed since its last `notify`.
+    #[serde(skip)]
+    turn_open: bool,
     /// Its session ran (a Claude chat attached): gone again is an exit.
     #[serde(skip)]
     ran: bool,

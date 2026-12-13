@@ -15,6 +15,9 @@ use super::{lock, TerminalManager, TerminalSession};
 const ECHO_MS: u64 = 300;
 /// Busy until output has been quiet this long.
 const QUIET_MS: u64 = 1500;
+/// A TUI turn left open (an Enter that started none, a lost `notify`) closes
+/// after this long with neither input nor output.
+const TURN_CAP_MS: u64 = 30 * 60 * 1000;
 
 /// Monotonic, so a clock stepped back (NTP, a wake) can't hold a pane busy.
 /// Counted from an hour in, so 0 still means never and a test can step back.
@@ -27,11 +30,32 @@ fn now_ms() -> u64 {
 pub(super) struct Activity {
     output: AtomicU64,
     input: AtomicU64,
+    /// The last Enter typed: a TUI's turn starts there.
+    submitted: AtomicU64,
+    /// The TUI said its turn ended (Codex's `notify`).
+    turn_ended: AtomicU64,
 }
 
 impl Activity {
-    pub(super) fn input(&self) {
-        self.input.store(now_ms(), Ordering::Relaxed);
+    pub(super) fn input(&self, bytes: &[u8]) {
+        let now = now_ms();
+        self.input.store(now, Ordering::Relaxed);
+        if bytes.contains(&b'\r') {
+            self.submitted.store(now, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn turn_ended(&self) {
+        self.turn_ended.store(now_ms(), Ordering::Relaxed);
+    }
+
+    /// An Enter since the TUI last ended a turn: it may still be working, even
+    /// while its output is quiet (a build that prints nothing for minutes).
+    pub(super) fn turn_open(&self) -> bool {
+        let submitted = self.submitted.load(Ordering::Relaxed);
+        let last = submitted.max(self.output.load(Ordering::Relaxed));
+        submitted > self.turn_ended.load(Ordering::Relaxed)
+            && now_ms().saturating_sub(last) < TURN_CAP_MS
     }
 
     pub(super) fn output(&self) {
@@ -92,7 +116,7 @@ impl TerminalManager {
         let Some(session) = self.get(id) else {
             return false;
         };
-        session.activity.input();
+        session.activity.input(&bytes);
         session.input.blocking_send(bytes).is_ok()
     }
 
@@ -116,10 +140,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_tui_turn_runs_from_enter_to_its_end() {
+        let a = Activity::default();
+        a.output();
+        assert!(!a.turn_open(), "output alone starts no turn");
+        a.input(b"fix it");
+        assert!(!a.turn_open(), "typing isn't sending");
+        a.input(b"\r");
+        assert!(a.turn_open(), "quiet output doesn't end it");
+        a.submitted.store(now_ms() - 1, Ordering::Relaxed);
+        a.turn_ended();
+        assert!(!a.turn_open());
+    }
+
+    #[test]
     fn echo_is_not_activity() {
         let a = Activity::default();
         assert!(!a.busy());
-        a.input();
+        a.input(b"x");
         a.output();
         assert!(!a.busy(), "output right after a keystroke is its echo");
         a.input.store(now_ms() - 2 * ECHO_MS, Ordering::Relaxed);

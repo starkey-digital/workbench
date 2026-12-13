@@ -87,6 +87,11 @@ impl KeepAwake {
         }
     }
 
+    /// Nothing can be working (no panes): let the host sleep now.
+    pub fn release(&self) {
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = Awake::default();
+    }
+
     pub fn held(&self) -> bool {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.hold.is_some()
@@ -144,23 +149,49 @@ fn acquire() -> Option<Box<dyn Hold>> {
     spawn(cmd)
 }
 
-/// An `idle` lock only: logind grants it to any user, a service outside a
-/// login session included, and it leaves an explicit suspend alone.
+/// logind's `idle` lock, which it grants any user (a service outside a login
+/// session included) and which leaves an explicit suspend alone; plus, in a
+/// GNOME session, GNOME's own, since its suspend timer doesn't ask logind.
 #[cfg(target_os = "linux")]
 fn acquire() -> Option<Box<dyn Hold>> {
-    let mut cmd = workbench_core::shell::tool("systemd-inhibit");
-    cmd.args([
-        "--what=idle",
-        "--who=Workbench",
-        "--why=An agent is working",
-        "--mode=block",
-        "tail",
-        "--pid",
-        &std::process::id().to_string(),
-        "-f",
-        "/dev/null",
-    ]);
-    spawn(cmd)
+    struct Linux {
+        logind: Box<dyn Hold>,
+        gnome: Option<Box<dyn Hold>>,
+    }
+    impl Hold for Linux {
+        fn alive(&mut self) -> bool {
+            if self.gnome.as_mut().is_some_and(|g| !g.alive()) {
+                self.gnome = None;
+            }
+            self.logind.alive()
+        }
+    }
+    let pid = std::process::id().to_string();
+    let until_exit = ["tail", "--pid", pid.as_str(), "-f", "/dev/null"];
+    let mut logind = workbench_core::shell::tool("systemd-inhibit");
+    logind
+        .args([
+            "--what=idle",
+            "--who=Workbench",
+            "--why=An agent is working",
+            "--mode=block",
+        ])
+        .args(until_exit);
+    let logind = spawn(logind)?;
+    let gnome = workbench_core::paths::find_on_path(&["gnome-session-inhibit"]).and_then(|bin| {
+        let mut cmd = workbench_core::shell::command(bin);
+        cmd.args([
+            "--inhibit",
+            "suspend:idle",
+            "--app-id",
+            "Workbench",
+            "--reason",
+            "An agent is working",
+        ])
+        .args(until_exit);
+        spawn(cmd)
+    });
+    Some(Box::new(Linux { logind, gnome }))
 }
 
 #[cfg(windows)]
@@ -283,6 +314,16 @@ mod tests {
         rig.at(121, false);
         assert_eq!(rig.live(), 0);
         assert!(!rig.awake.held());
+    }
+
+    #[test]
+    fn release_drops_it_at_once() {
+        let rig = Rig::new(true);
+        rig.at(0, true);
+        rig.awake.release();
+        assert_eq!(rig.live(), 0);
+        rig.at(1, true);
+        assert_eq!(rig.live(), 1, "the next work takes it again");
     }
 
     #[test]

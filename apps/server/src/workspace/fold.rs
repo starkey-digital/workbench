@@ -94,6 +94,9 @@ fn follow_codex_notify(service: &WorkspaceService) {
         let Some((thread, _)) = crate::hook_bridge::codex_turn_ended(&codex) else {
             continue;
         };
+        if let Some(ctx) = service.ctx() {
+            ctx.terminals.turn_ended(&pane_id);
+        }
         let is_codex = lock(&service.0.state)
             .model
             .pane(&pane_id)
@@ -119,20 +122,27 @@ impl WorkspaceService {
         let Some(awake) = &self.0.awake else {
             return;
         };
+        if !self.has_panes() {
+            awake.release();
+            return;
+        }
         let working = lock(&self.0.state)
             .runtime
             .values()
-            .any(|rt| rt.busy || rt.running_tasks.agents > 0);
+            .any(|rt| rt.busy || rt.turn_open || rt.running_tasks.agents > 0);
         awake.update(working, std::time::Instant::now());
     }
 
     /// How often to fold with nothing else happening; `None`: not at all.
     fn tick(&self) -> Option<Duration> {
+        let awake = self.0.awake.as_ref();
+        if awake.is_some_and(KeepAwake::held) {
+            return Some(TICK);
+        }
         if !self.has_panes() {
             return None;
         }
-        let awake = self.0.awake.as_ref();
-        if self.watched() || awake.is_some_and(KeepAwake::held) {
+        if self.watched() {
             Some(TICK)
         } else {
             awake.map(|_| AWAKE_TICK)
@@ -268,6 +278,7 @@ impl PaneRuntime {
     /// No session reports for the pane: nothing runs, waits or ended a turn.
     fn clear_activity(&mut self) {
         self.busy = false;
+        self.turn_open = false;
         self.busy_since = None;
         self.turn_ended_at = None;
         self.running = None;
@@ -283,10 +294,12 @@ fn terminal_status(rt: &mut PaneRuntime, term: Option<&TerminalMeta>, tui: bool)
         Some(t) if t.alive => {
             rt.status = Status::Running;
             rt.busy = tui && t.busy;
+            rt.turn_open = tui && t.turn_open;
         }
         _ if rt.terminal_id.is_some() => {
             rt.status = Status::Exited;
             rt.busy = false;
+            rt.turn_open = false;
         }
         _ => {}
     }
