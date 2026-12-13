@@ -7,6 +7,8 @@
 	import { WebLinksAddon } from '@xterm/addon-web-links';
 	import { LigaturesAddon } from '@xterm/addon-ligatures';
 	import { SearchAddon } from '@xterm/addon-search';
+	import { Unicode11Addon } from '@xterm/addon-unicode11';
+	import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 	import { openUrl } from '$lib/utils/open-url';
 	import '@xterm/xterm/css/xterm.css';
 	import { terminalOptions } from '$lib/terminal-config';
@@ -14,6 +16,7 @@
 	import TerminalSearch from './TerminalSearch.svelte';
 	import { registerShellIntegration, type ShellIntegrationState } from './shell-integration';
 	import { TerminalInputDedup } from './input-dedup';
+	import { parseOsc52Copy } from './osc52';
 	import { installTextareaResidueGuard } from './textarea-residue';
 	import { isLayoutDisabled } from './layout-guard';
 	import { WebglRenderer } from './webgl-atlas';
@@ -39,7 +42,6 @@
 	let terminal: Terminal | null = null;
 	let fitAddon: FitAddon | null = null;
 	let webgl: WebglRenderer | null = null;
-	let webLinksLoaded = false;
 	let conn: TerminalConnection | null = null;
 	let resizeObserver: ResizeObserver | null = null;
 	let resizeRAFId: number | null = null;
@@ -53,8 +55,8 @@
 	let removeVisibilityListener: (() => void) | null = null;
 	let lastCols = 0;
 	let lastRows = 0;
-	let documentVisible = $state(document.visibilityState === 'visible');
-	let terminalInView = $state(true);
+	let documentVisible = document.visibilityState === 'visible';
+	let terminalInView = true;
 	let perfLogInterval: ReturnType<typeof setInterval> | null = null;
 	const claudeSessionStore = getClaudeSessionStore();
 	const workbenchSettingsStore = getWorkbenchSettingsStore();
@@ -70,10 +72,9 @@
 	let colResizeTimeout: ReturnType<typeof setTimeout> | null = null;
 	let pendingCols = 0;
 
-	const OFFSCREEN_FLUSH_INTERVAL_MS = 80;
 	const PERF_LOG_INTERVAL_MS = 10000;
-	const SCROLLBACK_NORMAL = terminalOptions.scrollback ?? 5000;
-	const SCROLLBACK_PERFORMANCE = 2000;
+	/** xterm's window size reports, after their `ESC [`. */
+	const WINDOW_REPORT = /^[468];\d+;\d+t$/;
 
 	let outputEventsSinceLog = 0;
 	let outputBytesSinceLog = 0;
@@ -84,9 +85,12 @@
 	let inputLatencyTotalMsSinceLog = 0;
 	let pendingInputAtMs: number | null = null;
 
-	// Offscreen terminals still need periodic flushing
-	let outputFlushTimer: ReturnType<typeof setTimeout> | null = null;
-	let offscreenQueue: Uint8Array | null = null;
+	/**
+	 * While xterm parses replayed history: its OSC 52 copies are old and must not
+	 * overwrite the clipboard, and its answers to old size queries must not reach
+	 * the live program as input.
+	 */
+	let replaying = false;
 
 	let removeCopyListener: (() => void) | null = null;
 	let removeResidueGuard: (() => void) | null = null;
@@ -160,30 +164,6 @@
 		}
 	}
 
-	function clearFlushSchedule() {
-		if (outputFlushTimer) {
-			clearTimeout(outputFlushTimer);
-			outputFlushTimer = null;
-		}
-	}
-
-	/** Write held output now; bytes written directly after it must not overtake it. */
-	function flushOffscreen() {
-		clearFlushSchedule();
-		if (!terminal || offscreenQueue === null) return;
-		const batched = offscreenQueue;
-		offscreenQueue = null;
-		const start = performance.now();
-		terminal.write(batched);
-		outputFlushesSinceLog += 1;
-		outputFlushMsSinceLog += performance.now() - start;
-	}
-
-	function inPerformanceMode(): boolean {
-		if (!active || !documentVisible || !terminalInView) return true;
-		return workbenchSettingsStore.terminalPerformanceMode === 'always';
-	}
-
 	/**
 	 * Open a terminal link in the user's browser.
 	 *
@@ -202,12 +182,6 @@
 		void openUrl(uri);
 	}
 
-	function ensureWebLinksAddon() {
-		if (!terminal || webLinksLoaded) return;
-		terminal.loadAddon(new WebLinksAddon(openLink));
-		webLinksLoaded = true;
-	}
-
 	function logPerfSnapshotIfEnabled() {
 		if (!workbenchSettingsStore.terminalTelemetryEnabled) return;
 		const avgFlushMs =
@@ -219,7 +193,6 @@
 
 		console.info('[TerminalPerf]', {
 			paneId,
-			performanceMode: inPerformanceMode(),
 			outputEvents: outputEventsSinceLog,
 			outputBytes: outputBytesSinceLog,
 			outputFlushes: outputFlushesSinceLog,
@@ -237,12 +210,8 @@
 		inputLatencyTotalMsSinceLog = 0;
 	}
 
-	/**
-	 * Write PTY bytes into xterm. Accepts Uint8Array from the WS binary frame.
-	 * For active terminals: write directly. For offscreen: batch into a queue
-	 * flushed on a timer to avoid wasted rendering work.
-	 */
-	function writeTerminalData(bytes: Uint8Array) {
+	/** Write PTY bytes into xterm: it batches parsing itself and skips rendering while hidden. */
+	function writeTerminalData(bytes: Uint8Array, replay: boolean) {
 		outputEventsSinceLog += 1;
 		outputBytesSinceLog += bytes.length;
 
@@ -252,31 +221,16 @@
 			pendingInputAtMs = null;
 		}
 
-		if (inPerformanceMode()) {
-			// Offscreen: batch into queue, flush on timer
-			if (offscreenQueue === null) {
-				offscreenQueue = bytes;
-			} else {
-				const merged = new Uint8Array(offscreenQueue.length + bytes.length);
-				merged.set(offscreenQueue);
-				merged.set(bytes, offscreenQueue.length);
-				offscreenQueue = merged;
-			}
-			outputFlushTimer ??= setTimeout(flushOffscreen, OFFSCREEN_FLUSH_INTERVAL_MS);
-			return;
-		}
-		flushOffscreen();
-
-		// Active terminal: write directly with callback (VS Code pattern)
+		if (replay) terminal?.write('', () => (replaying = true));
 		const start = performance.now();
 		terminal?.write(bytes, () => {
+			if (replay) replaying = false;
 			outputFlushesSinceLog += 1;
 			outputFlushMsSinceLog += performance.now() - start;
 		});
 	}
 
-	// On tab switch: flush pending resizes synchronously, fit terminal,
-	// and flush any buffered offscreen data
+	// On tab switch: flush pending resizes synchronously and fit the terminal
 	watch(
 		() => active,
 		() => {
@@ -290,19 +244,6 @@
 			if (dims && (dims.cols !== terminal.cols || dims.rows !== terminal.rows)) {
 				fitTerminal();
 			}
-			flushOffscreen();
-		}
-	);
-
-	watch(
-		() => [active, documentVisible, terminalInView, workbenchSettingsStore.terminalPerformanceMode],
-		() => {
-			const performanceMode = inPerformanceMode();
-			if (terminal) {
-				terminal.options.scrollback = performanceMode ? SCROLLBACK_PERFORMANCE : SCROLLBACK_NORMAL;
-				if (!performanceMode) ensureWebLinksAddon();
-			}
-			if (!performanceMode) flushOffscreen();
 		}
 	);
 
@@ -340,9 +281,8 @@
 				...terminalOptions,
 				...font,
 				theme: palette,
-				scrollback: inPerformanceMode() ? SCROLLBACK_PERFORMANCE : SCROLLBACK_NORMAL,
-				// Set unconditionally — unlike WebLinksAddon, OSC 8 links are handled by
-				// xterm core, so they need this even in performance mode. Only http(s)
+				// Unlike WebLinksAddon's plain URLs, OSC 8 links are handled by xterm
+				// core, so they need this handler. Only http(s)
 				// OSC 8 links reach us: OscLinkProvider drops other schemes unless the
 				// handler sets `allowNonHttpProtocols`, which we deliberately don't —
 				// it would hand terminal-controlled URIs (`file:`, Windows `ms-*:`) to
@@ -354,9 +294,27 @@
 			searchAddon = new SearchAddon({ highlightLimit: 1000 });
 			terminal.loadAddon(searchAddon);
 
-			if (!inPerformanceMode()) {
-				ensureWebLinksAddon();
-			}
+			terminal.loadAddon(new WebLinksAddon(openLink));
+			terminal.loadAddon(new Unicode11Addon());
+			terminal.unicode.activeVersion = '11';
+			// OSC 52 copy (nvim, tmux, ssh) through the native clipboard: the webview's
+			// needs a user gesture, and these writes arrive from the socket. Write-only:
+			// a read request is swallowed unanswered.
+			terminal.parser.registerOscHandler(52, (data) => {
+				const text = parseOsc52Copy(data);
+				// Only from a server that marks replays: from an older one, history would
+				// set the clipboard back to an old copy.
+				if (text === null || replaying || !conn?.marksReplays) return true;
+				// A promise, so xterm waits and back-to-back copies land in order.
+				return writeText(text).then(
+					() => true,
+					(error) => {
+						log.warn('TerminalPane', 'OSC 52 copy failed', error);
+						return true;
+					}
+				);
+			});
+
 			// Intercept a key event: tell xterm.js to skip its own handling AND
 			// prevent the browser from firing the follow-up keypress/input event
 			// on xterm's hidden textarea (which would otherwise re-emit the key
@@ -395,13 +353,6 @@
 					}
 					return intercept(event);
 				}
-				// Always forward Ctrl+C as interrupt.
-				if (event.key === 'c' && event.ctrlKey && !event.shiftKey && !event.metaKey) {
-					if (event.type === 'keydown') {
-						conn?.write('\x03');
-					}
-					return intercept(event);
-				}
 				if (
 					event.key === 'Enter' &&
 					event.shiftKey &&
@@ -409,21 +360,24 @@
 					!event.ctrlKey &&
 					!event.metaKey
 				) {
-					if (event.type === 'keydown') {
-						const paneType = claudeSessionStore.paneType(paneId);
-						// Codex: Ctrl+J (LF).
-						// Claude: ESC+CR — same sequence VS Code's `/terminal-setup`
-						// keybinding sends; avoids bracketed-paste doubling.
-						// Shell: bracketed-paste newline so zsh/bash insert a literal
-						// newline into the in-progress command instead of submitting.
-						const seq =
-							paneType === 'codex'
-								? '\x0A'
-								: paneType === 'claude'
-									? '\x1b\r'
-									: '\x1b[200~\n\x1b[201~';
-						conn?.write(seq);
-					}
+					const paneType = claudeSessionStore.paneType(paneId);
+					// Codex: Ctrl+J (LF).
+					// Claude: ESC+CR — same sequence VS Code's `/terminal-setup`
+					// keybinding sends; avoids bracketed-paste doubling.
+					// Shell: bracketed-paste newline so zsh/bash insert a literal
+					// newline into the in-progress command instead of submitting —
+					// only when the program asked for bracketed paste, or the markers
+					// arrive as literal text; otherwise xterm sends its plain Enter.
+					const seq =
+						paneType === 'codex'
+							? '\x0A'
+							: paneType === 'claude'
+								? '\x1b\r'
+								: terminal?.modes.bracketedPasteMode
+									? '\x1b[200~\n\x1b[201~'
+									: null;
+					if (seq === null) return true;
+					if (event.type === 'keydown') conn?.write(seq);
 					return intercept(event);
 				}
 				// Ctrl+Shift+Up/Down -> navigate between prompt boundaries
@@ -453,16 +407,19 @@
 			terminal.open(container);
 			if (terminal.textarea) removeResidueGuard = installTextareaResidueGuard(terminal.textarea);
 
-			// Load addons that require the canvas element to exist
-			// After context loss, re-fit to recalculate cell metrics
-			// (different renderers may have slightly different measurements)
-			webgl = new WebglRenderer(terminal, () => requestAnimationFrame(() => fitTerminal()));
-			webgl.load();
+			// Ligatures before WebGL, so its texture atlas picks up their styles
+			// (VS Code recreates the WebGL renderer whenever ligatures change).
 			try {
 				terminal.loadAddon(new LigaturesAddon());
 			} catch (error) {
 				log.warn('TerminalPane', 'Ligatures addon failed to load:', error);
 			}
+
+			// Load addons that require the canvas element to exist
+			// After context loss, re-fit to recalculate cell metrics
+			// (different renderers may have slightly different measurements)
+			webgl = new WebglRenderer(terminal, () => requestAnimationFrame(() => fitTerminal()));
+			webgl.load();
 
 			// Shell integration: parse OSC 133 sequences for prompt/command tracking
 			shellState = registerShellIntegration(terminal);
@@ -477,6 +434,16 @@
 			});
 
 			terminal.onData((data: string) => {
+				// Size reports (`CSI 4|6|8 ; … t`) answering replayed history, or from a
+				// server that doesn't mark replays (can't tell history from live), are
+				// dropped. Other replies go out: they may answer a query the program sent
+				// before this pane attached and still waits on.
+				if (
+					(replaying || !conn?.marksReplays) &&
+					data.startsWith('\x1b[') &&
+					WINDOW_REPORT.test(data.slice(2))
+				)
+					return;
 				const now = performance.now();
 				// WKWebView occasionally re-emits a just-typed run as one printable
 				// blob (xterm textarea/composition quirk). Drop the duplicate so the
@@ -497,8 +464,8 @@
 			// On attach the server replays scrollback: reset xterm first so it isn't printed twice.
 			conn = new TerminalConnection(
 				terminalId,
-				(bytes: Uint8Array) => {
-					writeTerminalData(bytes);
+				(bytes: Uint8Array, replay: boolean) => {
+					writeTerminalData(bytes, replay);
 				},
 				({ reason, code }: TerminalExitInfo) => {
 					if (reason === 'taken_over' || reason === 'dropped') {
@@ -512,11 +479,12 @@
 					}
 				},
 				() => {
-					// Reset xterm before the server replays scrollback (re-attach path);
-					// output held from before the replay would print after it.
-					offscreenQueue = null;
-					clearFlushSchedule();
-					terminal?.reset();
+					// Reset xterm before the server replays scrollback (re-attach path).
+					// In-band (RIS, which runs reset()), so output xterm hasn't parsed
+					// yet is cleared with the rest instead of printing after the reset.
+					// CAN first: it aborts a sequence the dropped socket cut off, where
+					// RIS's ESC would complete it (an OSC 52 copy of old text).
+					terminal?.write('\x18\x1bc');
 				},
 				server.address
 			);
@@ -610,7 +578,6 @@
 		destroyed = true;
 		if (resizeRAFId !== null) cancelAnimationFrame(resizeRAFId);
 		if (colResizeTimeout) clearTimeout(colResizeTimeout);
-		clearFlushSchedule();
 		if (perfLogInterval) clearInterval(perfLogInterval);
 		removeVisibilityListener?.();
 		removeCopyListener?.();
@@ -639,7 +606,12 @@
 </script>
 
 <div class="terminal-wrapper" style:background={palette.background}>
-	<div class="terminal-shell" bind:this={container}></div>
+	<div
+		class="terminal-shell"
+		{@attach (el) => {
+			container = el;
+		}}
+	></div>
 	{#if terminalError}
 		<div class="terminal-error" style:background={palette.background}>
 			<div class="text-center">

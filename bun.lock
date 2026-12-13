@@ -17,6 +17,7 @@
       "dependencies": {
         "@sentry/svelte": "^11.7.0",
         "@tauri-apps/api": "catalog:",
+        "@tauri-apps/plugin-clipboard-manager": "^2",
         "@tauri-apps/plugin-dialog": "^2.8.2",
         "@tauri-apps/plugin-notification": "^2.6.0",
         "@tauri-apps/plugin-store": "^2.5.0",
@@ -29,6 +30,7 @@
         "@xterm/addon-fit": "catalog:",
         "@xterm/addon-ligatures": "^0.10.0",
         "@xterm/addon-search": "^0.16.0",
+        "@xterm/addon-unicode11": "catalog:",
         "@xterm/addon-web-links": "^0.12.0",
         "@xterm/addon-webgl": "^0.19.0",
         "@xterm/xterm": "catalog:",
@@ -94,6 +96,7 @@
         "@workbench/types": "workspace:*",
         "@workbench/ui": "workspace:*",
         "@xterm/addon-fit": "catalog:",
+        "@xterm/addon-unicode11": "catalog:",
         "@xterm/xterm": "catalog:",
         "runed": "^0.37.1",
         "svelte": "catalog:",
@@ -245,6 +248,7 @@
     "@tsconfig/svelte": "^5.0.8",
     "@types/node": "^26.6.5",
     "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-unicode11": "^0.9.0",
     "@xterm/xterm": "^6.0.0",
     "bits-ui": "^2.19.5",
     "clsx": "^2.1.1",
@@ -638,6 +642,8 @@
 
     "@tauri-apps/plugin-barcode-scanner": ["@tauri-apps/plugin-barcode-scanner@2.5.2", "", { "dependencies": { "@tauri-apps/api": "^2.12.0" } }, "sha512-eOTIwy28iRJvr+yqhnSdBEXbbS8d7wSpKwkNX7ZfGFJweIc7NyI1SY02Nb8e2Gi7x/G32GbYuV0Mdi6ibUEVJg=="],
 
+    "@tauri-apps/plugin-clipboard-manager": ["@tauri-apps/plugin-clipboard-manager@2.5.0", "", { "dependencies": { "@tauri-apps/api": "^2.12.0" } }, "sha512-dibUy1nKURYDXRMvjNk4deAbTZ5jPQ8wCE4nolt5xniryWgXQ4sK2GkFXoXlHbRdPzfZptZj95BRLfalA7m/2Q=="],
+
     "@tauri-apps/plugin-dialog": ["@tauri-apps/plugin-dialog@2.8.2", "", { "dependencies": { "@tauri-apps/api": "^2.12.0" } }, "sha512-LFqp8OTx0bHOwhKRhMMDyRDlo/2IO5XxoOclpf8+yvjAfM2ytVdbB6tk63dBlicsR8pRw38maj/GxrU6cW8mXw=="],
 
     "@tauri-apps/plugin-log": ["@tauri-apps/plugin-log@2.10.1", "", { "dependencies": { "@tauri-apps/api": "^2.12.0" } }, "sha512-QYgxDunUZP+Cd3ev+8ItOc3Q6uUFkEhRHdTolxUtlC/8SGsc5IyVjGgFclprkAx736HUCUYfh2vqUr3qwNfTTw=="],
@@ -805,6 +811,8 @@
     "@xterm/addon-ligatures": ["@xterm/addon-ligatures@0.10.0", "", { "dependencies": { "font-finder": "^1.1.0", "font-ligatures": "^1.4.1" } }, "sha512-/Few8ZSHMib7sGjRJoc5l7bCtEB9XJfkNofvPpOcWADxKaUl8og8P172j67OoACSNJAXqeCLIuvj8WFCBkcTxg=="],
 
     "@xterm/addon-search": ["@xterm/addon-search@0.16.0", "", {}, "sha512-9OeuBFu0/uZJPu+9AHKY6g/w0Czyb/Ut0A5t79I4ULoU4IfU5BEpPFVGQxP4zTTMdfZEYkVIRYbHBX1xWwjeSA=="],
+
+    "@xterm/addon-unicode11": ["@xterm/addon-unicode11@0.9.0", "", {}, "sha512-FxDnYcyuXhNl+XSqGZL/t0U9eiNb/q3EWT5rYkQT/zuig8Gz/VagnQANKHdDWFM2lTMk9ly0EFQxxxtZUoRetw=="],
 
     "@xterm/addon-web-links": ["@xterm/addon-web-links@0.12.0", "", {}, "sha512-4Smom3RPyVp7ZMYOYDoC/9eGJJJqYhnPLGGqJ6wOBfB8VxPViJNSKdgRYb8NpaM6YSelEKbA2SStD7lGyqaobw=="],
 

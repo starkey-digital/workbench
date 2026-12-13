@@ -1,13 +1,15 @@
 import type { ITerminalOptions } from '@xterm/xterm';
-import { TERMINAL_PALETTES, type Theme } from '@workbench/chat-ui';
+import { TERMINAL_OPTIONS, TERMINAL_PALETTES, type Theme } from '@workbench/chat-ui';
 
 export const terminalOptions: ITerminalOptions = {
-	allowProposedApi: true,
+	...TERMINAL_OPTIONS,
 	allowTransparency: false,
 	convertEol: false,
-	cursorBlink: true,
 	lineHeight: 1.0,
-	scrollback: 5000
+	scrollback: 5000,
+	// Pixel/cell size reports (image viewers). TerminalPane drops those answering
+	// replayed history; mobile doesn't, so it keeps them off.
+	windowOptions: { getWinSizePixels: true, getCellSizePixels: true, getWinSizeChars: true }
 };
 
 export function searchDecorations(theme: Theme) {

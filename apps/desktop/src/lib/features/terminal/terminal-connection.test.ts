@@ -272,6 +272,30 @@ describe('TerminalConnection', () => {
 
 			expect(onData).toHaveBeenCalledTimes(3);
 		});
+
+		it('flags the frame after each replay marker as history', async () => {
+			const { ws, onData } = await connectAndOpen();
+
+			ws.recvText({ t: 'replay' });
+			ws.recvBinary(new Uint8Array([]));
+			ws.recvBinary(new Uint8Array([1]));
+			ws.recvText({ t: 'replay' });
+			ws.recvBinary(new Uint8Array([2]));
+			ws.recvBinary(new Uint8Array([3]));
+
+			expect(onData.mock.calls.map((call) => call[1])).toEqual([true, false, true, false]);
+		});
+
+		it('knows whether the server marks its replays', async () => {
+			const { conn, ws, onData } = await connectAndOpen();
+
+			ws.recvBinary(new Uint8Array([1]));
+			expect(conn.marksReplays).toBe(false);
+			expect(onData.mock.calls[0][1]).toBe(false);
+
+			ws.recvText({ t: 'replay' });
+			expect(conn.marksReplays).toBe(true);
+		});
 	});
 
 	describe('onReset before replay', () => {
