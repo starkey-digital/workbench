@@ -20,6 +20,10 @@ pub(super) const GAP: Duration = Duration::from_millis(150);
 /// Re-read this often anyway: busy decays and a trust dialog appears without
 /// any list changing.
 const TICK: Duration = Duration::from_secs(1);
+/// Unwatched, the app's service still looks this often while there are panes:
+/// a Codex TUI's busy is its output, which wakes nothing, and it may need the
+/// host kept awake.
+const AWAKE_TICK: Duration = Duration::from_secs(15);
 
 pub(super) fn start(service: WorkspaceService) {
     follow_codex_notify(&service);
@@ -31,8 +35,9 @@ pub(super) fn start(service: WorkspaceService) {
 }
 
 /// Folds and publishes on a command, or on a process change while there are
-/// panes; ticks (busy decay, a trust dialog) only while someone watches.
-/// With no panes and nobody watching it sleeps until something happens.
+/// panes; ticks (busy decay, a trust dialog) while someone watches or the host
+/// is held awake, and slowly otherwise in the app (see [`AWAKE_TICK`]). With
+/// no panes and nobody watching it sleeps until something happens.
 async fn publish_loop(service: WorkspaceService) {
     let Some(ctx) = service.ctx() else {
         return;
@@ -54,13 +59,12 @@ async fn publish_loop(service: WorkspaceService) {
             .await;
             next = Instant::now() + GAP;
         }
-        // Busy decays only on a tick: keep ticking while it holds the host awake.
-        let ticking = service.has_panes() && (service.watched() || service.keeps_awake());
+        let tick = service.tick();
         tokio::select! {
             _ = service.0.dirty.notified() => pending = true,
             _ = changed(&mut terminals) => pending = false,
             _ = changed(&mut sessions) => pending = false,
-            _ = tokio::time::sleep(TICK), if ticking => pending = false,
+            _ = tokio::time::sleep(tick.unwrap_or(TICK)), if tick.is_some() => pending = false,
         }
     }
 }
@@ -109,7 +113,8 @@ impl WorkspaceService {
             .any(|w| w.tabs.iter().any(|t| !t.panes.is_empty()))
     }
 
-    /// Hold the host awake while any pane's agent runs a turn or a task.
+    /// Hold the host awake while any pane's agent runs a turn or a subagent.
+    /// Background shells don't count: one may never end (a dev server).
     fn follow_work(&self) {
         let Some(awake) = &self.0.awake else {
             return;
@@ -117,12 +122,21 @@ impl WorkspaceService {
         let working = lock(&self.0.state)
             .runtime
             .values()
-            .any(|rt| rt.busy || rt.running_tasks.agents > 0 || rt.running_tasks.tasks > 0);
-        awake.set_working(working);
+            .any(|rt| rt.busy || rt.running_tasks.agents > 0);
+        awake.update(working, std::time::Instant::now());
     }
 
-    fn keeps_awake(&self) -> bool {
-        self.0.awake.as_ref().is_some_and(KeepAwake::held)
+    /// How often to fold with nothing else happening; `None`: not at all.
+    fn tick(&self) -> Option<Duration> {
+        if !self.has_panes() {
+            return None;
+        }
+        let awake = self.0.awake.as_ref();
+        if self.watched() || awake.is_some_and(KeepAwake::held) {
+            Some(TICK)
+        } else {
+            awake.map(|_| AWAKE_TICK)
+        }
     }
 
     /// A client follows the snapshots (beyond the publisher's own handle).

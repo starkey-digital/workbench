@@ -7,20 +7,35 @@
 //! thread ends, so a crash never leaves the machine unable to sleep.
 
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// Held this long after the last work: a Codex TUI's busy is only its recent
+/// output, so a quiet build mid-turn would otherwise let the host sleep.
+const LINGER: Duration = Duration::from_secs(120);
+/// The setting is read again this often while held, so turning it off
+/// applies even while work never stops.
+const RECHECK: Duration = Duration::from_secs(30);
 
 /// Released when dropped.
-type Hold = Box<dyn Send>;
+trait Hold: Send {
+    /// Still blocking sleep; a helper that exited (refused, killed) isn't.
+    fn alive(&mut self) -> bool;
+}
 
 pub struct KeepAwake {
     state: Mutex<Awake>,
     enabled: Box<dyn Fn() -> bool + Send + Sync>,
-    acquire: Box<dyn Fn() -> Option<Hold> + Send + Sync>,
+    acquire: Box<dyn Fn() -> Option<Box<dyn Hold>> + Send + Sync>,
 }
 
 #[derive(Default)]
 struct Awake {
-    working: bool,
-    hold: Option<Hold>,
+    hold: Option<Box<dyn Hold>>,
+    last_work: Option<Instant>,
+    /// The setting as last read, and when.
+    setting: Option<(Instant, bool)>,
+    /// The blocker failed: not tried again until the work stops.
+    failed: bool,
 }
 
 impl KeepAwake {
@@ -37,19 +52,39 @@ impl KeepAwake {
         }
     }
 
-    /// Something works or nothing does. Only a change does anything, so the
-    /// setting is read once per change: it applies from the next turn on.
-    pub fn set_working(&self, working: bool) {
+    /// Called after every fold: whether any agent works now.
+    pub fn update(&self, working: bool, now: Instant) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.working == working {
+        if state.hold.as_mut().is_some_and(|h| !h.alive()) {
+            state.hold = None;
+            state.failed = true;
+        }
+        if working {
+            state.last_work = Some(now);
+        }
+        let active = state
+            .last_work
+            .is_some_and(|at| now.duration_since(at) < LINGER);
+        if !active {
+            state.hold = None;
+            state.failed = false;
+            state.setting = None;
             return;
         }
-        state.working = working;
-        state.hold = if working && (self.enabled)() {
-            (self.acquire)()
-        } else {
-            None
+        let enabled = match state.setting {
+            Some((at, on)) if now.duration_since(at) < RECHECK => on,
+            _ => {
+                let on = (self.enabled)();
+                state.setting = Some((now, on));
+                on
+            }
         };
+        if !enabled {
+            state.hold = None;
+        } else if state.hold.is_none() && !state.failed {
+            state.hold = (self.acquire)();
+            state.failed = state.hold.is_none();
+        }
     }
 
     pub fn held(&self) -> bool {
@@ -62,6 +97,22 @@ impl KeepAwake {
 struct Child(std::process::Child);
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+impl Hold for Child {
+    fn alive(&mut self) -> bool {
+        use std::io::Read;
+        if let Ok(None) = self.0.try_wait() {
+            return true;
+        }
+        let mut why = String::new();
+        if let Some(stderr) = self.0.stderr.as_mut() {
+            let _ = stderr.take(512).read_to_string(&mut why);
+        }
+        tracing::warn!("keep awake: the sleep blocker exited: {}", why.trim());
+        false
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Drop for Child {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -70,12 +121,12 @@ impl Drop for Child {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn spawn(mut cmd: std::process::Command) -> Option<Hold> {
+fn spawn(mut cmd: std::process::Command) -> Option<Box<dyn Hold>> {
     use std::process::Stdio;
     match cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
     {
         Ok(child) => Some(Box::new(Child(child))),
@@ -87,17 +138,19 @@ fn spawn(mut cmd: std::process::Command) -> Option<Hold> {
 }
 
 #[cfg(target_os = "macos")]
-fn acquire() -> Option<Hold> {
+fn acquire() -> Option<Box<dyn Hold>> {
     let mut cmd = workbench_core::shell::command("/usr/bin/caffeinate");
     cmd.args(["-i", "-w", &std::process::id().to_string()]);
     spawn(cmd)
 }
 
+/// An `idle` lock only: logind grants it to any user, a service outside a
+/// login session included, and it leaves an explicit suspend alone.
 #[cfg(target_os = "linux")]
-fn acquire() -> Option<Hold> {
+fn acquire() -> Option<Box<dyn Hold>> {
     let mut cmd = workbench_core::shell::tool("systemd-inhibit");
     cmd.args([
-        "--what=idle:sleep",
+        "--what=idle",
         "--who=Workbench",
         "--why=An agent is working",
         "--mode=block",
@@ -111,11 +164,16 @@ fn acquire() -> Option<Hold> {
 }
 
 #[cfg(windows)]
-fn acquire() -> Option<Hold> {
+fn acquire() -> Option<Box<dyn Hold>> {
     use windows_sys::Win32::System::Power::{
         SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
     };
     struct Thread(std::sync::mpsc::Sender<()>);
+    impl Hold for Thread {
+        fn alive(&mut self) -> bool {
+            true
+        }
+    }
     impl Drop for Thread {
         fn drop(&mut self) {
             let _ = self.0.send(());
@@ -126,7 +184,7 @@ fn acquire() -> Option<Hold> {
     let started = std::thread::Builder::new()
         .name("keep-awake".into())
         .spawn(move || {
-            // SAFETY: plain Win32 call with flag constants; no pointers.
+            // SAFETY: plain Win32 calls with flag constants; no pointers.
             unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
             let _ = released.recv();
             unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
@@ -141,7 +199,7 @@ fn acquire() -> Option<Hold> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-fn acquire() -> Option<Hold> {
+fn acquire() -> Option<Box<dyn Hold>> {
     None
 }
 
@@ -151,57 +209,116 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    struct Counted(Arc<AtomicUsize>);
-    impl Drop for Counted {
+    struct Fake {
+        live: Arc<AtomicUsize>,
+        dead: Arc<AtomicBool>,
+    }
+    impl Hold for Fake {
+        fn alive(&mut self) -> bool {
+            !self.dead.load(Ordering::SeqCst)
+        }
+    }
+    impl Drop for Fake {
         fn drop(&mut self) {
-            self.0.fetch_sub(1, Ordering::SeqCst);
+            self.live.fetch_sub(1, Ordering::SeqCst);
         }
     }
 
-    fn fake(enabled: bool) -> (KeepAwake, Arc<AtomicUsize>, Arc<AtomicBool>) {
-        let live = Arc::new(AtomicUsize::new(0));
-        let on = Arc::new(AtomicBool::new(enabled));
-        let (l, o) = (live.clone(), on.clone());
-        let awake = KeepAwake {
-            state: Mutex::default(),
-            enabled: Box::new(move || o.load(Ordering::SeqCst)),
-            acquire: Box::new(move || {
-                l.fetch_add(1, Ordering::SeqCst);
-                Some(Box::new(Counted(l.clone())))
-            }),
-        };
-        (awake, live, on)
+    struct Rig {
+        awake: KeepAwake,
+        live: Arc<AtomicUsize>,
+        spawned: Arc<AtomicUsize>,
+        on: Arc<AtomicBool>,
+        dead: Arc<AtomicBool>,
+        t0: Instant,
+    }
+
+    impl Rig {
+        fn new(enabled: bool) -> Self {
+            let live = Arc::new(AtomicUsize::new(0));
+            let spawned = Arc::new(AtomicUsize::new(0));
+            let on = Arc::new(AtomicBool::new(enabled));
+            let dead = Arc::new(AtomicBool::new(false));
+            let (l, s, o, d) = (live.clone(), spawned.clone(), on.clone(), dead.clone());
+            let awake = KeepAwake {
+                state: Mutex::default(),
+                enabled: Box::new(move || o.load(Ordering::SeqCst)),
+                acquire: Box::new(move || {
+                    l.fetch_add(1, Ordering::SeqCst);
+                    s.fetch_add(1, Ordering::SeqCst);
+                    Some(Box::new(Fake {
+                        live: l.clone(),
+                        dead: d.clone(),
+                    }))
+                }),
+            };
+            Self {
+                awake,
+                live,
+                spawned,
+                on,
+                dead,
+                t0: Instant::now(),
+            }
+        }
+
+        fn at(&self, secs: u64, working: bool) {
+            self.awake
+                .update(working, self.t0 + Duration::from_secs(secs));
+        }
+
+        fn live(&self) -> usize {
+            self.live.load(Ordering::SeqCst)
+        }
     }
 
     #[test]
-    fn holds_one_blocker_while_working_and_releases_it_when_idle() {
-        let (awake, live, _) = fake(true);
-        awake.set_working(true);
-        awake.set_working(true);
-        assert_eq!(live.load(Ordering::SeqCst), 1);
-        assert!(awake.held());
-        awake.set_working(false);
-        assert_eq!(live.load(Ordering::SeqCst), 0);
-        assert!(!awake.held());
+    fn holds_one_blocker_while_working_and_lingers_after() {
+        let rig = Rig::new(true);
+        rig.at(0, true);
+        rig.at(1, true);
+        assert_eq!(rig.live(), 1);
+        rig.at(60, false);
+        assert!(rig.awake.held(), "a quiet stretch keeps it");
+        rig.at(121, false);
+        assert_eq!(rig.live(), 0);
+        assert!(!rig.awake.held());
     }
 
     #[test]
     fn does_nothing_when_the_setting_is_off() {
-        let (awake, live, _) = fake(false);
-        awake.set_working(true);
-        assert_eq!(live.load(Ordering::SeqCst), 0);
-        assert!(!awake.held());
+        let rig = Rig::new(false);
+        rig.at(0, true);
+        assert_eq!(rig.live(), 0);
     }
 
     #[test]
-    fn reads_the_setting_again_at_the_next_turn() {
-        let (awake, live, on) = fake(false);
-        awake.set_working(true);
-        on.store(true, Ordering::SeqCst);
-        awake.set_working(true);
-        assert_eq!(live.load(Ordering::SeqCst), 0);
-        awake.set_working(false);
-        awake.set_working(true);
-        assert_eq!(live.load(Ordering::SeqCst), 1);
+    fn turning_the_setting_off_releases_it_while_work_goes_on() {
+        let rig = Rig::new(true);
+        rig.at(0, true);
+        rig.on.store(false, Ordering::SeqCst);
+        rig.at(10, true);
+        assert_eq!(rig.live(), 1, "read at most every RECHECK");
+        rig.at(31, true);
+        assert_eq!(rig.live(), 0);
+        rig.on.store(true, Ordering::SeqCst);
+        rig.at(62, true);
+        assert_eq!(rig.live(), 1);
+    }
+
+    #[test]
+    fn a_blocker_that_dies_is_not_respawned_until_the_work_stops() {
+        let rig = Rig::new(true);
+        rig.at(0, true);
+        rig.dead.store(true, Ordering::SeqCst);
+        rig.at(1, true);
+        rig.at(2, true);
+        assert!(!rig.awake.held());
+        assert_eq!(rig.spawned.load(Ordering::SeqCst), 1);
+        rig.dead.store(false, Ordering::SeqCst);
+        rig.at(200, false);
+        rig.at(201, true);
+        assert_eq!(rig.spawned.load(Ordering::SeqCst), 2);
+        assert!(rig.awake.held());
     }
 }
