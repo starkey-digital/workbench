@@ -48,6 +48,7 @@ impl Activity {
             // A turn the TUI already answered stays open from where it began;
             // an Enter mid-turn (an empty composer) must not reset it.
             let mut turn = lock(&self.turn);
+            self.expire(&mut turn, now);
             let output = self.output.load(Ordering::Relaxed);
             if !turn.is_some_and(|at| output > at) {
                 *turn = Some(now);
@@ -200,6 +201,13 @@ mod tests {
         let a = turn(5000, 1000);
         a.input(b"\r");
         assert!(a.turn_open());
+    }
+
+    #[test]
+    fn enter_after_an_expired_turn_starts_a_new_one() {
+        let a = turn(TURN_CAP_MS + 2000, TURN_CAP_MS + 1000);
+        a.input(b"\r");
+        assert!(lock(&a.turn).is_some_and(|at| at > ago(1000)));
     }
 
     #[test]
