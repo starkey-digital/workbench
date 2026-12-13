@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { getWorkbenchSettingsStore } from '$stores/context';
 	import { isNativeTerminalAvailable } from '$lib/utils/terminal';
-	import type { TerminalPerformanceMode, TerminalRenderer } from '$types/workbench';
+	import type { TerminalRenderer } from '$types/workbench';
 	import SettingsSection from './SettingsSection.svelte';
 	import SettingsSelect from './SettingsSelect.svelte';
 	import SettingsToggle from './SettingsToggle.svelte';
@@ -23,14 +23,10 @@
 		{ value: 'xterm', label: 'xterm.js (Web)' },
 		{ value: 'native', label: 'Native (SwiftTerm)' }
 	];
-	const perfModeOptions = [
-		{ value: 'auto', label: 'Background panes only' },
-		{ value: 'always', label: 'All panes' }
-	];
 </script>
 
-<SettingsSection title="Rendering">
-	{#if nativeAvailable}
+{#if nativeAvailable}
+	<SettingsSection title="Rendering">
 		<SettingsSelect
 			label="Renderer"
 			description="Native uses macOS SwiftTerm and has no split panes. Applies to new workspaces."
@@ -38,16 +34,8 @@
 			value={store.terminalRenderer}
 			onValueChange={(v) => store.set('terminalRenderer', v as TerminalRenderer)}
 		/>
-	{/if}
-
-	<SettingsSelect
-		label="Throughput mode"
-		description="Trades latency for throughput. Hidden panes always use it."
-		options={perfModeOptions}
-		value={store.terminalPerformanceMode}
-		onValueChange={(v) => store.set('terminalPerformanceMode', v as TerminalPerformanceMode)}
-	/>
-</SettingsSection>
+	</SettingsSection>
+{/if}
 
 <SettingsSection title="Diagnostics">
 	<SettingsToggle

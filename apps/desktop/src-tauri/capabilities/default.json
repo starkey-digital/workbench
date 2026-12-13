@@ -13,6 +13,7 @@
 		"store:allow-set",
 		"store:allow-save",
 		"store:allow-load",
+		"clipboard-manager:allow-write-text",
 		"core:window:allow-request-user-attention",
 		"core:window:allow-set-badge-count",
 		"core:window:allow-set-focus",

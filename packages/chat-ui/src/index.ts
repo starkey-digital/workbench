@@ -19,6 +19,7 @@ export {
 	type Theme,
 	type ThemeChoice
 } from './theme-prefs.svelte.ts';
+export { TERMINAL_OPTIONS } from './terminal-options.ts';
 export { agentClient, type AgentApi, type AgentClient } from './agent-api.ts';
 export { useAccountPlanUsage } from './plan-usage.svelte.ts';
 export { setChatPlatform, type ChatPlatform } from './platform.ts';

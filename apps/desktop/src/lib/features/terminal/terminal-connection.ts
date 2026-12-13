@@ -45,9 +45,15 @@ export class TerminalConnection {
 	readonly terminalId: string;
 
 	private ws: WebSocket | null = null;
-	private readonly onData: (data: TerminalDataPayload) => void;
+	private readonly onData: (data: TerminalDataPayload, replay: boolean) => void;
 	private readonly onExit: (info: TerminalExitInfo) => void;
 	private readonly onReset?: () => void;
+
+	/**
+	 * The server marks its replays (`{"t":"replay"}`, sent on every attach): only
+	 * then can history be told from live output. Older servers never send it.
+	 */
+	marksReplays = false;
 
 	/** True once we intentionally detached — suppresses the onclose exit. */
 	private disposed = false;
@@ -59,14 +65,15 @@ export class TerminalConnection {
 	private exitDelivered = false;
 
 	/**
-	 * @param onData  Called with raw PTY output bytes as they arrive.
+	 * @param onData  Called with raw PTY output bytes as they arrive; `replay` marks
+	 *                history the server flagged with `{"t":"replay"}`.
 	 * @param onExit  Called exactly once when the session ends or is taken over.
 	 * @param onReset Called before scrollback replay, so it isn't printed twice.
 	 * @param server  The server the terminal runs on.
 	 */
 	constructor(
 		terminalId: string,
-		onData: (data: TerminalDataPayload) => void,
+		onData: (data: TerminalDataPayload, replay: boolean) => void,
 		onExit: (info: TerminalExitInfo) => void,
 		onReset?: () => void,
 		private readonly server: () => Promise<ServerAddress> = loopbackServer
@@ -104,6 +111,8 @@ export class TerminalConnection {
 		// The first binary frame is scrollback replay — reset xterm before it so
 		// re-attached history isn't duplicated into the still-mounted terminal.
 		let firstFrame = true;
+		let replayNext = false;
+		this.marksReplays = false;
 
 		const ws = new WebSocket(wsUrl);
 		ws.binaryType = 'arraybuffer';
@@ -124,15 +133,20 @@ export class TerminalConnection {
 
 			ws.onmessage = (event: MessageEvent) => {
 				if (event.data instanceof ArrayBuffer) {
+					const replay = replayNext;
+					replayNext = false;
 					if (firstFrame) {
 						firstFrame = false;
 						this.onReset?.();
 					}
-					this.onData(new Uint8Array(event.data));
+					this.onData(new Uint8Array(event.data), replay);
 				} else if (typeof event.data === 'string') {
 					const frame = parseTerminalControlFrame(event.data);
 					if (frame) breadcrumb('terminal.ws', frame.t);
-					if (frame?.t === 'takeover') {
+					if (frame?.t === 'replay') {
+						replayNext = true;
+						this.marksReplays = true;
+					} else if (frame?.t === 'takeover') {
 						this.deliverExit({ reason: 'taken_over' });
 					} else if (frame?.t === 'exit') {
 						this.deliverExit({ reason: 'ended', code: frame.code ?? undefined });

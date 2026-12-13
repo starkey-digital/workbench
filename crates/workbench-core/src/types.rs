@@ -339,8 +339,6 @@ pub struct WorkbenchSettings {
     pub worktree_strategy: String,
     #[serde(default)]
     pub trello_enabled: bool,
-    #[serde(default = "default_terminal_performance_mode")]
-    pub terminal_performance_mode: String,
     #[serde(default)]
     pub terminal_telemetry_enabled: bool,
     /// Opt-in: socket breadcrumbs and chat traces on error reports.
@@ -473,10 +471,6 @@ fn default_accent_color() -> String {
     "violet".to_string()
 }
 
-fn default_terminal_performance_mode() -> String {
-    "auto".to_string()
-}
-
 fn default_true() -> bool {
     true
 }
@@ -510,7 +504,6 @@ impl Default for WorkbenchSettings {
         Self {
             worktree_strategy: default_worktree_strategy(),
             trello_enabled: false,
-            terminal_performance_mode: default_terminal_performance_mode(),
             terminal_telemetry_enabled: false,
             extended_diagnostics: false,
             agent_actions: default_agent_actions(),
@@ -911,7 +904,6 @@ mod tests {
     #[test]
     fn workbench_settings_default_terminal_fields() {
         let settings = WorkbenchSettings::default();
-        assert_eq!(settings.terminal_performance_mode, "auto");
         assert!(!settings.terminal_telemetry_enabled);
     }
 
@@ -919,7 +911,6 @@ mod tests {
     fn workbench_settings_deserialize_defaults_terminal_fields_when_missing() {
         let json = r#"{"worktreeStrategy":"sibling","trelloEnabled":false,"agentActions":[]}"#;
         let settings: WorkbenchSettings = serde_json::from_str(json).unwrap();
-        assert_eq!(settings.terminal_performance_mode, "auto");
         assert!(!settings.terminal_telemetry_enabled);
         assert!(!settings.extended_diagnostics);
     }

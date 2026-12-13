@@ -439,7 +439,6 @@ export interface GitHubBranchStatus {
 
 export type WorktreeStrategy = 'sibling' | 'inside';
 export type WorktreeStartPoint = 'auto' | 'current' | 'custom';
-export type TerminalPerformanceMode = 'auto' | 'always';
 export type TerminalRenderer = 'xterm' | 'native';
 export type AccentColor = 'violet' | 'tideline' | 'ember' | 'moss' | 'iris';
 
@@ -473,7 +472,6 @@ export interface WorkbenchSettings {
 	worktreeCustomBranch: string;
 	trelloEnabled: boolean;
 	gitSidebarEnabled: boolean;
-	terminalPerformanceMode: TerminalPerformanceMode;
 	terminalTelemetryEnabled: boolean;
 	/** Opt-in: socket breadcrumbs and chat traces on error reports (desktop and its phones). */
 	extendedDiagnostics?: boolean;

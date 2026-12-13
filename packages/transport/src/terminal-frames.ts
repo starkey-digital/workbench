@@ -8,7 +8,9 @@ export type TerminalControlFrame =
 	/** The shell exited; `code` is null when the status wasn't available. */
 	| { t: 'exit'; code: number | null }
 	/** The listener this socket used stopped (server mode off / token rotated). */
-	| { t: 'revoked' };
+	| { t: 'revoked' }
+	/** The next binary frame is history: its side effects (OSC 52) must not run again. */
+	| { t: 'replay' };
 
 /** Parse a text frame into a control frame, or null for anything else. */
 export function parseTerminalControlFrame(data: string): TerminalControlFrame | null {
@@ -20,7 +22,7 @@ export function parseTerminalControlFrame(data: string): TerminalControlFrame | 
 	}
 	if (typeof msg !== 'object' || msg === null) return null;
 	const { t, code } = msg as { t?: unknown; code?: unknown };
-	if (t === 'takeover' || t === 'revoked') return { t };
+	if (t === 'takeover' || t === 'revoked' || t === 'replay') return { t };
 	if (t === 'exit') return { t, code: typeof code === 'number' ? code : null };
 	return null;
 }
