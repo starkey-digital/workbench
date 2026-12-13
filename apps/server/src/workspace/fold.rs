@@ -12,6 +12,7 @@ use workbench_core::workspace::{CodexMode, Command, Effect, PaneKind};
 
 use super::{lock, PaneRuntime, Status, WorkspaceService};
 use crate::agent::{AgentKind, AgentSummary};
+use crate::keep_awake::KeepAwake;
 use crate::terminal::TerminalMeta;
 
 /// The least time between two snapshots.
@@ -48,11 +49,13 @@ async fn publish_loop(service: WorkspaceService) {
             let _ = tokio::task::spawn_blocking(move || {
                 s.fold();
                 s.publish();
+                s.follow_work();
             })
             .await;
             next = Instant::now() + GAP;
         }
-        let ticking = service.has_panes() && service.watched();
+        // Busy decays only on a tick: keep ticking while it holds the host awake.
+        let ticking = service.has_panes() && (service.watched() || service.keeps_awake());
         tokio::select! {
             _ = service.0.dirty.notified() => pending = true,
             _ = changed(&mut terminals) => pending = false,
@@ -104,6 +107,22 @@ impl WorkspaceService {
             .workspaces
             .iter()
             .any(|w| w.tabs.iter().any(|t| !t.panes.is_empty()))
+    }
+
+    /// Hold the host awake while any pane's agent runs a turn or a task.
+    fn follow_work(&self) {
+        let Some(awake) = &self.0.awake else {
+            return;
+        };
+        let working = lock(&self.0.state)
+            .runtime
+            .values()
+            .any(|rt| rt.busy || rt.running_tasks.agents > 0 || rt.running_tasks.tasks > 0);
+        awake.set_working(working);
+    }
+
+    fn keeps_awake(&self) -> bool {
+        self.0.awake.as_ref().is_some_and(KeepAwake::held)
     }
 
     /// A client follows the snapshots (beyond the publisher's own handle).

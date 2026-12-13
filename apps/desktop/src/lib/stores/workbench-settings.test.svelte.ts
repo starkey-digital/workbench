@@ -291,7 +291,8 @@ describe('WorkbenchSettingsStore', () => {
 					settingsWindowBounds: null,
 					claudeAccounts: [],
 					activeClaudeAccount: null,
-					defaultClaudeAccountName: null
+					defaultClaudeAccountName: null,
+					keepAwakeWhileWorking: true
 				}
 			});
 		});
@@ -557,7 +558,8 @@ describe('WorkbenchSettingsStore', () => {
 					settingsWindowBounds: null,
 					claudeAccounts: [],
 					activeClaudeAccount: null,
-					defaultClaudeAccountName: null
+					defaultClaudeAccountName: null,
+					keepAwakeWhileWorking: true
 				}
 			});
 			expect(store.agentActions[0].name).toBe('Review');
