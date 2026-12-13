@@ -1,0 +1,87 @@
+<script lang="ts">
+	import { cn } from '@workbench/ui';
+	import { parseDiff, type DiffFile } from './diff-parse';
+
+	let {
+		text,
+		files: given
+	}: {
+		text: string;
+		/** Already parsed from `text`, to skip parsing it again. */
+		files?: DiffFile[];
+	} = $props();
+
+	const files = $derived(given ?? parseDiff(text));
+
+	/** Long diffs open folded, so the file list reads first. */
+	const folded = $derived(files.reduce((n, f) => n + f.lines.length, 0) > 400);
+	const STATUS = { added: 'A', deleted: 'D', renamed: 'R', modified: 'M' } as const;
+	const truncated = $derived(text.endsWith('… Diff truncated'));
+</script>
+
+{#if files.length === 0}
+	<pre
+		class="overflow-x-auto rounded-md bg-wb-bg p-3 font-mono text-[11px] leading-relaxed">{#each text.split('\n') as line, i (i)}<span
+				class={cn(line.startsWith('+') && 'text-wb-ok', line.startsWith('-') && 'text-wb-err')}
+				>{line}&#10;</span
+			>{/each}</pre>
+{:else}
+	<div class="flex flex-col gap-2">
+		{#each files as file (file.path)}
+			<details class="overflow-hidden rounded-md border border-wb-hair" open={!folded}>
+				<summary
+					class="flex cursor-pointer items-center gap-2 bg-wb-panel2 px-2.5 py-1.5 font-mono text-[11px] text-wb-ink select-none"
+				>
+					<span class="w-3 shrink-0 text-wb-ink-soft" title={file.status}
+						>{STATUS[file.status]}</span
+					>
+					<span
+						class="min-w-0 flex-1 truncate"
+						title={file.from ? `${file.from} → ${file.path}` : file.path}
+					>
+						{file.from ? `${file.from} → ` : ''}{file.path}
+					</span>
+					<span class="shrink-0 text-wb-ok tabular-nums">+{file.additions}</span>
+					<span class="shrink-0 text-wb-err tabular-nums">−{file.deletions}</span>
+				</summary>
+				{#if file.binary}
+					<p class="px-3 py-2 text-[11px] text-wb-ink-mute">Binary file</p>
+				{:else if file.lines.length === 0}
+					<p class="px-3 py-2 text-[11px] text-wb-ink-mute">No content changes</p>
+				{:else}
+					<div class="overflow-x-auto font-mono text-[11px] leading-relaxed">
+						{#each file.lines as line, i (i)}
+							<div
+								class={cn(
+									'flex min-w-max',
+									line.kind === 'add' && 'bg-wb-ok/10',
+									line.kind === 'del' && 'bg-wb-err/10',
+									(line.kind === 'hunk' || line.kind === 'note') &&
+										'bg-wb-panel2/60 text-wb-ink-soft'
+								)}
+							>
+								<span class="w-9 shrink-0 pr-1.5 text-right text-wb-ink-soft select-none"
+									>{line.old ?? ''}</span
+								>
+								<span class="w-9 shrink-0 pr-1.5 text-right text-wb-ink-soft select-none"
+									>{line.new ?? ''}</span
+								>
+								<span
+									class={cn(
+										'w-3 shrink-0 select-none',
+										line.kind === 'add' && 'text-wb-ok',
+										line.kind === 'del' && 'text-wb-err'
+									)}>{line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}</span
+								>
+								<span class="pr-3 whitespace-pre text-wb-ink">{line.text}</span>
+							</div>
+						{/each}
+					</div>
+				{/if}
+			</details>
+		{/each}
+		{#if truncated}
+			<p class="text-[11px] text-wb-ink-mute">The diff is too long to show in full.</p>
+		{/if}
+	</div>
+{/if}
