@@ -63,23 +63,30 @@ impl Activity {
     /// output is quiet (a build that prints nothing for minutes). An Enter on
     /// an empty prompt or a menu draws nothing after the echo, so opens none.
     pub(super) fn turn_open(&self) -> bool {
+        self.expire(now_ms());
         let submitted = self.submitted.load(Ordering::Relaxed);
-        let output = self.output.load(Ordering::Relaxed);
-        if submitted <= self.turn_ended.load(Ordering::Relaxed) || output <= submitted {
-            return false;
+        submitted > self.turn_ended.load(Ordering::Relaxed)
+            && self.output.load(Ordering::Relaxed) > submitted
+    }
+
+    /// A submit quiet for [`TURN_CAP_MS`] ends there, before any newer output
+    /// is stored, so a later redraw (a resize) can't revive it. It ends that
+    /// submit only: a newer one can still open a turn.
+    fn expire(&self, now: u64) {
+        let submitted = self.submitted.load(Ordering::Relaxed);
+        if submitted <= self.turn_ended.load(Ordering::Relaxed) {
+            return;
         }
-        let now = now_ms();
-        if now.saturating_sub(output) < TURN_CAP_MS {
-            return true;
+        let last = submitted.max(self.output.load(Ordering::Relaxed));
+        if now.saturating_sub(last) >= TURN_CAP_MS {
+            self.turn_ended.fetch_max(submitted, Ordering::Relaxed);
         }
-        // Expired: ended for good, so a later redraw (a resize) can't revive it.
-        self.turn_ended.store(now, Ordering::Relaxed);
-        false
     }
 
     pub(super) fn output(&self) {
         let now = now_ms();
         if now.saturating_sub(self.input.load(Ordering::Relaxed)) > ECHO_MS {
+            self.expire(now);
             self.output.store(now, Ordering::Relaxed);
         }
     }
@@ -208,9 +215,21 @@ mod tests {
         a.submitted
             .store(ago(TURN_CAP_MS + 2000), Ordering::Relaxed);
         a.output.store(ago(TURN_CAP_MS + 1000), Ordering::Relaxed);
-        assert!(!a.turn_open());
-        a.output.store(now_ms(), Ordering::Relaxed);
+        // The redraw lands before anyone asked whether the turn is open.
+        a.output();
         assert!(!a.turn_open(), "a resize's redraw is no new submit");
+        a.submitted.store(ago(1000), Ordering::Relaxed);
+        a.output.store(ago(500), Ordering::Relaxed);
+        assert!(a.turn_open(), "a newer submit still opens one");
+    }
+
+    #[test]
+    fn an_old_unanswered_enter_is_not_answered_by_a_redraw() {
+        let a = Activity::default();
+        a.submitted
+            .store(ago(TURN_CAP_MS + 1000), Ordering::Relaxed);
+        a.output();
+        assert!(!a.turn_open());
     }
 
     #[test]
