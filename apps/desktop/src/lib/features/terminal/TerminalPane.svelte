@@ -42,6 +42,7 @@
 	let terminal: Terminal | null = null;
 	let fitAddon: FitAddon | null = null;
 	let webgl: WebglRenderer | null = null;
+	let ligatures: LigaturesAddon | null = null;
 	let conn: TerminalConnection | null = null;
 	let resizeObserver: ResizeObserver | null = null;
 	let resizeRAFId: number | null = null;
@@ -410,7 +411,9 @@
 			// Ligatures before WebGL, so its texture atlas picks up their styles
 			// (VS Code recreates the WebGL renderer whenever ligatures change).
 			try {
-				terminal.loadAddon(new LigaturesAddon());
+				const addon = new LigaturesAddon();
+				terminal.loadAddon(addon);
+				ligatures = addon;
 			} catch (error) {
 				log.warn('TerminalPane', 'Ligatures addon failed to load:', error);
 			}
@@ -590,11 +593,19 @@
 		conn?.dispose();
 		// xterm parses queued output on a timer dispose() doesn't cancel; parsed after
 		// dispose, it refreshes a renderer that's gone (WORKBENCH-H). Dispose once it's parsed.
+		// Ligatures go first too: xterm disposes its addons after its renderer, and
+		// this one's dispose refreshes the terminal, running a viewport sync queued
+		// before teardown against the renderer that's gone (WORKBENCH-H).
 		const t = terminal;
 		const w = webgl;
+		const l = ligatures;
 		const release = () => {
-			w?.drop();
-			t?.dispose();
+			try {
+				l?.dispose();
+			} finally {
+				w?.drop();
+				t?.dispose();
+			}
 		};
 		try {
 			if (t) t.write('', release);

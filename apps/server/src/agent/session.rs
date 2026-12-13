@@ -998,15 +998,23 @@ impl AgentSession {
     }
 
     /// The attach snapshot and a receiver for every later frame, taken under
-    /// the driver lock so no update falls between them.
+    /// the driver lock so no update falls between them. `old`: the receiver
+    /// this one replaces, whose unread frames the client won't get. Read under
+    /// the lock, as every flush runs under it.
     /// Blocking: builds the snapshot under the driver lock.
-    pub fn subscribe(&self) -> (String, broadcast::Receiver<Arc<Frame>>) {
+    pub fn subscribe(
+        &self,
+        old: Option<broadcast::Receiver<Arc<Frame>>>,
+    ) -> (String, broadcast::Receiver<Arc<Frame>>) {
         let d = lock(&self.driver);
+        let in_flight = old.is_some_and(|old| !old.is_empty()) || self.frames.pending();
         let rx = self.frames.subscribe();
-        (self.snapshot(d.view()), rx)
+        (self.snapshot(d.view(), in_flight), rx)
     }
 
-    fn snapshot(&self, t: &dyn ChatView) -> String {
+    /// `in_flight`: the client hasn't been sent every change the snapshot
+    /// holds, so its view may differ from it without having drifted.
+    fn snapshot(&self, t: &dyn ChatView, in_flight: bool) -> String {
         let items = t.items();
         let start = items.len().saturating_sub(SNAPSHOT_ITEMS);
         let exited = self.has_exited();
@@ -1023,6 +1031,7 @@ impl AgentSession {
             "claudeAccountId": self.claude_account_id(),
             // Answers `{"t":"resync"}` with a fresh snapshot on the same socket.
             "resync": true,
+            "inFlight": in_flight,
         })
         .to_string()
     }
@@ -1187,7 +1196,7 @@ impl AgentSession {
 
     /// Every client gets the whole state again. Under the driver lock.
     fn broadcast_snapshot(&self, t: &dyn ChatView) {
-        self.frames.snapshot(self.snapshot(t));
+        self.frames.snapshot(self.snapshot(t, false));
     }
 
     fn touch(&self, t: &dyn ChatView) {

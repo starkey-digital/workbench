@@ -88,7 +88,9 @@ fn init_logger() {
             return LogFilter::Ignore;
         }
         match metadata.level() {
-            log::Level::Error => LogFilter::Event,
+            // A failed update check is GitHub or the network, and the check
+            // returns it to a caller that shows it (WORKBENCH-R).
+            log::Level::Error if !target.starts_with("tauri_plugin_updater") => LogFilter::Event,
             _ => LogFilter::Breadcrumb,
         }
     });
