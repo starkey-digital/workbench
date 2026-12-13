@@ -971,12 +971,16 @@ impl AgentSession {
     }
 
     /// The attach snapshot and a receiver for every later frame, taken under
-    /// the driver lock so no update falls between them. `behind`: frames the
-    /// client hadn't read yet are dropped for it.
+    /// the driver lock so no update falls between them. `old`: the receiver
+    /// this one replaces, whose unread frames the client won't get. Read under
+    /// the lock, as every flush runs under it.
     /// Blocking: builds the snapshot under the driver lock.
-    pub fn subscribe(&self, behind: bool) -> (String, broadcast::Receiver<Arc<Frame>>) {
+    pub fn subscribe(
+        &self,
+        old: Option<broadcast::Receiver<Arc<Frame>>>,
+    ) -> (String, broadcast::Receiver<Arc<Frame>>) {
         let d = lock(&self.driver);
-        let in_flight = behind || self.frames.pending();
+        let in_flight = old.is_some_and(|old| !old.is_empty()) || self.frames.pending();
         let rx = self.frames.subscribe();
         (self.snapshot(d.view(), in_flight), rx)
     }

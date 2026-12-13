@@ -600,9 +600,12 @@
 		const w = webgl;
 		const l = ligatures;
 		const release = () => {
-			l?.dispose();
-			w?.drop();
-			t?.dispose();
+			try {
+				l?.dispose();
+			} finally {
+				w?.drop();
+				t?.dispose();
+			}
 		};
 		try {
 			if (t) t.write('', release);

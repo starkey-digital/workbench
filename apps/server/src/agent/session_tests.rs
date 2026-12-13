@@ -53,7 +53,7 @@ fn a_long_streamed_reply_is_sent_in_coalesced_frames_with_meta_only_on_change() 
     const DELTAS: usize = 1000;
     const CHUNK: &str = "streamed words, ";
     let session = terminal_session();
-    let (_snapshot, mut rx) = session.subscribe(false);
+    let (_snapshot, mut rx) = session.subscribe(None);
     let noop = |_: &str, _: bool| true;
 
     session.apply_line(
@@ -123,7 +123,7 @@ fn a_long_streamed_reply_is_sent_in_coalesced_frames_with_meta_only_on_change() 
 #[test]
 fn pending_changes_go_out_before_a_later_frame() {
     let session = terminal_session();
-    let (_snapshot, mut rx) = session.subscribe(false);
+    let (_snapshot, mut rx) = session.subscribe(None);
     session.apply_line(
         &stream_event(json!({"type":"message_start","message":{"id":"m1"}})),
         |_, _| true,
@@ -145,7 +145,7 @@ fn kinds(rx: &mut broadcast::Receiver<Arc<Frame>>) -> Vec<String> {
 #[test]
 fn a_failure_is_the_last_thing_clients_read_before_the_end() {
     let session = terminal_session();
-    let (_snapshot, mut rx) = session.subscribe(false);
+    let (_snapshot, mut rx) = session.subscribe(None);
     session.apply_line(
         &stream_event(json!({"type":"message_start","message":{"id":"m1"}})),
         |_, _| true,
@@ -159,7 +159,7 @@ fn a_failure_is_the_last_thing_clients_read_before_the_end() {
 #[test]
 fn only_the_end_frame_ends_the_stream() {
     let session = terminal_session();
-    let (_snapshot, mut rx) = session.subscribe(false);
+    let (_snapshot, mut rx) = session.subscribe(None);
     // A frame quoting `"t":"exit"` (a tool's input, say) is no end.
     session
         .frames
@@ -224,16 +224,12 @@ fn a_new_claude_process_ends_the_old_ones_turn() {
 #[test]
 fn a_snapshot_says_when_changes_are_still_in_flight() {
     let session = terminal_session();
-    let in_flight = |behind| {
-        let (snapshot, _rx) = session.subscribe(behind);
-        serde_json::from_str::<Value>(&snapshot).unwrap()["inFlight"].clone()
-    };
-    assert_eq!(in_flight(false), json!(false));
-    assert_eq!(
-        in_flight(true),
-        json!(true),
-        "frames dropped from its backlog"
-    );
+    let in_flight =
+        |snapshot: &str| serde_json::from_str::<Value>(snapshot).unwrap()["inFlight"].clone();
+    let (snapshot, rx) = session.subscribe(None);
+    assert_eq!(in_flight(&snapshot), json!(false));
+    let (snapshot, rx) = session.subscribe(Some(rx));
+    assert_eq!(in_flight(&snapshot), json!(false), "nothing unread");
 
     session.apply_line(
         &stream_event(
@@ -241,10 +237,15 @@ fn a_snapshot_says_when_changes_are_still_in_flight() {
         ),
         |_: &str, _: bool| true,
     );
-    // The flusher sends it FLUSH_EVERY after the change.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while rx.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "no update frame");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (snapshot, _rx) = session.subscribe(Some(rx));
     assert_eq!(
-        in_flight(false),
+        in_flight(&snapshot),
         json!(true),
-        "a change waiting for its frame"
+        "a frame the client never read"
     );
 }
