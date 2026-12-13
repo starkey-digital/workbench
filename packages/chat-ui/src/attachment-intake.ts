@@ -79,6 +79,20 @@ export function addAttachments(
 	};
 }
 
+/** A paste this big goes in as a text file, not into the message. */
+export const LARGE_PASTE_BYTES = 32 * 1024;
+
+/**
+ * Pasted text big enough to bloat the message, as a text attachment; `null`
+ * pastes inline (smaller, or over the text-file limit an attachment can't take).
+ */
+export function pastedTextFile(text: string): ChatFile | null {
+	const bytes = new TextEncoder().encode(text).length;
+	if (bytes < LARGE_PASTE_BYTES || bytes > MAX_TEXT_BYTES) return null;
+	const lines = text.split('\n').length;
+	return { mediaType: 'text/plain', data: text, name: `Pasted text (${lines} lines).txt` };
+}
+
 async function bytesOf(file: File): Promise<Uint8Array> {
 	return new Uint8Array(await file.arrayBuffer());
 }

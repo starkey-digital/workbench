@@ -24,7 +24,15 @@
 		slashQuery
 	} from './chat-format';
 	import ChatMenu from './ChatMenu.svelte';
-	import { addAttachments, fileToAttachment, filesIn, previewUrl } from './attachment-intake';
+	import {
+		addAttachments,
+		fileToAttachment,
+		filesIn,
+		MAX_FILES,
+		pastedTextFile,
+		previewUrl
+	} from './attachment-intake';
+	import { promptStash, stashLabel, type StashedPrompt } from './prompt-stash.svelte';
 	import { insertMention, matchFiles, mentionQuery } from './file-mentions';
 	import { getChatPlatform } from './platform';
 	import { Dictation, insertDictation } from './dictation.svelte';
@@ -91,11 +99,16 @@
 	const platform = getChatPlatform();
 	const enterSends = platform.enterSends ?? true;
 	/** Either works; the hint names the platform's own. */
-	const sendNowKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘↩' : 'Ctrl+Enter';
+	const apple = /Mac|iPhone|iPad/.test(navigator.userAgent);
+	const sendNowKey = apple ? '⌘↩' : 'Ctrl+Enter';
+	const stashKey = apple ? '⌘S' : 'Ctrl+S';
+	const pasteInlineKey = apple ? '⌘⇧V' : 'Ctrl+Shift+V';
 	const dictation = platform.dictate ? new Dictation(platform.dictate) : null;
 	onDestroy(() => dictation?.dispose());
 
 	let attachError = $state('');
+	/** A passing word on what the last shortcut did; cleared by typing. */
+	let note = $state('');
 	/** A file is being dragged over this composer. */
 	let dropping = $state(false);
 	let picker: HTMLInputElement | null = null;
@@ -119,7 +132,22 @@
 	const mention = $derived(loadFiles && !menuOpen ? mentionQuery(draft, caret) : null);
 	const fileMatches = $derived(mention ? matchFiles(paths, mention.query) : []);
 	const filesOpen = $derived(fileMatches.length > 0 && dismissedAt !== menuKey && !disabledReason);
-	const options = $derived(menuOpen ? matches.length : filesOpen ? fileMatches.length : 0);
+	const hasDraft = $derived(draft.trim().length > 0 || images.length > 0 || files.length > 0);
+	const stash = promptStash();
+	/** The stash's list, asked for with the stash key on an empty composer. */
+	let stashAsked = $state(false);
+	const stashOpen = $derived(
+		stashAsked && !menuOpen && !filesOpen && !hasDraft && stash.entries.length > 0
+	);
+	const options = $derived(
+		menuOpen
+			? matches.length
+			: filesOpen
+				? fileMatches.length
+				: stashOpen
+					? stash.entries.length
+					: 0
+	);
 	const active = $derived(Math.min(menuIndex, options - 1));
 
 	/** Track the caret and fetch the file list (cached by the chat) once `@` is typed. */
@@ -176,7 +204,6 @@
 	}
 
 	let sending = $state(false);
-	const hasDraft = $derived(draft.trim().length > 0 || images.length > 0 || files.length > 0);
 	const canSend = $derived(!sending && !disabledReason && hasDraft);
 
 	/** Grow with the text up to ~8 lines, then scroll. */
@@ -211,11 +238,66 @@
 		);
 	}
 
+	/** The inline-paste shortcut was pressed: the next paste goes in as typed text. */
+	let pasteInline = false;
+
 	function onPaste(event: ClipboardEvent) {
+		const inline = pasteInline;
+		pasteInline = false;
 		const pasted = filesIn(event.clipboardData?.items);
-		if (pasted.length === 0) return;
+		if (pasted.length > 0) {
+			event.preventDefault();
+			void addFiles(pasted);
+			return;
+		}
+		// No room for another file: it pastes inline as it always did.
+		if (inline || files.length >= MAX_FILES) return;
+		const big = pastedTextFile(event.clipboardData?.getData('text/plain') ?? '');
+		if (!big) return;
 		event.preventDefault();
-		void addFiles(pasted);
+		attach([{ kind: 'file', ...big }], null);
+		if (!attachError) {
+			note = `Attached as ${big.name}.${enterSends ? ` ${pasteInlineKey} pastes it inline.` : ''}`;
+		}
+	}
+
+	/** Set the draft aside, or bring one back into an empty composer. */
+	function stashOrRestore() {
+		attachError = '';
+		if (hasDraft) {
+			const error = stash.push({ text: draft, images, files });
+			if (error) {
+				attachError = error;
+				return;
+			}
+			draft = '';
+			images = [];
+			files = [];
+			note = `Stashed. ${stashKey} on an empty message brings it back.`;
+		} else if (stash.entries.length === 0) {
+			note = 'Nothing stashed.';
+		} else if (stash.entries.length === 1) {
+			void restore(0);
+		} else {
+			menuIndex = 0;
+			stashAsked = true;
+		}
+	}
+
+	/** Only into an empty composer: it never replaces what's there. */
+	async function restore(index: number) {
+		stashAsked = false;
+		if (hasDraft) return;
+		const prompt = stash.take(index);
+		if (!prompt) return;
+		images = prompt.images;
+		files = prompt.files;
+		note = '';
+		await place({ text: prompt.text, caret: prompt.text.length });
+	}
+
+	function stashedAt(prompt: StashedPrompt): string {
+		return new Date(prompt.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
 	}
 
 	/** OS file drops the host reports (desktop); a phone pastes or picks instead. */
@@ -253,6 +335,15 @@
 	}
 
 	function onKeydown(event: KeyboardEvent) {
+		const mod = event.metaKey || event.ctrlKey;
+		const key = event.key.toLowerCase();
+		if (mod && !event.altKey && key === 's' && !event.shiftKey) {
+			event.preventDefault();
+			// Held down, a repeat would restore what the first press stashed.
+			if (!event.repeat) stashOrRestore();
+			return;
+		}
+		if (mod && event.shiftKey && key === 'v') pasteInline = true;
 		if (options > 0) {
 			const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
 			if (step) {
@@ -264,13 +355,15 @@
 			if ((enter && !(menuOpen && midLine)) || event.key === 'Tab') {
 				event.preventDefault();
 				if (menuOpen) void pick(matches[active], event.key === 'Enter' && enterSends);
-				else void pickFile(fileMatches[active]);
+				else if (filesOpen) void pickFile(fileMatches[active]);
+				else void restore(active);
 				return;
 			}
 			if (event.key === 'Escape') {
 				event.preventDefault();
 				event.stopPropagation(); // Esc here closes the menu, not the turn
 				dismissedAt = menuKey;
+				stashAsked = false;
 				return;
 			}
 		}
@@ -326,6 +419,21 @@
 				<span class="min-w-0 truncate font-mono text-[11px] text-wb-ink-soft">
 					{path.slice(0, cut + 1)}
 				</span>
+			{/snippet}
+		</ChatMenu>
+	{:else if stashOpen}
+		<ChatMenu
+			id="{id}-menu"
+			label="Stashed prompts"
+			items={stash.entries}
+			key={(prompt) => String(prompt.at)}
+			{active}
+			onPick={(prompt) => void restore(stash.entries.indexOf(prompt))}
+			onHover={(i) => (menuIndex = i)}
+		>
+			{#snippet row(prompt)}
+				<span class="min-w-0 flex-1 truncate text-wb-ink">{stashLabel(prompt)}</span>
+				<span class="shrink-0 text-[11px] text-wb-ink-soft">{stashedAt(prompt)}</span>
 			{/snippet}
 		</ChatMenu>
 	{/if}
@@ -388,8 +496,10 @@
 		onpaste={onPaste}
 		oninput={(e) => {
 			menuIndex = 0;
+			note = '';
 			onCaret(e.currentTarget);
 		}}
+		onblur={() => (stashAsked = false)}
 		onkeyup={(e) => onCaret(e.currentTarget)}
 		onclick={(e) => onCaret(e.currentTarget)}
 		role="combobox"
@@ -405,6 +515,8 @@
 	></textarea>
 	{#if attachError}
 		<p class="px-3.5 pb-1 text-[11px] text-wb-err" role="alert">{attachError}</p>
+	{:else if note}
+		<p class="px-3.5 pb-1 text-[11px] text-wb-ink-mute" role="status">{note}</p>
 	{/if}
 	{#if dictation?.error}
 		<p class="px-3.5 pb-1 text-[11px] text-wb-err" role="alert">{dictation.error}</p>
