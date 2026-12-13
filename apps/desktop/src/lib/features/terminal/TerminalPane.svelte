@@ -434,9 +434,16 @@
 			});
 
 			terminal.onData((data: string) => {
-				// Only size reports (`CSI 4|6|8 ; … t`): other replies may answer a query
-				// the program sent before this pane attached and still waits on.
-				if (replaying && data.startsWith('\x1b[') && WINDOW_REPORT.test(data.slice(2))) return;
+				// Size reports (`CSI 4|6|8 ; … t`) answering replayed history, or from a
+				// server that doesn't mark replays (can't tell history from live), are
+				// dropped. Other replies go out: they may answer a query the program sent
+				// before this pane attached and still waits on.
+				if (
+					(replaying || !conn?.marksReplays) &&
+					data.startsWith('\x1b[') &&
+					WINDOW_REPORT.test(data.slice(2))
+				)
+					return;
 				const now = performance.now();
 				// WKWebView occasionally re-emits a just-typed run as one printable
 				// blob (xterm textarea/composition quirk). Drop the duplicate so the
