@@ -6,10 +6,7 @@ export const terminalOptions: ITerminalOptions = {
 	allowTransparency: false,
 	convertEol: false,
 	lineHeight: 1.0,
-	scrollback: 5000,
-	// Desktop only: TerminalPane drops xterm's replies while history replays, so an
-	// old size query can't answer into the live program; mobile doesn't yet.
-	windowOptions: { getWinSizePixels: true, getCellSizePixels: true, getWinSizeChars: true }
+	scrollback: 5000
 };
 
 export function searchDecorations(theme: Theme) {

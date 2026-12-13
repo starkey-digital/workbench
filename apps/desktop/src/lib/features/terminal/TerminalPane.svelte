@@ -83,11 +83,7 @@
 	let inputLatencyTotalMsSinceLog = 0;
 	let pendingInputAtMs: number | null = null;
 
-	/**
-	 * While xterm parses replayed history: its OSC 52 copies are old and must not
-	 * overwrite the clipboard, and its answers to old queries (size, cursor
-	 * position) must not reach the live program as input.
-	 */
+	/** While xterm parses replayed history: its OSC 52 copies are old, and must not overwrite the clipboard. */
 	let replaying = false;
 
 	let removeCopyListener: (() => void) | null = null;
@@ -304,7 +300,10 @@
 					writeText: (selection, text) => {
 						// tmux's copy mode sends an empty selection, meaning the clipboard.
 						const sel: string = selection;
-						if (replaying || !text || (sel !== '' && !sel.includes('c'))) return;
+						// Only from a server that marks replays: from an older one, history
+						// would set the clipboard back to an old copy.
+						if (!conn?.marksReplays || replaying || !text || (sel !== '' && !sel.includes('c')))
+							return;
 						// Returned, so xterm waits and back-to-back copies land in order.
 						return writeText(text).catch((error) =>
 							log.warn('TerminalPane', 'OSC 52 copy failed', error)
@@ -431,7 +430,6 @@
 			});
 
 			terminal.onData((data: string) => {
-				if (replaying) return;
 				const now = performance.now();
 				// WKWebView occasionally re-emits a just-typed run as one printable
 				// blob (xterm textarea/composition quirk). Drop the duplicate so the

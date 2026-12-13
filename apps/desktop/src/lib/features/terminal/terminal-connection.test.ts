@@ -286,13 +286,15 @@ describe('TerminalConnection', () => {
 			expect(onData.mock.calls.map((call) => call[1])).toEqual([true, false, true, false]);
 		});
 
-		it('treats an unmarked first frame as history (servers before the marker)', async () => {
-			const { ws, onData } = await connectAndOpen();
+		it('knows whether the server marks its replays', async () => {
+			const { conn, ws, onData } = await connectAndOpen();
 
 			ws.recvBinary(new Uint8Array([1]));
-			ws.recvBinary(new Uint8Array([2]));
+			expect(conn.marksReplays).toBe(false);
+			expect(onData.mock.calls[0][1]).toBe(false);
 
-			expect(onData.mock.calls.map((call) => call[1])).toEqual([true, false]);
+			ws.recvText({ t: 'replay' });
+			expect(conn.marksReplays).toBe(true);
 		});
 	});
 

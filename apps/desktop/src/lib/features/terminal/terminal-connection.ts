@@ -49,6 +49,12 @@ export class TerminalConnection {
 	private readonly onExit: (info: TerminalExitInfo) => void;
 	private readonly onReset?: () => void;
 
+	/**
+	 * The server marks its replays (`{"t":"replay"}`, sent on every attach): only
+	 * then can history be told from live output. Older servers never send it.
+	 */
+	marksReplays = false;
+
 	/** True once we intentionally detached — suppresses the onclose exit. */
 	private disposed = false;
 	/**
@@ -106,8 +112,7 @@ export class TerminalConnection {
 		// re-attached history isn't duplicated into the still-mounted terminal.
 		let firstFrame = true;
 		let replayNext = false;
-		/** The server marks its replays: no need to guess that the first frame is one. */
-		let marked = false;
+		this.marksReplays = false;
 
 		const ws = new WebSocket(wsUrl);
 		ws.binaryType = 'arraybuffer';
@@ -128,8 +133,7 @@ export class TerminalConnection {
 
 			ws.onmessage = (event: MessageEvent) => {
 				if (event.data instanceof ArrayBuffer) {
-					// Servers before the marker sent their attach replay bare, as the first frame.
-					const replay = replayNext || (firstFrame && !marked);
+					const replay = replayNext;
 					replayNext = false;
 					if (firstFrame) {
 						firstFrame = false;
@@ -141,7 +145,7 @@ export class TerminalConnection {
 					if (frame) breadcrumb('terminal.ws', frame.t);
 					if (frame?.t === 'replay') {
 						replayNext = true;
-						marked = true;
+						this.marksReplays = true;
 					} else if (frame?.t === 'takeover') {
 						this.deliverExit({ reason: 'taken_over' });
 					} else if (frame?.t === 'exit') {
