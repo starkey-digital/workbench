@@ -32,7 +32,6 @@
 		"@workbench/theme": "workspace:*",
 		"@workbench/transport": "workspace:*",
 		"@workbench/ui": "workspace:*",
-		"@xterm/addon-clipboard": "^0.2.0",
 		"@xterm/addon-fit": "catalog:",
 		"@xterm/addon-ligatures": "^0.10.0",
 		"@xterm/addon-search": "^0.16.0",

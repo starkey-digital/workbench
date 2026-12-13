@@ -8,7 +8,6 @@
 	import { LigaturesAddon } from '@xterm/addon-ligatures';
 	import { SearchAddon } from '@xterm/addon-search';
 	import { Unicode11Addon } from '@xterm/addon-unicode11';
-	import { ClipboardAddon } from '@xterm/addon-clipboard';
 	import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 	import { openUrl } from '$lib/utils/open-url';
 	import '@xterm/xterm/css/xterm.css';
@@ -17,6 +16,7 @@
 	import TerminalSearch from './TerminalSearch.svelte';
 	import { registerShellIntegration, type ShellIntegrationState } from './shell-integration';
 	import { TerminalInputDedup } from './input-dedup';
+	import { parseOsc52Copy } from './osc52';
 	import { installTextareaResidueGuard } from './textarea-residue';
 	import { isLayoutDisabled } from './layout-guard';
 	import { WebglRenderer } from './webgl-atlas';
@@ -73,6 +73,8 @@
 	let pendingCols = 0;
 
 	const PERF_LOG_INTERVAL_MS = 10000;
+	/** xterm's window size reports, after their `ESC [`. */
+	const WINDOW_REPORT = /^[468];\d+;\d+t$/;
 
 	let outputEventsSinceLog = 0;
 	let outputBytesSinceLog = 0;
@@ -83,7 +85,11 @@
 	let inputLatencyTotalMsSinceLog = 0;
 	let pendingInputAtMs: number | null = null;
 
-	/** While xterm parses replayed history: its OSC 52 copies are old, and must not overwrite the clipboard. */
+	/**
+	 * While xterm parses replayed history: its OSC 52 copies are old and must not
+	 * overwrite the clipboard, and its answers to old size queries must not reach
+	 * the live program as input.
+	 */
 	let replaying = false;
 
 	let removeCopyListener: (() => void) | null = null;
@@ -292,25 +298,23 @@
 			terminal.loadAddon(new Unicode11Addon());
 			terminal.unicode.activeVersion = '11';
 			// OSC 52 copy (nvim, tmux, ssh) through the native clipboard: the webview's
-			// needs a user gesture, and these writes arrive from the socket. Write-only,
-			// so terminal output can never read the clipboard back, and never clears it.
-			terminal.loadAddon(
-				new ClipboardAddon(undefined, {
-					readText: () => '',
-					writeText: (selection, text) => {
-						// tmux's copy mode sends an empty selection, meaning the clipboard.
-						const sel: string = selection;
-						// Only from a server that marks replays: from an older one, history
-						// would set the clipboard back to an old copy.
-						if (!conn?.marksReplays || replaying || !text || (sel !== '' && !sel.includes('c')))
-							return;
-						// Returned, so xterm waits and back-to-back copies land in order.
-						return writeText(text).catch((error) =>
-							log.warn('TerminalPane', 'OSC 52 copy failed', error)
-						);
+			// needs a user gesture, and these writes arrive from the socket. Write-only:
+			// a read request is swallowed unanswered.
+			terminal.parser.registerOscHandler(52, (data) => {
+				const text = parseOsc52Copy(data);
+				// Only from a server that marks replays: from an older one, history would
+				// set the clipboard back to an old copy.
+				if (text === null || replaying || !conn?.marksReplays) return true;
+				// A promise, so xterm waits and back-to-back copies land in order.
+				return writeText(text).then(
+					() => true,
+					(error) => {
+						log.warn('TerminalPane', 'OSC 52 copy failed', error);
+						return true;
 					}
-				})
-			);
+				);
+			});
+
 			// Intercept a key event: tell xterm.js to skip its own handling AND
 			// prevent the browser from firing the follow-up keypress/input event
 			// on xterm's hidden textarea (which would otherwise re-emit the key
@@ -430,6 +434,9 @@
 			});
 
 			terminal.onData((data: string) => {
+				// Only size reports (`CSI 4|6|8 ; … t`): other replies may answer a query
+				// the program sent before this pane attached and still waits on.
+				if (replaying && data.startsWith('\x1b[') && WINDOW_REPORT.test(data.slice(2))) return;
 				const now = performance.now();
 				// WKWebView occasionally re-emits a just-typed run as one printable
 				// blob (xterm textarea/composition quirk). Drop the duplicate so the

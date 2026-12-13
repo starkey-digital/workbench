@@ -6,7 +6,10 @@ export const terminalOptions: ITerminalOptions = {
 	allowTransparency: false,
 	convertEol: false,
 	lineHeight: 1.0,
-	scrollback: 5000
+	scrollback: 5000,
+	// Pixel/cell size reports (image viewers). TerminalPane drops those answering
+	// replayed history; mobile doesn't, so it keeps them off.
+	windowOptions: { getWinSizePixels: true, getCellSizePixels: true, getWinSizeChars: true }
 };
 
 export function searchDecorations(theme: Theme) {
