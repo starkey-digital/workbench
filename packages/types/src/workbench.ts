@@ -500,6 +500,8 @@ export interface WorkbenchSettings {
 	activeClaudeAccount?: string | null;
 	/** What the default `~/.claude` account is called; absent/null shows "Default". */
 	defaultClaudeAccountName?: string | null;
+	/** Block idle sleep while an agent works; absent means on. */
+	keepAwakeWhileWorking?: boolean;
 }
 
 export interface ClaudeAccount {

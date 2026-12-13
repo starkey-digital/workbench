@@ -79,6 +79,7 @@ export class WorkbenchSettingsStore {
 	claudeAccounts: ClaudeAccount[] = $state([]);
 	activeClaudeAccount: string | null = $state(null);
 	defaultClaudeAccountName: string | null = $state(null);
+	keepAwakeWhileWorking = $state(true);
 	loaded = $state(false);
 	saving = $state(false);
 	dirty = $state(false);
@@ -149,6 +150,7 @@ export class WorkbenchSettingsStore {
 		this.claudeAccounts = Array.isArray(settings.claudeAccounts) ? settings.claudeAccounts : [];
 		this.activeClaudeAccount = settings.activeClaudeAccount ?? null;
 		this.defaultClaudeAccountName = settings.defaultClaudeAccountName ?? null;
+		this.keepAwakeWhileWorking = settings.keepAwakeWhileWorking ?? true;
 		this.loaded = true;
 		this.dirty = false;
 
@@ -331,7 +333,8 @@ export class WorkbenchSettingsStore {
 			settingsWindowBounds: this.settingsWindowBounds,
 			claudeAccounts: this.claudeAccounts,
 			activeClaudeAccount: this.activeClaudeAccount,
-			defaultClaudeAccountName: this.defaultClaudeAccountName
+			defaultClaudeAccountName: this.defaultClaudeAccountName,
+			keepAwakeWhileWorking: this.keepAwakeWhileWorking
 		};
 	}
 

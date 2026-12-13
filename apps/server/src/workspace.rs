@@ -20,6 +20,7 @@ use workbench_core::workspace::persist::{self, LocalState, WorkspacesFile};
 use workbench_core::workspace::{ops, Command, Effect, Model, PaneKind};
 
 use crate::agent::AgentManager;
+use crate::keep_awake::KeepAwake;
 use crate::terminal::TerminalManager;
 
 mod exec;
@@ -71,6 +72,9 @@ pub struct PaneRuntime {
     /// Bumped by every spawn (start, restart, mode switch), so a client knows
     /// to re-attach even when it never saw the pane stop.
     pub generation: u64,
+    /// A Codex TUI's turn is open: Enter typed since its last `notify`.
+    #[serde(skip)]
+    turn_open: bool,
     /// Its session ran (a Claude chat attached): gone again is an exit.
     #[serde(skip)]
     ran: bool,
@@ -131,6 +135,9 @@ struct Inner {
     /// while it is applied: a retry waits for its first try, nothing else does.
     requests: Mutex<VecDeque<(String, Instant, RequestSlot)>>,
     saving: Mutex<Saving>,
+    /// Blocks idle sleep while an agent works; the app's service only, so
+    /// tests never hold the machine awake.
+    awake: Option<KeepAwake>,
 }
 
 /// One `requestId`'s answer: `None` until applied, and again if that failed.
@@ -178,6 +185,7 @@ impl WorkspaceService {
             lock: OnceLock::new(),
             requests: Mutex::new(VecDeque::new()),
             saving: Mutex::default(),
+            awake: persistent.then(KeepAwake::system),
         }))
     }
 
