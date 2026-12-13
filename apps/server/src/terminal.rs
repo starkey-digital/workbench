@@ -187,6 +187,13 @@ impl TerminalManager {
             .collect()
     }
 
+    /// Its TUI was launched with a prompt: a turn starts as Enter would.
+    pub fn submitted(&self, id: &str) {
+        if let Some(session) = self.get(id) {
+            session.activity.submit();
+        }
+    }
+
     /// The pane's TUI ended a turn (Codex's `notify`).
     pub fn turn_ended(&self, pane_id: &str) {
         for s in lock(&self.inner).values() {
@@ -620,9 +627,10 @@ fn create(
     let claude_config_dir =
         workbench_core::claude_accounts::config_dir(settings, body.claude_account_id.as_deref())?;
     // A released Workbench runs Claude only with the plugin it was released with.
-    let checked = body.plugin_checked.as_ref().is_some_and(|c| {
-        c.config_dir == claude_config_dir && c.cwd == cwd
-    });
+    let checked = body
+        .plugin_checked
+        .as_ref()
+        .is_some_and(|c| c.config_dir == claude_config_dir && c.cwd == cwd);
     if body.claude_session.is_some() && !checked {
         workbench_core::claude_plugin::ensure_for_launch(
             claude_config_dir.as_deref(),
@@ -642,6 +650,10 @@ fn create(
             .take()
             .filter(|id| workbench_core::codex_launch::thread_exists(id));
     }
+    let starts_turn = body
+        .codex_session
+        .as_ref()
+        .is_some_and(workbench_core::codex_launch::starts_turn);
     let command = match body.codex_session.take() {
         Some(codex) => Some(workbench_core::codex_launch::terminal_command(
             &codex,
@@ -720,6 +732,9 @@ fn create(
         &mod_env,
         body.native,
     );
+    if let (Ok(meta), true) = (&created, starts_turn) {
+        terminals.submitted(&meta.id);
+    }
     match (&created, &token) {
         (Ok(meta), Some(token)) => agents.set_grant_terminal(token, &meta.id),
         (Err(_), Some(token)) => agents.revoke_grant(token),

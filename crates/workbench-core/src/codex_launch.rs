@@ -121,6 +121,14 @@ pub fn prompt_notice(session: &CodexSessionLaunch) -> Option<String> {
         .then(|| launch_prompt::dropped_notice("Codex"))
 }
 
+/// The command [`terminal_command`] builds starts a turn with a prompt.
+pub fn starts_turn(session: &CodexSessionLaunch) -> bool {
+    new_prompt(session)
+        .as_deref()
+        .and_then(launch_prompt::arg)
+        .is_some()
+}
+
 /// A resumed thread already started with its prompt.
 fn new_prompt(session: &CodexSessionLaunch) -> Option<String> {
     launch_prompt::normalize(session.prompt.as_deref().filter(|_| session.id.is_none()))

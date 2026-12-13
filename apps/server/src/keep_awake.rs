@@ -151,7 +151,8 @@ fn acquire() -> Option<Box<dyn Hold>> {
 
 /// logind's `idle` lock, which it grants any user (a service outside a login
 /// session included) and which leaves an explicit suspend alone; plus, in a
-/// GNOME session, GNOME's own, since its suspend timer doesn't ask logind.
+/// GNOME session, GNOME's `suspend` one, since its suspend timer doesn't ask
+/// logind. Never GNOME's `idle`: that would also stop the screen locking.
 #[cfg(target_os = "linux")]
 fn acquire() -> Option<Box<dyn Hold>> {
     struct Linux {
@@ -182,7 +183,7 @@ fn acquire() -> Option<Box<dyn Hold>> {
         let mut cmd = workbench_core::shell::command(bin);
         cmd.args([
             "--inhibit",
-            "suspend:idle",
+            "suspend",
             "--app-id",
             "Workbench",
             "--reason",

@@ -15,8 +15,8 @@ use super::{lock, TerminalManager, TerminalSession};
 const ECHO_MS: u64 = 300;
 /// Busy until output has been quiet this long.
 const QUIET_MS: u64 = 1500;
-/// A TUI turn left open (an Enter that started none, a lost `notify`) closes
-/// after this long with neither input nor output.
+/// A TUI turn left open (a lost `notify`) closes after this long with
+/// neither input nor output.
 const TURN_CAP_MS: u64 = 30 * 60 * 1000;
 
 /// Monotonic, so a clock stepped back (NTP, a wake) can't hold a pane busy.
@@ -45,17 +45,24 @@ impl Activity {
         }
     }
 
+    pub(super) fn submit(&self) {
+        self.submitted.store(now_ms(), Ordering::Relaxed);
+    }
+
     pub(super) fn turn_ended(&self) {
         self.turn_ended.store(now_ms(), Ordering::Relaxed);
     }
 
-    /// An Enter since the TUI last ended a turn: it may still be working, even
-    /// while its output is quiet (a build that prints nothing for minutes).
+    /// Enter (or a launch prompt) since the TUI last ended a turn, and the TUI
+    /// answered with more than its echo: it may still be working while its
+    /// output is quiet (a build that prints nothing for minutes). An Enter on
+    /// an empty prompt or a menu draws nothing after the echo, so opens none.
     pub(super) fn turn_open(&self) -> bool {
         let submitted = self.submitted.load(Ordering::Relaxed);
-        let last = submitted.max(self.output.load(Ordering::Relaxed));
+        let output = self.output.load(Ordering::Relaxed);
         submitted > self.turn_ended.load(Ordering::Relaxed)
-            && now_ms().saturating_sub(last) < TURN_CAP_MS
+            && output > submitted
+            && now_ms().saturating_sub(output) < TURN_CAP_MS
     }
 
     pub(super) fn output(&self) {
@@ -139,18 +146,37 @@ impl TerminalManager {
 mod tests {
     use super::*;
 
+    /// Output past the echo window, as a working TUI's spinner prints.
+    fn answer(a: &Activity) {
+        let back = now_ms() - 2 * ECHO_MS;
+        a.input.store(back, Ordering::Relaxed);
+        a.submitted.fetch_min(back, Ordering::Relaxed);
+        a.output();
+    }
+
     #[test]
     fn a_tui_turn_runs_from_enter_to_its_end() {
         let a = Activity::default();
         a.output();
         assert!(!a.turn_open(), "output alone starts no turn");
         a.input(b"fix it");
+        answer(&a);
         assert!(!a.turn_open(), "typing isn't sending");
         a.input(b"\r");
-        assert!(a.turn_open(), "quiet output doesn't end it");
-        a.submitted.store(now_ms() - 1, Ordering::Relaxed);
+        assert!(!a.turn_open(), "nothing past the echo yet: an empty Enter");
+        answer(&a);
+        assert!(a.turn_open());
         a.turn_ended();
         assert!(!a.turn_open());
+    }
+
+    #[test]
+    fn a_launch_prompt_opens_a_turn() {
+        let a = Activity::default();
+        a.submit();
+        a.submitted.store(now_ms() - 1, Ordering::Relaxed);
+        a.output();
+        assert!(a.turn_open());
     }
 
     #[test]
