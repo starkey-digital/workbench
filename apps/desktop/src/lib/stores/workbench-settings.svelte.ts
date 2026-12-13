@@ -10,7 +10,6 @@ import type {
 	PaneView,
 	SessionType,
 	SettingsWindowBounds,
-	TerminalPerformanceMode,
 	TerminalRenderer,
 	WorkbenchSettings,
 	WorktreeStartPoint,
@@ -53,7 +52,6 @@ export class WorkbenchSettingsStore {
 	worktreeCustomBranch = $state('');
 	trelloEnabled = $state(false);
 	gitSidebarEnabled = $state(false);
-	terminalPerformanceMode: TerminalPerformanceMode = $state('auto');
 	terminalTelemetryEnabled = $state(false);
 	extendedDiagnostics = $state(false);
 	terminalRenderer: TerminalRenderer = $state<TerminalRenderer>('xterm');
@@ -122,7 +120,6 @@ export class WorkbenchSettingsStore {
 		this.worktreeCustomBranch = settings.worktreeCustomBranch ?? '';
 		this.trelloEnabled = settings.trelloEnabled;
 		this.gitSidebarEnabled = settings.gitSidebarEnabled ?? false;
-		this.terminalPerformanceMode = settings.terminalPerformanceMode ?? 'auto';
 		this.terminalTelemetryEnabled = settings.terminalTelemetryEnabled ?? false;
 		this.extendedDiagnostics = settings.extendedDiagnostics ?? false;
 		this.terminalRenderer = settings.terminalRenderer ?? 'xterm';
@@ -314,7 +311,6 @@ export class WorkbenchSettingsStore {
 			worktreeCustomBranch: this.worktreeCustomBranch,
 			trelloEnabled: this.trelloEnabled,
 			gitSidebarEnabled: this.gitSidebarEnabled,
-			terminalPerformanceMode: this.terminalPerformanceMode,
 			terminalTelemetryEnabled: this.terminalTelemetryEnabled,
 			extendedDiagnostics: this.extendedDiagnostics,
 			terminalRenderer: this.terminalRenderer,

@@ -27,6 +27,7 @@
 		"@workbench/types": "workspace:*",
 		"@workbench/ui": "workspace:*",
 		"@xterm/addon-fit": "catalog:",
+		"@xterm/addon-unicode11": "catalog:",
 		"@xterm/xterm": "catalog:",
 		"runed": "^0.37.1",
 		"svelte": "catalog:"

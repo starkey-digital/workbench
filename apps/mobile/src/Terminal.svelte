@@ -4,10 +4,17 @@
 	import type { Attachment } from 'svelte/attachments';
 	import { Terminal } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
+	import { Unicode11Addon } from '@xterm/addon-unicode11';
 	import '@xterm/xterm/css/xterm.css';
 	import { terminalWsUrl } from '@workbench/transport';
 	import { breadcrumb } from '@workbench/telemetry';
-	import { fontPrefs, TERMINAL_PALETTES, terminalFont, themePrefs } from '@workbench/chat-ui';
+	import {
+		fontPrefs,
+		TERMINAL_OPTIONS,
+		TERMINAL_PALETTES,
+		terminalFont,
+		themePrefs
+	} from '@workbench/chat-ui';
 	import { watch } from 'runed';
 	import { untrack } from 'svelte';
 	import { touchScroll } from './touch-scroll.ts';
@@ -79,12 +86,14 @@
 
 	const mountTerminal: Attachment<HTMLDivElement> = (host) => {
 		const term = new Terminal({
-			cursorBlink: true,
+			...TERMINAL_OPTIONS,
 			// Untracked: theme changes go through the watch above, not a remount.
 			theme: untrack(() => palette)
 		});
 		const fit = new FitAddon();
 		term.loadAddon(fit);
+		term.loadAddon(new Unicode11Addon());
+		term.unicode.activeVersion = '11';
 		view = { term, fit };
 		// Open once the font has loaded: xterm measures its cells at open, and
 		// setting the same font again later wouldn't measure them anew.

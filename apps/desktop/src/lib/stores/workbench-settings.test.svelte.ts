@@ -18,7 +18,6 @@ function makeSettings(overrides: Partial<WorkbenchSettings> = {}): WorkbenchSett
 		worktreeCustomBranch: '',
 		trelloEnabled: false,
 		gitSidebarEnabled: false,
-		terminalPerformanceMode: 'auto',
 		terminalTelemetryEnabled: false,
 		extendedDiagnostics: false,
 		terminalRenderer: 'xterm',
@@ -65,7 +64,6 @@ describe('WorkbenchSettingsStore', () => {
 			mockInvoke('load_workbench_settings', () =>
 				makeSettings({
 					worktreeStrategy: 'inside',
-					terminalPerformanceMode: 'always',
 					terminalTelemetryEnabled: true,
 					extendedDiagnostics: true,
 					agentActions: actions
@@ -75,7 +73,6 @@ describe('WorkbenchSettingsStore', () => {
 			await store.load();
 
 			expect(store.worktreeStrategy).toBe('inside');
-			expect(store.terminalPerformanceMode).toBe('always');
 			expect(store.terminalTelemetryEnabled).toBe(true);
 			expect(store.extendedDiagnostics).toBe(true);
 			expect(store.agentActions).toHaveLength(1);
@@ -270,7 +267,6 @@ describe('WorkbenchSettingsStore', () => {
 					worktreeCustomBranch: '',
 					trelloEnabled: false,
 					gitSidebarEnabled: false,
-					terminalPerformanceMode: 'auto',
 					terminalTelemetryEnabled: false,
 					extendedDiagnostics: false,
 					terminalRenderer: 'xterm',
@@ -536,7 +532,6 @@ describe('WorkbenchSettingsStore', () => {
 					worktreeCustomBranch: '',
 					trelloEnabled: false,
 					gitSidebarEnabled: false,
-					terminalPerformanceMode: 'auto',
 					terminalTelemetryEnabled: false,
 					extendedDiagnostics: false,
 					terminalRenderer: 'xterm',
@@ -572,13 +567,6 @@ describe('WorkbenchSettingsStore', () => {
 			store.set('worktreeStrategy', 'inside');
 
 			expect(store.worktreeStrategy).toBe('inside');
-			expect(store.dirty).toBe(true);
-		});
-
-		it('updates terminalPerformanceMode and marks dirty', () => {
-			store.set('terminalPerformanceMode', 'always');
-
-			expect(store.terminalPerformanceMode).toBe('always');
 			expect(store.dirty).toBe(true);
 		});
 
