@@ -141,12 +141,12 @@ pub async fn agent_diff(
 ) -> ApiResult<Json<String>> {
     use workbench_core::checkpoint::{self, Scope};
     let session = find(&state, &id)?;
-    let next = match (q.scope.as_str(), &q.message_id) {
+    let later = match (q.scope.as_str(), &q.message_id) {
         ("turn", Some(message_id)) => session
-            .next_message(message_id)
+            .later_messages(message_id)
             .map_err(|e| ApiError::bad_request(e.to_string()))?,
         ("turn", None) => return Err(ApiError::bad_request("messageId is required")),
-        ("uncommitted" | "branch", _) => None,
+        ("uncommitted" | "branch", _) => Vec::new(),
         _ => {
             return Err(ApiError::bad_request(
                 "scope is turn, uncommitted or branch",
@@ -157,7 +157,7 @@ pub async fn agent_diff(
         let scope = match q.scope.as_str() {
             "turn" => Scope::Turn {
                 from: q.message_id.as_deref().unwrap_or_default(),
-                to: next.as_deref(),
+                later: &later,
             },
             "uncommitted" => Scope::Uncommitted,
             _ => Scope::Branch,
@@ -485,7 +485,8 @@ fn handle(
 /// (`workbench_core::checkpoint`), not Claude's, which a plugin can't reach.
 /// With the conversation too, they are restored only once every check of the
 /// conversation rewind has passed, just before its restart; the worktree is
-/// saved first and put back if the restore or the restart fails.
+/// saved first (outside the pruned checkpoints) and put back if the restore
+/// or the restart fails. Chat prompts are refused throughout.
 fn rewind(
     state: &AppState,
     session: &Arc<AgentSession>,
@@ -518,42 +519,54 @@ fn rewind(
         }
         return Ok(None);
     }
-    // Refused mid-turn: the files are still changing.
+    // No prompt starts a turn under the restore; refused mid-turn, since the
+    // files are still changing.
+    let _rewinding = session.begin_rewind()?;
     session.idle_meta()?;
     let preview = checkpoint::restore(&cwd, message_id, true)?;
     if !preview.can_rewind {
         anyhow::bail!(preview.error.unwrap_or_default());
     }
-    let backup = format!("rewind-{}", uuid::Uuid::new_v4());
-    let mut restored = None;
+    let mut done = None;
     let mut restore = || -> anyhow::Result<()> {
-        checkpoint::record(&cwd, &backup)?;
-        let result = checkpoint::restore(&cwd, message_id, false);
-        if result.is_err() {
-            undo(&cwd, &backup);
+        let backup = checkpoint::Backup::take(&cwd)?;
+        match checkpoint::restore(&cwd, message_id, false) {
+            Ok(restored) if restored.can_rewind => {
+                done = Some((restored, backup));
+                Ok(())
+            }
+            result => {
+                put_back(backup);
+                match result {
+                    Err(e) => Err(e),
+                    Ok(refused) => anyhow::bail!(refused.error.unwrap_or_default()),
+                }
+            }
         }
-        restored = Some(result?);
-        Ok(())
     };
     if conversation {
         let cut = state
             .agents
             .rewind_terminal(&state.terminals, session, message_id, &mut restore);
         if let Err(e) = cut {
-            if restored.is_some() {
-                undo(&cwd, &backup);
+            if let Some((_, backup)) = done.take() {
+                put_back(backup);
             }
             return Err(e);
         }
     } else {
         restore()?;
     }
+    let (restored, backup) = anyhow::Context::context(done, "the files were not restored")?;
+    if let Some(backup) = backup {
+        backup.discard();
+    }
     Ok(Some(serde_json::to_value(restored)?))
 }
 
 /// Put back the worktree a failed rewind saved before touching it.
-fn undo(cwd: &std::path::Path, backup: &str) {
-    if let Err(e) = workbench_core::checkpoint::restore(cwd, backup, false) {
+fn put_back(backup: Option<workbench_core::checkpoint::Backup>) {
+    if let Some(Err(e)) = backup.map(|b| b.put_back()) {
         tracing::error!("a failed rewind could not put the files back: {e:#}");
     }
 }

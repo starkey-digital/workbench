@@ -6,8 +6,10 @@
 //! untracked ones `.gitignore` doesn't exclude), built in a temporary index so
 //! the real index, HEAD and stash are never touched, and kept under
 //! `refs/workbench/checkpoints/<message id>`. Refs are shared by every linked
-//! worktree of a repository, so each commit names the worktree it was taken
-//! in, and a restore or a diff against the files refuses another worktree's.
+//! worktree of a repository, so each commit carries the id of the worktree it
+//! was taken in (a random one kept in that worktree's git dir, which goes
+//! with the worktree, so a new worktree at the same path gets a new one), and
+//! a restore or a diff against the files refuses another worktree's.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -19,21 +21,26 @@ use serde::Serialize;
 use crate::git::{git_bytes, git_output, git_output_env};
 
 const PREFIX: &str = "refs/workbench/checkpoints/";
+/// A rewind's copy of the worktree, kept until it succeeds; never pruned.
+const BACKUPS: &str = "refs/workbench/rewind-backups/";
+/// The file in a worktree's git dir holding its id.
+const ID_FILE: &str = "workbench-worktree-id";
 /// Checkpoints kept per repository; the oldest beyond this are dropped.
 const KEEP: usize = 500;
 /// A diff past this is cut, like a file preview.
 const DIFF_LIMIT: usize = 1024 * 1024;
 /// Paths per `checkout-index` call, well inside any OS's argument limit.
 const CHUNK: usize = 200;
-/// The commit message line naming the worktree a checkpoint was taken in.
+/// The commit message line with the id of the worktree a checkpoint was taken in.
 const WORKTREE: &str = "Workbench-Worktree: ";
 
 /// Which changes a diff shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope<'a> {
-    /// From this message's checkpoint to the next message's, or to the
-    /// worktree as it is now when `to` is `None` (the latest turn).
-    Turn { from: &'a str, to: Option<&'a str> },
+    /// From this message's checkpoint to the first of the `later` messages
+    /// that has one, or to the worktree as it is now when none come after it
+    /// (the latest turn).
+    Turn { from: &'a str, later: &'a [String] },
     /// HEAD to the worktree, untracked files included.
     Uncommitted,
     /// Where this branch left the default branch, to the worktree.
@@ -80,6 +87,51 @@ struct Repo {
 pub struct Snapshot {
     repo: Repo,
     tree: String,
+}
+
+/// A rewind's copy of the worktree, to put back if it fails.
+pub struct Backup {
+    cwd: PathBuf,
+    ref_name: String,
+}
+
+impl Backup {
+    /// Save the worktree as it is now; `None` outside a repository.
+    pub fn take(cwd: &Path) -> Result<Option<Self>> {
+        let Some(snapshot) = capture(cwd)? else {
+            return Ok(None);
+        };
+        let ref_name = format!("{BACKUPS}{}", uuid::Uuid::new_v4());
+        commit(&snapshot, &ref_name, "Workbench rewind backup")?;
+        Ok(Some(Self {
+            cwd: cwd.to_path_buf(),
+            ref_name,
+        }))
+    }
+
+    /// Put the worktree back as it was when taken, then drop the copy.
+    pub fn put_back(self) -> Result<()> {
+        let repo = repo(&self.cwd).context("not a git repository")?;
+        let restored = restore_ref(&repo, &self.ref_name, false)?;
+        if !restored.can_rewind {
+            bail!(restored.error.unwrap_or_default());
+        }
+        self.drop_copy(&repo);
+        Ok(())
+    }
+
+    /// The rewind went through: the copy isn't needed.
+    pub fn discard(self) {
+        if let Some(repo) = repo(&self.cwd) {
+            self.drop_copy(&repo);
+        }
+    }
+
+    fn drop_copy(&self, repo: &Repo) {
+        if let Err(e) = git_output(&["update-ref", "-d", &self.ref_name], &repo.top) {
+            log::warn!("could not drop a rewind backup: {e}");
+        }
+    }
 }
 
 /// The repository `cwd` is in; `None` outside one (or in a bare one).
@@ -159,12 +211,43 @@ pub fn capture(cwd: &Path) -> Result<Option<Snapshot>> {
     Ok(Some(Snapshot { repo, tree }))
 }
 
-/// A message's checkpoint and the worktree it was taken in.
+/// This worktree's id, made on first use. It lives in the worktree's own git
+/// dir, so it goes when the worktree is removed.
+fn worktree_id(repo: &Repo) -> Result<String> {
+    use std::io::Write;
+    let path = repo.git_dir.join(ID_FILE);
+    // Made at most once: a second first use reads the first one's.
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(mut file) => {
+            let id = uuid::Uuid::new_v4().to_string();
+            file.write_all(id.as_bytes())?;
+            Ok(id)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let id = fs::read_to_string(&path)?.trim().to_string();
+            if id.is_empty() {
+                bail!("the worktree's id file is empty");
+            }
+            Ok(id)
+        }
+        Err(e) => Err(e).context("could not make the worktree's id"),
+    }
+}
+
+/// A message's checkpoint and the id of the worktree it was taken in.
 fn checkpoint(repo: &Repo, id: &str) -> Option<(String, String)> {
     if !valid_id(id) {
         return None;
     }
-    let spec = format!("{}^{{commit}}", ref_name(id));
+    stamped(repo, &ref_name(id))
+}
+
+fn stamped(repo: &Repo, ref_name: &str) -> Option<(String, String)> {
+    let spec = format!("{ref_name}^{{commit}}");
     let commit = git_output(&["rev-parse", "--verify", "--quiet", &spec], &repo.top).ok()?;
     let body = git_output(&["cat-file", "commit", &commit], &repo.top).ok()?;
     let worktree = body
@@ -177,8 +260,12 @@ fn checkpoint(repo: &Repo, id: &str) -> Option<(String, String)> {
 
 /// This worktree's checkpoint for `id`: `Err` when it belongs to another.
 fn own_checkpoint(repo: &Repo, id: &str) -> Result<Option<String>> {
-    match checkpoint(repo, id) {
-        Some((commit, worktree)) if worktree == repo.top => Ok(Some(commit)),
+    own(repo, checkpoint(repo, id))
+}
+
+fn own(repo: &Repo, found: Option<(String, String)>) -> Result<Option<String>> {
+    match found {
+        Some((commit, worktree)) if worktree == worktree_id(repo)? => Ok(Some(commit)),
         Some(_) => bail!("{OTHER_WORKTREE}"),
         None => Ok(None),
     }
@@ -205,16 +292,25 @@ pub fn save(snapshot: &Snapshot, message_id: &str) -> Result<bool> {
     if checkpoint(repo, message_id).is_some() {
         return Ok(false);
     }
+    commit(
+        snapshot,
+        &ref_name(message_id),
+        &format!("Workbench checkpoint {message_id}"),
+    )?;
+    prune(repo);
+    Ok(true)
+}
+
+/// Commit a snapshot, stamped with its worktree's id, under `ref_name`.
+fn commit(snapshot: &Snapshot, ref_name: &str, title: &str) -> Result<()> {
+    let repo = &snapshot.repo;
     let who = [
         ("GIT_AUTHOR_NAME", "Workbench"),
         ("GIT_AUTHOR_EMAIL", "workbench@localhost"),
         ("GIT_COMMITTER_NAME", "Workbench"),
         ("GIT_COMMITTER_EMAIL", "workbench@localhost"),
     ];
-    let message = format!(
-        "Workbench checkpoint {message_id}\n\n{WORKTREE}{}",
-        repo.top
-    );
+    let message = format!("{title}\n\n{WORKTREE}{}", worktree_id(repo)?);
     let commit = git_output_env(
         &[
             "-c",
@@ -227,9 +323,8 @@ pub fn save(snapshot: &Snapshot, message_id: &str) -> Result<bool> {
         &repo.top,
         &who,
     )?;
-    git_output(&["update-ref", &ref_name(message_id), &commit], &repo.top)?;
-    prune(repo);
-    Ok(true)
+    git_output(&["update-ref", ref_name, &commit], &repo.top)?;
+    Ok(())
 }
 
 /// Drop the oldest checkpoints past [`KEEP`]; best effort.
@@ -258,12 +353,19 @@ pub fn diff(cwd: &Path, scope: Scope) -> Result<String> {
         bail!("not a git repository");
     };
     let (from, to) = match scope {
-        Scope::Turn { from, to } => {
+        Scope::Turn { from, later } => {
             let from = own_checkpoint(&repo, from)?.context(NO_CHECKPOINT)?;
-            let to = match to {
-                Some(next) => own_checkpoint(&repo, next)?
-                    .context("the next message has no checkpoint, so this turn's end is unknown")?,
-                None => worktree_tree(&repo)?,
+            let to = if later.is_empty() {
+                worktree_tree(&repo)?
+            } else {
+                let mut found = None;
+                for id in later {
+                    if let Some(commit) = own_checkpoint(&repo, id)? {
+                        found = Some(commit);
+                        break;
+                    }
+                }
+                found.context("no later message has a checkpoint, so this turn's end is unknown")?
             };
             (from, to)
         }
@@ -331,16 +433,42 @@ pub fn restore(cwd: &Path, message_id: &str, dry_run: bool) -> Result<Restore> {
     let Some(repo) = repo(cwd) else {
         return Ok(Restore::refused(NO_CHECKPOINT));
     };
-    let saved = match own_checkpoint(&repo, message_id) {
+    if !valid_id(message_id) {
+        return Ok(Restore::refused(NO_CHECKPOINT));
+    }
+    restore_ref(&repo, &ref_name(message_id), dry_run)
+}
+
+fn restore_ref(repo: &Repo, ref_name: &str, dry_run: bool) -> Result<Restore> {
+    let saved = match own(repo, stamped(repo, ref_name)) {
         Ok(Some(commit)) => commit,
         Ok(None) => return Ok(Restore::refused(NO_CHECKPOINT)),
         Err(e) => return Ok(Restore::refused(&e.to_string())),
     };
-    let now = worktree_tree(&repo)?;
+    let now = worktree_tree(repo)?;
     // Now to the checkpoint: the change a restore makes.
     let range = [now.as_str(), saved.as_str()];
-    let changes = name_status(&repo, &range)?;
-    let (insertions, deletions) = line_counts(&repo, &range)?;
+    let changes = name_status(repo, &range)?;
+    // `A`: in the checkpoint, not in the worktree's tree. Something on disk
+    // there is a file git ignores now, which no backup holds: never
+    // overwritten. Unless it's a file the restore removes, under a name that
+    // differs only in case (one file on a case-insensitive volume).
+    let removed: std::collections::HashSet<String> = changes
+        .iter()
+        .filter(|(status, _)| *status == b'D')
+        .map(|(_, path)| path.to_string_lossy().to_lowercase())
+        .collect();
+    if let Some((_, path)) = changes.iter().find(|(status, path)| {
+        *status == b'A'
+            && !removed.contains(&path.to_string_lossy().to_lowercase())
+            && Path::new(&repo.top).join(path).symlink_metadata().is_ok()
+    }) {
+        return Ok(Restore::refused(&format!(
+            "{} is in the way (git ignores it now); move it to restore the files",
+            path.display()
+        )));
+    }
+    let (insertions, deletions) = line_counts(repo, &range)?;
     let files_changed = changes
         .iter()
         .map(|(_, path)| {
@@ -351,7 +479,7 @@ pub fn restore(cwd: &Path, message_id: &str, dry_run: bool) -> Result<Restore> {
         })
         .collect();
     if !dry_run && !changes.is_empty() {
-        write_back(&repo, &saved, &changes)?;
+        write_back(repo, &saved, &changes)?;
     }
     Ok(Restore {
         can_rewind: true,

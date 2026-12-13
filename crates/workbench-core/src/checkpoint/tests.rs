@@ -75,20 +75,27 @@ fn a_turn_diff_runs_from_its_message_to_the_next_or_to_now() {
         dir,
         Scope::Turn {
             from: A,
-            to: Some(B),
+            later: &["not-checkpointed".into(), B.into()],
         },
     )
     .unwrap();
     assert!(first.contains("-one") && first.contains("+two"));
     assert!(!first.contains("b.txt"));
-    let latest = diff(dir, Scope::Turn { from: B, to: None }).unwrap();
+    let latest = diff(
+        dir,
+        Scope::Turn {
+            from: B,
+            later: &[],
+        },
+    )
+    .unwrap();
     assert!(latest.contains("+later") && !latest.contains("+two"));
 
     let missing = diff(
         dir,
         Scope::Turn {
             from: "nope",
-            to: None,
+            later: &[],
         },
     )
     .unwrap_err();
@@ -177,7 +184,14 @@ fn a_snapshot_taken_as_the_prompt_went_out_is_what_gets_saved() {
     // The turn starts editing before the message's id is known.
     fs::write(dir.join("a.txt"), "edited\n").unwrap();
     assert!(save(&snapshot, A).unwrap());
-    let turn = diff(dir, Scope::Turn { from: A, to: None }).unwrap();
+    let turn = diff(
+        dir,
+        Scope::Turn {
+            from: A,
+            later: &[],
+        },
+    )
+    .unwrap();
     assert!(turn.contains("-one") && turn.contains("+edited"), "{turn}");
 }
 
@@ -205,7 +219,14 @@ fn another_worktrees_checkpoint_is_neither_restored_nor_diffed_against() {
     assert!(!refused.can_rewind, "{refused:?}");
     assert!(refused.error.unwrap().contains("another worktree"));
     assert!(linked.join("only-here.txt").exists());
-    assert!(diff(&linked, Scope::Turn { from: A, to: None }).is_err());
+    assert!(diff(
+        &linked,
+        Scope::Turn {
+            from: A,
+            later: &[]
+        }
+    )
+    .is_err());
     assert!(
         restore(dir, A, true).unwrap().can_rewind,
         "its own worktree still can"
@@ -255,4 +276,51 @@ fn names_that_are_not_utf8_are_removed_by_their_own_bytes() {
     restore(dir, A, false).unwrap();
     assert!(!raw.exists());
     assert_eq!(read(dir, "draft\u{FFFD}.txt").as_deref(), Some("saved\n"));
+}
+
+#[test]
+fn a_file_git_now_ignores_is_never_overwritten() {
+    let repo = repo_with(&[("a.txt", "one\n")]);
+    let dir = repo.path();
+    fs::write(dir.join("settings.local"), "saved\n").unwrap();
+    record(dir, A).unwrap();
+    fs::write(dir.join(".git/info/exclude"), "settings.local\n").unwrap();
+    fs::write(dir.join("settings.local"), "mine now\n").unwrap();
+
+    let refused = restore(dir, A, false).unwrap();
+    assert!(!refused.can_rewind);
+    assert!(refused.error.unwrap().contains("settings.local"));
+    assert_eq!(read(dir, "settings.local").as_deref(), Some("mine now\n"));
+}
+
+#[test]
+fn a_new_worktree_at_an_old_ones_path_gets_none_of_its_checkpoints() {
+    let repo = repo_with(&[("a.txt", "one\n")]);
+    let dir = repo.path();
+    let parent = tempfile::tempdir().unwrap();
+    let linked = parent.path().join("linked");
+    let at = linked.to_str().unwrap();
+    git(dir, &["worktree", "add", "-q", "-b", "first", at]);
+    record(&linked, A).unwrap();
+    assert!(restore(&linked, A, true).unwrap().can_rewind);
+    git(dir, &["worktree", "remove", "--force", at]);
+    git(dir, &["worktree", "add", "-q", "-b", "second", at]);
+
+    assert!(!restore(&linked, A, true).unwrap().can_rewind);
+}
+
+#[test]
+fn a_backup_puts_the_worktree_back_and_is_then_dropped() {
+    let repo = repo_with(&[("a.txt", "one\n")]);
+    let dir = repo.path();
+    fs::write(dir.join("a.txt"), "agent's\n").unwrap();
+    fs::write(dir.join("new.txt"), "agent's too\n").unwrap();
+    let backup = Backup::take(dir).unwrap().unwrap();
+    fs::write(dir.join("a.txt"), "rewound\n").unwrap();
+    fs::remove_file(dir.join("new.txt")).unwrap();
+
+    backup.put_back().unwrap();
+    assert_eq!(read(dir, "a.txt").as_deref(), Some("agent's\n"));
+    assert_eq!(read(dir, "new.txt").as_deref(), Some("agent's too\n"));
+    assert_eq!(git(dir, &["for-each-ref", BACKUPS]), "");
 }
