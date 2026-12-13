@@ -95,6 +95,9 @@ pub struct TerminalMeta {
     /// It printed something lately that wasn't the echo of what was typed:
     /// a TUI (Codex's) is working.
     pub busy: bool,
+    /// Enter was typed since the TUI last ended a turn (`turn_ended`).
+    #[serde(skip)]
+    pub turn_open: bool,
     /// Rendered by the desktop's native view; other devices can still attach.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub native: bool,
@@ -182,6 +185,22 @@ impl TerminalManager {
             .filter(|(_, s)| s.pane_id.as_deref() == Some(pane_id))
             .map(|(id, _)| id.clone())
             .collect()
+    }
+
+    /// Its TUI was launched with a prompt: a turn starts as Enter would.
+    pub fn submitted(&self, id: &str) {
+        if let Some(session) = self.get(id) {
+            session.activity.submit();
+        }
+    }
+
+    /// The pane's TUI ended a turn (Codex's `notify`).
+    pub fn turn_ended(&self, pane_id: &str) {
+        for s in lock(&self.inner).values() {
+            if s.pane_id.as_deref() == Some(pane_id) {
+                s.activity.turn_ended();
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -299,6 +318,7 @@ impl TerminalManager {
             alive: true,
             claude_session_id,
             busy: false,
+            turn_open: false,
             native,
         };
         let (tx, _rx) = broadcast::channel::<Vec<u8>>(1024);
@@ -396,6 +416,7 @@ impl TerminalManager {
             .values()
             .map(|s| TerminalMeta {
                 busy: s.activity.busy(),
+                turn_open: s.activity.turn_open(),
                 ..lock(&s.meta).clone()
             })
             .collect();
@@ -418,7 +439,7 @@ impl TerminalManager {
     /// gone or its input queue is full.
     pub fn type_keys(&self, id: &str, keys: &[u8]) -> bool {
         self.get(id).is_some_and(|session| {
-            session.activity.input();
+            session.activity.input(keys);
             session.input.try_send(keys.to_vec()).is_ok()
         })
     }
@@ -606,9 +627,10 @@ fn create(
     let claude_config_dir =
         workbench_core::claude_accounts::config_dir(settings, body.claude_account_id.as_deref())?;
     // A released Workbench runs Claude only with the plugin it was released with.
-    let checked = body.plugin_checked.as_ref().is_some_and(|c| {
-        c.config_dir == claude_config_dir && c.cwd == cwd
-    });
+    let checked = body
+        .plugin_checked
+        .as_ref()
+        .is_some_and(|c| c.config_dir == claude_config_dir && c.cwd == cwd);
     if body.claude_session.is_some() && !checked {
         workbench_core::claude_plugin::ensure_for_launch(
             claude_config_dir.as_deref(),
@@ -628,6 +650,10 @@ fn create(
             .take()
             .filter(|id| workbench_core::codex_launch::thread_exists(id));
     }
+    let starts_turn = body
+        .codex_session
+        .as_ref()
+        .is_some_and(workbench_core::codex_launch::starts_turn);
     let command = match body.codex_session.take() {
         Some(codex) => Some(workbench_core::codex_launch::terminal_command(
             &codex,
@@ -706,6 +732,9 @@ fn create(
         &mod_env,
         body.native,
     );
+    if let (Ok(meta), true) = (&created, starts_turn) {
+        terminals.submitted(&meta.id);
+    }
     match (&created, &token) {
         (Ok(meta), Some(token)) => agents.set_grant_terminal(token, &meta.id),
         (Err(_), Some(token)) => agents.revoke_grant(token),
@@ -1123,7 +1152,7 @@ fn replay_of(buffer: &VecDeque<u8>) -> Vec<u8> {
 
 /// Queue input for the writer thread; hands it back when the queue is full.
 fn enqueue(session: &TerminalSession, bytes: Vec<u8>) -> Option<Vec<u8>> {
-    session.activity.input();
+    session.activity.input(&bytes);
     match session.input.try_send(bytes) {
         Err(mpsc::error::TrySendError::Full(bytes)) => Some(bytes),
         // Closed: the shell is gone and the socket is about to hear so.

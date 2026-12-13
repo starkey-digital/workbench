@@ -2,6 +2,7 @@
 //! embedded inside the desktop app ("server mode").
 
 mod accept;
+mod keep_awake;
 pub mod agent;
 pub mod agent_routes;
 pub mod attention;

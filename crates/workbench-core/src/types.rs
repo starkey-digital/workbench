@@ -400,6 +400,9 @@ pub struct WorkbenchSettings {
     /// What the default `~/.claude` account is called; `None` shows "Default".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_claude_account_name: Option<String>,
+    /// Block idle sleep while an agent works (`workbench_server::keep_awake`).
+    #[serde(default = "default_true")]
+    pub keep_awake_while_working: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -533,6 +536,7 @@ impl Default for WorkbenchSettings {
             claude_accounts: Vec::new(),
             active_claude_account: None,
             default_claude_account_name: None,
+            keep_awake_while_working: true,
         }
     }
 }
