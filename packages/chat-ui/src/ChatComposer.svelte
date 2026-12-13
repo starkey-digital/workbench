@@ -28,6 +28,7 @@
 		addAttachments,
 		fileToAttachment,
 		filesIn,
+		MAX_FILES,
 		pastedTextFile,
 		previewUrl
 	} from './attachment-intake';
@@ -131,11 +132,12 @@
 	const mention = $derived(loadFiles && !menuOpen ? mentionQuery(draft, caret) : null);
 	const fileMatches = $derived(mention ? matchFiles(paths, mention.query) : []);
 	const filesOpen = $derived(fileMatches.length > 0 && dismissedAt !== menuKey && !disabledReason);
+	const hasDraft = $derived(draft.trim().length > 0 || images.length > 0 || files.length > 0);
 	const stash = promptStash();
 	/** The stash's list, asked for with the stash key on an empty composer. */
 	let stashAsked = $state(false);
 	const stashOpen = $derived(
-		stashAsked && !menuOpen && !filesOpen && draft === '' && stash.entries.length > 0
+		stashAsked && !menuOpen && !filesOpen && !hasDraft && stash.entries.length > 0
 	);
 	const options = $derived(
 		menuOpen
@@ -202,7 +204,6 @@
 	}
 
 	let sending = $state(false);
-	const hasDraft = $derived(draft.trim().length > 0 || images.length > 0 || files.length > 0);
 	const canSend = $derived(!sending && !disabledReason && hasDraft);
 
 	/** Grow with the text up to ~8 lines, then scroll. */
@@ -249,7 +250,9 @@
 			void addFiles(pasted);
 			return;
 		}
-		const big = inline ? null : pastedTextFile(event.clipboardData?.getData('text/plain') ?? '');
+		// No room for another file: it pastes inline as it always did.
+		if (inline || files.length >= MAX_FILES) return;
+		const big = pastedTextFile(event.clipboardData?.getData('text/plain') ?? '');
 		if (!big) return;
 		event.preventDefault();
 		attach([{ kind: 'file', ...big }], null);
@@ -281,8 +284,10 @@
 		}
 	}
 
+	/** Only into an empty composer: it never replaces what's there. */
 	async function restore(index: number) {
 		stashAsked = false;
+		if (hasDraft) return;
 		const prompt = stash.take(index);
 		if (!prompt) return;
 		images = prompt.images;
@@ -334,7 +339,8 @@
 		const key = event.key.toLowerCase();
 		if (mod && !event.altKey && key === 's' && !event.shiftKey) {
 			event.preventDefault();
-			stashOrRestore();
+			// Held down, a repeat would restore what the first press stashed.
+			if (!event.repeat) stashOrRestore();
 			return;
 		}
 		if (mod && event.shiftKey && key === 'v') pasteInline = true;
