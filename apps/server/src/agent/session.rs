@@ -113,6 +113,10 @@ pub fn follow_prompt(
     }
 }
 
+/// How long a finished subagent's wake keeps an idle Claude chat counted as
+/// in a turn, waiting for the turn that handles its result.
+const WAKE_GRACE_MS: u64 = 30_000;
+
 pub struct AgentSession {
     pub kind: AgentKind,
     /// Changes when `/clear` continues the conversation under a new id; empty
@@ -140,6 +144,11 @@ pub struct AgentSession {
     turns_ended: AtomicU64,
     /// Held across `prompt_if`'s check and send.
     worker_gate: Mutex<()>,
+    /// A subagent that wakes it is running.
+    waking: AtomicBool,
+    /// Unix ms such a subagent finished while it was idle: the turn that
+    /// handles its result is due (`in_turn`). Cleared when a turn starts.
+    wake_due: Mutex<Option<u64>>,
     /// A Codex chat whose first prompt follows its start (`Launch::Codex`).
     launch_prompted: bool,
     frames: Frames,
@@ -406,6 +415,8 @@ impl AgentSession {
             last_prompt: Mutex::new(LastPrompt::None),
             turns_ended: AtomicU64::new(0),
             worker_gate: Mutex::new(()),
+            waking: AtomicBool::new(false),
+            wake_due: Mutex::new(None),
             launch_prompted: matches!(req.launch, super::Launch::Codex { prompted: true, .. }),
             keepalive_turn: AtomicBool::new(false),
             frames: Frames::new(),
@@ -740,13 +751,17 @@ impl AgentSession {
     /// A turn is running, a Codex `turn/start` is in flight (one the
     /// transcript doesn't show yet), or a Claude subagent will wake it for
     /// another: all read under one lock.
+    /// A finished subagent's wake counts for [`WAKE_GRACE_MS`], in case its
+    /// turn never comes.
     pub fn in_turn(&self) -> bool {
         let d = lock(&self.driver);
         let meta = d.view().meta();
         let wakes = self.kind == AgentKind::Claude
             && !self.has_exited()
             && meta.tasks.iter().any(TaskInfo::wakes_parent);
-        meta.busy || wakes || d.starting_turn()
+        let due =
+            lock(&self.wake_due).is_some_and(|at| now_ms().saturating_sub(at) < WAKE_GRACE_MS);
+        meta.busy || wakes || due || d.starting_turn()
     }
 
     /// See `launch_prompted`.
@@ -1439,6 +1454,15 @@ impl AgentSession {
         }
         *since = busy.then(|| since.unwrap_or(now));
         drop(since);
+        let wakes = t.meta().tasks.iter().any(TaskInfo::wakes_parent);
+        let was_waking = self.waking.swap(wakes, Ordering::SeqCst);
+        let mut due = lock(&self.wake_due);
+        if busy || wakes {
+            *due = None;
+        } else if was_waking {
+            *due = Some(now);
+        }
+        drop(due);
         self.attention
             .observe(self.attention_source, self.summary_with_view(t));
     }
