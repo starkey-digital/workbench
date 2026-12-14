@@ -1,4 +1,5 @@
 <script lang="ts">
+	import FolderTreeIcon from '@lucide/svelte/icons/folder-tree';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import GithubIcon from '@lucide/svelte/icons/git-pull-request';
 	import LayoutListIcon from '@lucide/svelte/icons/layout-list';
@@ -16,6 +17,7 @@
 	import GitSidebar from '$features/git/GitSidebar.svelte';
 	import { checksTone, TONE_BG } from '$features/github/pr-view';
 	import BoardPanel from '$features/trello/BoardPanel.svelte';
+	import FilesSidebar from '$features/editor/FilesSidebar.svelte';
 	import ScriptsPanel from '$features/scripts/ScriptsPanel.svelte';
 	import { plural } from '$lib/utils/format';
 	import type { SidebarTab } from '$stores/sidebar.svelte';
@@ -85,6 +87,7 @@
 			{#if gitEnabled}
 				{@render tabButton('git', 'Git', GitBranchIcon, changeCount > 0 ? changeBadge : undefined)}
 			{/if}
+			{@render tabButton('files', 'Files', FolderTreeIcon)}
 			{@render tabButton('github', 'GitHub', GithubIcon, checksDot)}
 			{@render tabButton('scripts', 'Scripts', SquareTerminalIcon)}
 			{#if trelloEnabled}
@@ -106,6 +109,8 @@
 	<div class="min-h-0 flex-1 overflow-y-auto">
 		{#if activeTab === 'git'}
 			<GitSidebar />
+		{:else if activeTab === 'files'}
+			<FilesSidebar />
 		{:else if activeTab === 'github'}
 			<GitHubSidebar />
 		{:else if activeTab === 'scripts'}

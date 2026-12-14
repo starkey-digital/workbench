@@ -1,10 +1,12 @@
 <script lang="ts">
+	import FileCodeIcon from '@lucide/svelte/icons/file-code';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { cn } from '@workbench/ui';
 	import { commentable, lineKey, rangeLabel, type DiffComments } from './diff-comments.svelte';
 	import DiffCommentBox from './DiffCommentBox.svelte';
 	import DiffNote from './DiffNote.svelte';
 	import { parseDiff, type DiffFile } from './diff-parse';
+	import { getChatPlatform } from './platform';
 
 	let {
 		text,
@@ -22,6 +24,15 @@
 	} = $props();
 
 	const files = $derived(given ?? parseDiff(text));
+	const openFile = getChatPlatform().openFile;
+
+	/** The file at its first changed line (a deleted file has none to show). */
+	function show(event: MouseEvent, file: DiffFile) {
+		// Inside `<summary>`: open the file, don't fold the diff.
+		event.preventDefault();
+		const line = file.lines.find((l) => l.kind === 'add' || l.kind === 'del');
+		openFile?.(file.path, line?.new ?? line?.old);
+	}
 	const placed = $derived(comments?.place(files));
 	const open = $derived(comments?.selection);
 
@@ -64,6 +75,17 @@
 					</span>
 					<span class="shrink-0 text-wb-ok tabular-nums">+{file.additions}</span>
 					<span class="shrink-0 text-wb-err tabular-nums">−{file.deletions}</span>
+					{#if openFile && file.status !== 'deleted'}
+						<button
+							type="button"
+							class="-my-1 flex size-5 shrink-0 items-center justify-center rounded text-wb-ink-soft hover:bg-wb-hair hover:text-wb-accent"
+							title="Open in editor"
+							aria-label={`Open ${file.path} in the editor`}
+							onclick={(e) => show(e, file)}
+						>
+							<FileCodeIcon class="size-3.5" />
+						</button>
+					{/if}
 				</summary>
 				{#if file.binary}
 					<p class="px-3 py-2 text-[11px] text-wb-ink-mute">Binary file</p>

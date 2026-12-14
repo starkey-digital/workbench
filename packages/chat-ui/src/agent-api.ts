@@ -1,4 +1,4 @@
-import { agentWsUrl, DEFAULT_TIMEOUT_MS, SLOW_TIMEOUT_MS, withTimeout } from '@workbench/transport';
+import { agentWsUrl, DEFAULT_TIMEOUT_MS, serverJson, SLOW_TIMEOUT_MS } from '@workbench/transport';
 import type {
 	AgentClientMsg,
 	AgentKind,
@@ -66,28 +66,7 @@ export function agentClient(server: () => AgentServer | Promise<AgentServer>) {
 		body?: unknown,
 		timeoutMs = DEFAULT_TIMEOUT_MS
 	): Promise<T | null> {
-		const { baseUrl, token } = await server();
-		return withTimeout(`${method} ${path.split('?')[0]}`, timeoutMs, async (signal) => {
-			const resp = await fetch(`${baseUrl}${path}`, {
-				method,
-				headers: {
-					...(token ? { authorization: `Bearer ${token}` } : {}),
-					...(body ? { 'content-type': 'application/json' } : {})
-				},
-				body: body ? JSON.stringify(body) : undefined,
-				signal
-			});
-			if (!resp.ok) {
-				const err = await resp
-					.json()
-					.then((j: { error?: string }) => j)
-					.catch(() => undefined);
-				throw Object.assign(new Error(err?.error || `${resp.status} ${resp.statusText}`), {
-					status: resp.status
-				});
-			}
-			return resp.status === 204 ? null : ((await resp.json()) as T);
-		});
+		return serverJson<T>(await server(), method, path, body, timeoutMs);
 	}
 	const path = (id: string) => `/agent/claude/${encodeURIComponent(id)}`;
 

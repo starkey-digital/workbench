@@ -6,6 +6,12 @@ import type { ChatDiagnostic } from './chat-diagnostics';
 export interface ChatPlatform {
 	/** Open an http(s) or mailto link outside the app. */
 	openLink(href: string): void;
+	/**
+	 * Show a file the chat names (a tool's file, a changed file, a path in a
+	 * reply) in the host's editor. `path` is absolute or relative to the chat's
+	 * folder; absent, file names are plain text.
+	 */
+	openFile?(path: string, line?: number): void;
 	/** Enter sends and Shift+Enter breaks the line (default). Phones set false: no Shift, so Enter breaks and the button sends. */
 	enterSends?: boolean;
 	/** Native speech input; cancellation returns null. The result stays in the draft. */

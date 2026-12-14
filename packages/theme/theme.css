@@ -26,6 +26,7 @@
 @source '../ui/src';
 @source '../control-plane-ui/src';
 @source '../chat-ui/src';
+@source '../files-ui/src';
 
 @custom-variant dark (&:is(.dark *));
 

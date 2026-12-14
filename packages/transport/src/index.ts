@@ -8,6 +8,7 @@ export type {
 export { createTauriTransport, loopbackServer, resetLoopbackServer } from './tauri.ts';
 export { createHttpTransport, type HttpTransportOptions } from './http.ts';
 export { DEFAULT_TIMEOUT_MS, SLOW_TIMEOUT_MS, withTimeout } from './fetch-timeout.ts';
+export { serverJson, type ServerEndpoint, type ServerError } from './server-fetch.ts';
 export { createMockTransport, type MockTransport } from './mock.ts';
 export {
 	WorkspaceStream,

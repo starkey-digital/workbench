@@ -1,5 +1,7 @@
 <script lang="ts">
 	import EmptyState from '$components/EmptyState.svelte';
+	import EditorDialogs from '$features/editor/EditorDialogs.svelte';
+	import EditorHost from '$features/editor/EditorHost.svelte';
 	import NativeTerminalGrid from '$features/terminal/NativeTerminalGrid.svelte';
 	import TerminalGrid from '$features/terminal/TerminalGrid.svelte';
 	import TerminalTabs from '$features/terminal/TerminalTabs.svelte';
@@ -7,16 +9,23 @@
 	import PersistenceBanner from '$features/workspaces/PersistenceBanner.svelte';
 	import WorkspaceLanding from '$features/workspaces/WorkspaceLanding.svelte';
 	import WorkspaceTabs from '$features/workspaces/WorkspaceTabs.svelte';
-	import { getWorkbenchServer, getWorkspaceStore } from '$stores/context';
+	import { getEditorStore, getWorkbenchServer, getWorkspaceStore } from '$stores/context';
 	import { effectivePath } from '$lib/utils/path';
 	import type { ProjectConfig, ProjectWorkspace } from '$types/workbench';
 
 	/** The workspaces of the server in context, each with its tabs and panes. */
-	let { projectFor }: { projectFor: (ws: ProjectWorkspace) => ProjectConfig | undefined } =
-		$props();
+	let {
+		projectFor,
+		shown = true
+	}: {
+		projectFor: (ws: ProjectWorkspace) => ProjectConfig | undefined;
+		/** False while hidden behind another server's area: its shortcuts and dialogs are off. */
+		shown?: boolean;
+	} = $props();
 
 	const workspaceStore = getWorkspaceStore();
 	const server = getWorkbenchServer();
+	const editor = getEditorStore();
 </script>
 
 <PersistenceBanner />
@@ -36,15 +45,16 @@
 			ws.terminalTabs.find((t) => t.id === ws.activeTerminalTabId) ?? ws.terminalTabs[0]}
 		{@const wsProject = projectFor(ws)}
 		{@const split = visibleSplit(ws)}
-		<div class="flex min-h-0 flex-1 flex-col" class:hidden={!isActiveWs}>
-			{#if activeTab && wsProject}
+		{@const editorShown = editor.isShown(ws)}
+		<div class={['flex min-h-0 flex-1 flex-col', { hidden: !isActiveWs }]}>
+			{#if (activeTab || editorShown) && wsProject}
 				<TerminalTabs workspace={ws} />
 
 				<div class="relative min-h-0 flex-1">
 					{#each ws.terminalTabs as tab (tab.id)}
 						{@const isActiveTab = tab.id === ws.activeTerminalTabId}
 						{@const inSplit = split?.tabs.some((t) => t.id === tab.id) ?? false}
-						{@const isShown = (isActiveTab || inSplit) && isActiveWs}
+						{@const isShown = (isActiveTab || inSplit) && isActiveWs && !editorShown}
 						<!-- Clicking into a split half makes its tab the active one. -->
 						<div
 							class={[
@@ -73,10 +83,14 @@
 							{/if}
 						</div>
 					{/each}
+					<EditorHost workspace={ws} active={isActiveWs} />
 				</div>
 			{:else}
 				<WorkspaceLanding workspace={ws} />
 			{/if}
 		</div>
 	{/each}
+	{#if shown}
+		<EditorDialogs />
+	{/if}
 {/if}

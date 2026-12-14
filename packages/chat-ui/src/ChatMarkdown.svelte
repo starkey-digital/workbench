@@ -14,6 +14,7 @@
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import { cn } from '@workbench/ui';
 	import { bangCommand } from './chat-format';
+	import { fileRef, type FileRef } from './file-refs';
 	import { getChatPlatform } from './platform';
 	import { getRunCommand } from './run-command';
 
@@ -48,6 +49,12 @@
 	const platform = getChatPlatform();
 	const runCommand = getRunCommand();
 	const run = $derived(runnable ? runCommand : undefined);
+
+	function openFileRef(event: MouseEvent, ref: FileRef) {
+		event.preventDefault();
+		event.stopPropagation();
+		platform.openFile?.(ref.path, ref.line);
+	}
 
 	function openLink(event: MouseEvent, href: string) {
 		event.preventDefault();
@@ -94,13 +101,32 @@
 		{:else if token.type === 'codespan'}
 			{@const code = (token as Tokens.Codespan).text}
 			{@const command = run && bangCommand(code)}
-			<code class="rounded bg-wb-panel2 px-1 py-px font-mono text-[0.86em] break-words text-wb-ink"
-				>{code}</code
-			>{#if command}{@render runButton(command)}{/if}
+			{@const ref = platform.openFile && !command ? fileRef(code) : null}
+			{#if ref}
+				<button
+					type="button"
+					class="rounded bg-wb-panel2 px-1 py-px text-left font-mono text-[0.86em] break-words text-wb-ink underline decoration-wb-ink-soft/50 decoration-dotted underline-offset-2 hover:text-wb-accent hover:decoration-wb-accent"
+					title="Open in editor"
+					onclick={(e) => openFileRef(e, ref)}>{code}</button
+				>
+			{:else}
+				<code
+					class="rounded bg-wb-panel2 px-1 py-px font-mono text-[0.86em] break-words text-wb-ink"
+					>{code}</code
+				>{#if command}{@render runButton(command)}{/if}
+			{/if}
 		{:else if token.type === 'link'}
 			{@const link = token as Tokens.Link}
 			{@const href = safeHref(link.href)}
-			{#if href}
+			{@const ref = !href && platform.openFile ? fileRef(link.href) : null}
+			{#if ref}
+				<button
+					type="button"
+					class="text-wb-accent underline decoration-wb-accent/40 underline-offset-2 hover:decoration-wb-accent"
+					title="Open in editor"
+					onclick={(e) => openFileRef(e, ref)}>{@render inline(link.tokens)}</button
+				>
+			{:else if href}
 				<a
 					{href}
 					target="_blank"

@@ -2,6 +2,7 @@ import { agentClient, agentName, commandTabLabel } from '@workbench/chat-ui';
 import { ControlPlaneStore, HostUpdate } from '@workbench/control-plane-ui';
 import { SvelteMap } from 'svelte/reactivity';
 import { setExtendedDiagnostics } from '@workbench/telemetry';
+import { filesClient } from '@workbench/files-ui';
 import { createHttpTransport, type OpenEventSource } from '@workbench/transport';
 import type {
 	AgentKind,
@@ -20,6 +21,7 @@ import { hostOf, normalizeUrl, SavedMachines } from './machines.svelte.ts';
 import { HomeView } from './home-view.svelte.ts';
 import { findPane, paneEntries, paneTitle, type PaneEntry } from './panes.ts';
 import { PaneScreens } from './pane-screens.svelte.ts';
+import { MobileFiles } from './mobile-files.svelte.ts';
 import { PairingScan, type QrScanner } from './qr-scan.svelte.ts';
 import { WorkspaceRemote } from './remote.svelte.ts';
 import { verifyServer } from './server-check.ts';
@@ -85,10 +87,10 @@ export class MobileClient {
 	/** Spawn notices already shown, by pane and spawn. */
 	private shownNotices: Record<string, true> = {};
 
-	readonly agents = agentClient(() => ({
-		baseUrl: this.connection?.url ?? '',
-		token: this.connection?.token ?? ''
-	}));
+	readonly agents = agentClient(() => this.endpoint());
+	readonly filesApi = filesClient(() => this.endpoint());
+	/** The Files screen, over whatever else shows. */
+	files = $state.raw<MobileFiles | null>(null);
 	machine = $derived(this.machines.list.find((m) => m.id === this.machineId) ?? null);
 	panes = $derived(paneEntries(this.remote?.workspaces ?? []));
 	activePane = $derived(this.panes.find((e) => e.pane.id === this.screens.openPaneId) ?? null);
@@ -300,6 +302,32 @@ export class MobileClient {
 	/** Overlay Cancel / Android back. */
 	cancelScan = (): Promise<void> => this.pairing.cancel();
 
+	/**
+	 * Open the Files screen on a folder of the host, at `path` (absolute, or
+	 * relative to the folder) when given. `false`: the path is outside it.
+	 */
+	openFiles(
+		folder: { projectPath: string; worktreePath?: string; name: string },
+		path?: string,
+		line?: number
+	): boolean {
+		const target = folder.worktreePath
+			? { projectPath: folder.projectPath, worktreePath: folder.worktreePath }
+			: { projectPath: folder.projectPath };
+		const screen = new MobileFiles(this.filesApi, target, folder.name);
+		if (path && !screen.open(path, line)) return false;
+		this.files = screen;
+		return true;
+	}
+
+	closeFiles = (): void => {
+		this.files = null;
+	};
+
+	private endpoint() {
+		return { baseUrl: this.connection?.url ?? '', token: this.connection?.token ?? '' };
+	}
+
 	/** Close the connection (and any connect in flight). */
 	disconnect(): void {
 		this.attempt++;
@@ -324,6 +352,7 @@ export class MobileClient {
 		this.projectPrefs = new ProjectPrefs('disconnected');
 		this.screens.close();
 		this.screens = this.newScreens();
+		this.files = null;
 		this.notice = null;
 		this.home = new HomeView();
 		for (const hold of Object.values(this.answerHolds)) clearTimeout(hold);
