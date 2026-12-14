@@ -8,6 +8,7 @@
 	import {
 		getGitHubStore,
 		getSidebarStore,
+		getWorkbenchServer,
 		getWorkbenchSettingsStore,
 		getWorkspaceStore
 	} from '$stores/context';
@@ -28,7 +29,8 @@
 	const workspaceStore = getWorkspaceStore();
 
 	let gitEnabled = $derived(workbenchSettings.gitSidebarEnabled);
-	let trelloEnabled = $derived(workbenchSettings.trelloEnabled);
+	// Trello boards are this machine's: they link its projects' paths.
+	let trelloEnabled = $derived(workbenchSettings.trelloEnabled && !getWorkbenchServer().remote);
 
 	let changeCount = $derived(workspaceStore.activeGitStatus?.files.length ?? 0);
 	let ciTone = $derived(checksTone(githubStore.sidebarChecksOverall));

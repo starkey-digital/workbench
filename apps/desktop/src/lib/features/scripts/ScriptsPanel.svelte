@@ -7,11 +7,14 @@
 	import { ScrollArea } from '@workbench/ui/scroll-area';
 	import { getGitStore, getWorkspaceStore } from '$stores/context';
 	import { effectivePath } from '$lib/utils/path';
+	import type { PackageInfo } from '$types/workbench';
 	import { PackageScripts, installCommand, runScriptCommand } from './package-scripts.svelte';
 
 	const workspaceStore = getWorkspaceStore();
 	const gitStore = getGitStore();
-	const scripts = new PackageScripts();
+	const scripts = new PackageScripts((path) =>
+		gitStore.inFolder<PackageInfo | null>('get_package_info', path)
+	);
 
 	let workspace = $derived(workspaceStore.activeWorkspace);
 	let activePath = $derived(workspace ? effectivePath(workspace) : null);

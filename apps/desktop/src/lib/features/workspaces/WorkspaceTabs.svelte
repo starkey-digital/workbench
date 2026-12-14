@@ -10,6 +10,7 @@
 	import {
 		getClaudeSessionStore,
 		getGitHubStore,
+		getSidebarStore,
 		getWorkbenchServer,
 		getWorkspaceStore
 	} from '$stores/context';
@@ -24,6 +25,7 @@
 
 	const workspaceStore = getWorkspaceStore();
 	const githubStore = getGitHubStore();
+	const sidebarStore = getSidebarStore();
 	const claudeSessionStore = getClaudeSessionStore();
 	const server = getWorkbenchServer();
 
@@ -211,12 +213,12 @@
 							size="icon-sm"
 							class={[
 								'size-6',
-								githubStore.sidebarOpen
+								sidebarStore.open
 									? 'bg-wb-panel2 text-wb-ink'
 									: 'text-wb-ink-soft hover:bg-wb-panel2 hover:text-wb-ink'
 							]}
 							type="button"
-							onclick={() => githubStore.toggleSidebar()}
+							onclick={() => sidebarStore.toggle()}
 						>
 							<PanelRightOpenIcon class="size-3.5" />
 						</Button>

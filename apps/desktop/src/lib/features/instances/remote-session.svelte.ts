@@ -10,9 +10,19 @@ import { defaultAccountName } from '$types/accounts';
 import { workbenchServer, type WorkbenchServer } from '$features/chat/agent-api';
 import { releaseChat } from '$features/chat/chat-registry.svelte';
 import { ClaudeSessionStore } from '$stores/claudeSessions.svelte';
-import { getWorkbenchSettingsStore } from '$stores/context';
+import {
+	getWorkbenchSettingsStore,
+	setClaudeSessionStore,
+	setGitHubStore,
+	setGitStore,
+	setWorkbenchServer,
+	setWorkspaceStore
+} from '$stores/context';
+import { GitStore } from '$stores/git.svelte';
+import { GitHubStore } from '$stores/github.svelte';
 import type { WorkbenchSettingsStore } from '$stores/workbench-settings.svelte';
 import { WorkspaceStore } from '$stores/workspaces.svelte';
+import { effectivePath } from '$lib/utils/path';
 import type { RemoteInstance } from './instances.svelte';
 
 /** This machine's settings a remote's workspaces still read (fonts, default views). */
@@ -23,6 +33,17 @@ export interface RemoteSessionDeps {
 /** The instance's workspaces. Call during component init: it reads this machine's settings from context. */
 export function remoteSession(instance: RemoteInstance): RemoteSession {
 	return instance.session({ settings: getWorkbenchSettingsStore() });
+}
+
+/** The instance's stores in context, in place of this machine's. Call during component init. */
+export function provideRemoteSession(instance: RemoteInstance): RemoteSession {
+	const session = remoteSession(instance);
+	setWorkbenchServer(session.server);
+	setWorkspaceStore(session.workspaces);
+	setClaudeSessionStore(session.sessions);
+	setGitStore(session.git);
+	setGitHubStore(session.github);
+	return session;
 }
 
 /**
@@ -36,6 +57,9 @@ export class RemoteSession {
 	readonly server: WorkbenchServer;
 	readonly workspaces: WorkspaceStore;
 	readonly sessions: ClaudeSessionStore;
+	/** The host's git and GitHub state, for the right sidebar and the tabs. */
+	readonly git: GitStore;
+	readonly github: GitHubStore;
 	/** The host's Claude logins: a chat switches to one of these, never this machine's. */
 	claudeAccounts = $state<ClaudeAccount[]>([]);
 	defaultAccountName = $state(defaultAccountName(null));
@@ -69,12 +93,16 @@ export class RemoteSession {
 		this.control = control;
 		this.uiKey = `workbench.workspace-ui.${id}`;
 		this.server = { ...workbenchServer(id, async () => address, true), accounts: this };
+		// A worktree's git runs in it on the host only as one of its project's.
+		this.git = new GitStore(transport, {
+			projectOf: (path) =>
+				this.workspaces.workspaces.find((ws) => ws.worktreePath === path)?.projectPath
+		});
 		this.workspaces = new WorkspaceStore(transport, {
 			uiKey: this.uiKey,
 			remote: true,
 			settings: deps.settings,
-			// This machine's git state says nothing about the host's paths.
-			git: { statusByProject: {}, branchByProject: {} }
+			git: this.git
 		});
 		this.sessions = new ClaudeSessionStore(
 			this.workspaces,
@@ -84,6 +112,14 @@ export class RemoteSession {
 			transport,
 			false
 		);
+		this.github = new GitHubStore({
+			workspaces: this.workspaces,
+			git: this.git,
+			sessions: this.sessions,
+			projects: control,
+			api: transport,
+			remote: true
+		});
 		void this.workspaces.load();
 		void this.loadAccounts();
 	}
@@ -167,6 +203,13 @@ export class RemoteSession {
 			this.workspaces.getByWorktreePath(worktree.path)?.id ??
 			(await this.workspaces.openWorktree(project, worktree.path, worktree.branch))?.workspaceId;
 		if (id) await this.sessions.startSession(id);
+	}
+
+	/** The host sends no change events: the sidebar re-reads what it shows on a timer. */
+	pollSidebar(): void {
+		const ws = this.workspaces.activeWorkspace;
+		if (ws) void this.git.refreshGitState(effectivePath(ws));
+		void this.github.pollShown();
 	}
 
 	/** The server was removed: stop following it and forget this device's state for it. */

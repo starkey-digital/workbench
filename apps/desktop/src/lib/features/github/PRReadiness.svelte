@@ -11,9 +11,9 @@
 	import SendHorizontalIcon from '@lucide/svelte/icons/send-horizontal';
 	import { cn } from '@workbench/ui';
 	import * as DropdownMenu from '@workbench/ui/dropdown-menu';
-	import { invoke } from '@tauri-apps/api/core';
 	import { outlineButton, primaryButton } from '$features/sidebar/styles';
 	import { getGitHubStore } from '$stores/context';
+	import type { PrCommand } from '$stores/github.svelte';
 	import type { GitHubPR, MergePrOptions } from '$types/workbench';
 	import { toast } from 'svelte-sonner';
 	import { mergeMode, readinessRows, TONE_TEXT, type ReadinessRow } from './pr-view';
@@ -44,10 +44,15 @@
 		return row.key === 'review' ? EyeIcon : ArrowDownIcon;
 	}
 
-	async function run(kind: NonNullable<typeof busy>, command: string, success: string, extra = {}) {
+	async function run(
+		kind: NonNullable<typeof busy>,
+		command: PrCommand,
+		success: string,
+		extra = {}
+	) {
 		busy = kind;
 		try {
-			await invoke(command, { projectPath, prNumber: pr.number, ...extra });
+			await githubStore.prAction(command, projectPath, pr.number, extra);
 			toast.success(success);
 			await githubStore.refreshProject(projectPath);
 		} catch (e) {

@@ -119,6 +119,7 @@ pub fn router(state: AppState) -> Router {
             "/agent/codex/:id/ws",
             get(crate::agent_routes::agent_attach),
         )
+        .merge(crate::git_routes::router())
         .with_state(state)
 }
 

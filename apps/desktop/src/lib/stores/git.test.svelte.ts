@@ -7,6 +7,7 @@ import {
 	clearListeners,
 	listenSpy
 } from '../../test/tauri-mocks';
+import { createMockTransport } from '@workbench/transport';
 import { GitStore } from './git.svelte';
 import type { WorktreeInfo } from '$types/workbench';
 
@@ -240,6 +241,36 @@ describe('GitStore', () => {
 			const spy = vi.spyOn(store, 'refreshGitState').mockResolvedValue();
 			await store.refreshAll([]);
 			expect(spy).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('on a remote host', () => {
+		it("names a worktree's project in each call, so the host can allow it", async () => {
+			const api = createMockTransport();
+			const staged: unknown[] = [];
+			api.mockInvoke('git_stage', (args) => {
+				staged.push(args);
+				return true;
+			});
+			api.mockInvoke('git_status', () => ({
+				branch: 'main',
+				files: [],
+				ahead: 0,
+				behind: 0,
+				hasUpstream: true
+			}));
+			const remote = new GitStore(api, {
+				projectOf: (path) => (path === '/repo-wt' ? '/repo' : undefined)
+			});
+
+			await remote.stageFiles('/repo-wt', ['a.ts']);
+			await remote.stageFiles('/repo', ['b.ts']);
+
+			expect(staged).toEqual([
+				{ path: '/repo-wt', files: ['a.ts'], projectPath: '/repo' },
+				{ path: '/repo', files: ['b.ts'] }
+			]);
+			expect(remote.statusByProject['/repo-wt']?.branch).toBe('main');
 		});
 	});
 });

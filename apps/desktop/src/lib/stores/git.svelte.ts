@@ -7,12 +7,22 @@ import type {
 	ProjectRefreshRequestedEvent,
 	WorktreeInfo
 } from '$types/workbench';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import type { ControlPlaneCommands, ControlPlaneTransport } from '@workbench/transport';
 import { log } from '$lib/log';
+import { transport } from '$lib/transport';
 
 /** Watcher-driven refreshes of one project run at most this often (with a trailing run). */
 const REFRESH_MIN_MS = 500;
+
+export interface GitStoreOptions {
+	/**
+	 * A remote host's project for a folder: its git routes run only in a
+	 * registered project or a known worktree of one, so each call names both.
+	 */
+	projectOf?: (path: string) => string | undefined;
+}
+
+type Command = keyof ControlPlaneCommands;
 
 export class GitStore {
 	worktreesByProject: Record<string, WorktreeInfo[]> = $state({});
@@ -32,19 +42,35 @@ export class GitStore {
 	private fetchSeq: Record<string, number> = {};
 	lastRefreshedAt: Record<string, number> = {};
 
-	constructor() {
-		listen<ProjectRefreshRequestedEvent>('project:refresh-requested', (event) => {
-			void this.refreshGitState(event.payload.projectPath);
+	private readonly api: Pick<ControlPlaneTransport, 'invoke' | 'subscribe'>;
+	private readonly projectOf: GitStoreOptions['projectOf'];
+
+	constructor(
+		api: Pick<ControlPlaneTransport, 'invoke' | 'subscribe'> = transport(),
+		options: GitStoreOptions = {}
+	) {
+		this.api = api;
+		this.projectOf = options.projectOf;
+		void api.subscribe('project:refresh-requested', (event: ProjectRefreshRequestedEvent) => {
+			void this.refreshGitState(event.projectPath);
 		});
 	}
 
+	/** `command` in the folder at `path`, on this store's host. */
+	inFolder<T>(command: Command, path: string, args: Record<string, unknown> = {}): Promise<T> {
+		const projectPath = this.projectOf?.(path);
+		const all = { path, ...args, ...(projectPath && projectPath !== path ? { projectPath } : {}) };
+		return this.api.invoke(command, all as never) as Promise<T>;
+	}
+
 	private async tryInvoke<T>(
-		command: string,
+		command: Command,
+		path: string,
 		args: Record<string, unknown>,
 		warnPrefix: string
 	): Promise<T | undefined> {
 		try {
-			return await invoke<T>(command, args);
+			return await this.inFolder<T>(command, path, args);
 		} catch (e) {
 			log.warn('GitStore', warnPrefix, e);
 			return undefined;
@@ -53,7 +79,7 @@ export class GitStore {
 
 	/** `tryInvoke` for a project's state: undefined too when a newer request for it was sent meanwhile. */
 	private async latest<T>(
-		command: string,
+		command: Command,
 		path: string,
 		args: Record<string, unknown>,
 		warnPrefix: string
@@ -61,7 +87,7 @@ export class GitStore {
 		const key = `${command}\0${path}`;
 		const seq = (this.fetchSeq[key] ?? 0) + 1;
 		this.fetchSeq[key] = seq;
-		const value = await this.tryInvoke<T>(command, args, warnPrefix);
+		const value = await this.tryInvoke<T>(command, path, args, warnPrefix);
 		return this.fetchSeq[key] === seq ? value : undefined;
 	}
 
@@ -69,7 +95,7 @@ export class GitStore {
 		const info = await this.latest<{ branch: string; repoRoot: string; isWorktree: boolean }>(
 			'git_info',
 			projectPath,
-			{ path: projectPath },
+			{},
 			'Not a git repo or git info failed:'
 		);
 		if (info) {
@@ -81,7 +107,7 @@ export class GitStore {
 		const wts = await this.latest<WorktreeInfo[]>(
 			'list_worktrees',
 			projectPath,
-			{ path: projectPath },
+			{},
 			'Failed to list worktrees:'
 		);
 		if (wts) {
@@ -93,7 +119,7 @@ export class GitStore {
 		const status = await this.latest<GitStatusResult>(
 			'git_status',
 			projectPath,
-			{ path: projectPath },
+			{},
 			'Failed to fetch status:'
 		);
 		if (status) {
@@ -105,7 +131,7 @@ export class GitStore {
 		const log = await this.latest<GitLogEntry[]>(
 			'git_log',
 			projectPath,
-			{ path: projectPath, maxCount },
+			{ maxCount },
 			'Failed to fetch log:'
 		);
 		if (log) {
@@ -117,7 +143,7 @@ export class GitStore {
 		const stashes = await this.latest<GitStashEntry[]>(
 			'git_stash_list',
 			projectPath,
-			{ path: projectPath },
+			{},
 			'Failed to fetch stashes:'
 		);
 		if (stashes) {
@@ -128,7 +154,8 @@ export class GitStore {
 	async stageFiles(projectPath: string, files: string[]) {
 		const ok = await this.tryInvoke<void>(
 			'git_stage',
-			{ path: projectPath, files },
+			projectPath,
+			{ files },
 			'Failed to stage files:'
 		);
 		if (ok !== undefined) {
@@ -139,7 +166,8 @@ export class GitStore {
 	async unstageFiles(projectPath: string, files: string[]) {
 		const ok = await this.tryInvoke<void>(
 			'git_unstage',
-			{ path: projectPath, files },
+			projectPath,
+			{ files },
 			'Failed to unstage files:'
 		);
 		if (ok !== undefined) {
@@ -149,25 +177,25 @@ export class GitStore {
 
 	/** Throws with git's message (e.g. a failing pre-commit hook) so the UI can show it. */
 	async commit(projectPath: string, message: string): Promise<GitCommitResult> {
-		const result = await invoke<GitCommitResult>('git_commit', { path: projectPath, message });
+		const result = await this.inFolder<GitCommitResult>('git_commit', projectPath, { message });
 		await Promise.all([this.fetchStatus(projectPath), this.fetchLog(projectPath)]);
 		return result;
 	}
 
 	async checkoutBranch(projectPath: string, branch: string) {
-		await invoke('git_checkout_branch', { path: projectPath, branch });
+		await this.inFolder('git_checkout_branch', projectPath, { branch });
 		await this.refreshGitState(projectPath);
 	}
 
 	// Stash/discard throw so the UI can report git's error (e.g. a pop that conflicts)
 	async stashPush(projectPath: string, message?: string) {
-		await invoke('git_stash_push', { path: projectPath, message });
+		await this.inFolder('git_stash_push', projectPath, { message });
 		await Promise.all([this.fetchStatus(projectPath), this.fetchStashes(projectPath)]);
 	}
 
 	async stashPop(projectPath: string, index: number) {
 		try {
-			await invoke('git_stash_pop', { path: projectPath, index });
+			await this.inFolder('git_stash_pop', projectPath, { index });
 		} finally {
 			// A conflicting pop still changes the working tree
 			await Promise.all([this.fetchStatus(projectPath), this.fetchStashes(projectPath)]);
@@ -175,22 +203,22 @@ export class GitStore {
 	}
 
 	async stashDrop(projectPath: string, index: number) {
-		await invoke('git_stash_drop', { path: projectPath, index });
+		await this.inFolder('git_stash_drop', projectPath, { index });
 		await this.fetchStashes(projectPath);
 	}
 
 	async discardFile(projectPath: string, file: string) {
-		await invoke('git_discard_file', { path: projectPath, file });
+		await this.inFolder('git_discard_file', projectPath, { file });
 		await this.fetchStatus(projectPath);
 	}
 
 	async fetch(projectPath: string) {
-		await invoke('git_fetch', { path: projectPath });
+		await this.inFolder('git_fetch', projectPath);
 		await this.fetchStatus(projectPath);
 	}
 
 	async pull(projectPath: string) {
-		await invoke('git_pull', { path: projectPath });
+		await this.inFolder('git_pull', projectPath);
 		await Promise.all([
 			this.fetchStatus(projectPath),
 			this.fetchLog(projectPath),
@@ -199,7 +227,7 @@ export class GitStore {
 	}
 
 	async push(projectPath: string, setUpstream = false) {
-		await invoke('git_push', { path: projectPath, setUpstream });
+		await this.inFolder('git_push', projectPath, { setUpstream });
 		await this.fetchStatus(projectPath);
 	}
 
@@ -239,7 +267,8 @@ export class GitStore {
 	async showFiles(projectPath: string, sha: string): Promise<GitCommitFile[]> {
 		const files = await this.tryInvoke<GitCommitFile[]>(
 			'git_show_files',
-			{ path: projectPath, sha },
+			projectPath,
+			{ sha },
 			'Failed to show files:'
 		);
 		return files ?? [];
@@ -247,7 +276,7 @@ export class GitStore {
 
 	async revert(projectPath: string, sha: string): Promise<GitCommitResult | null> {
 		try {
-			const result = await invoke<GitCommitResult>('git_revert', { path: projectPath, sha });
+			const result = await this.inFolder<GitCommitResult>('git_revert', projectPath, { sha });
 			await Promise.all([this.fetchStatus(projectPath), this.fetchLog(projectPath)]);
 			return result;
 		} catch (e) {
@@ -257,13 +286,12 @@ export class GitStore {
 	}
 
 	async createBranch(projectPath: string, name: string, checkout = true) {
-		await invoke('git_create_branch', { path: projectPath, name, checkout });
+		await this.inFolder('git_create_branch', projectPath, { name, checkout });
 		await this.refreshGitState(projectPath);
 	}
 
 	async commitAmend(projectPath: string, message: string): Promise<GitCommitResult> {
-		const result = await invoke<GitCommitResult>('git_commit_amend', {
-			path: projectPath,
+		const result = await this.inFolder<GitCommitResult>('git_commit_amend', projectPath, {
 			message
 		});
 		await Promise.all([this.fetchStatus(projectPath), this.fetchLog(projectPath)]);

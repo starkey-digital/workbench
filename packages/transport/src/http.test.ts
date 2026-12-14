@@ -160,6 +160,36 @@ describe('HttpTransport route mapping', () => {
 		]);
 	});
 
+	it("maps the sidebar's git changes to the worktree they run in", async () => {
+		const f = mockFetch(() => json(true));
+		const t = createHttpTransport({ baseUrl: 'http://host:4317' });
+		await t.invoke('git_stage', { path: '/repo-wt', projectPath: '/repo', files: ['a.ts'] });
+		expect(f.mock.calls[0][0]).toBe('http://host:4317/projects/git/stage');
+		expect(JSON.parse(String(f.mock.calls[0][1].body))).toEqual({
+			projectPath: '/repo',
+			worktreePath: '/repo-wt',
+			files: ['a.ts']
+		});
+		await t.invoke('git_push', { path: '/repo', setUpstream: true });
+		expect(f.mock.calls[1][0]).toBe('http://host:4317/projects/git/push');
+		expect(JSON.parse(String(f.mock.calls[1][1].body))).toEqual({
+			projectPath: '/repo',
+			setUpstream: true
+		});
+		await t.invoke('git_log', { path: '/repo', maxCount: 20 });
+		expect(f.mock.calls[2][0]).toBe(
+			'http://host:4317/projects/git-log?projectPath=%2Frepo&maxCount=20'
+		);
+		await t.invoke('github_merge_pr', {
+			projectPath: '/repo',
+			prNumber: 7,
+			options: { method: 'squash', deleteBranch: true, admin: false, auto: true }
+		});
+		expect(f.mock.calls[3][0]).toBe('http://host:4317/projects/github/merge');
+		await t.invoke('github_project_status', { projectPath: '/repo' });
+		expect(f.mock.calls[4][0]).toBe('http://host:4317/projects/github-status?projectPath=%2Frepo');
+	});
+
 	it('throws for commands the server does not expose', async () => {
 		mockFetch(() => json(null));
 		const t = createHttpTransport({ baseUrl: 'http://host:4317' });

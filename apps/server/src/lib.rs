@@ -12,6 +12,7 @@ pub mod cli;
 mod keep_awake;
 pub use workbench_core::cwd;
 pub mod error;
+pub mod git_routes;
 pub mod hook_bridge;
 pub mod host;
 pub mod mod_routes;
