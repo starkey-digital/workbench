@@ -75,11 +75,14 @@ pub enum LastPrompt {
     Next,
     /// Taken by the CLI when this many turns had ended: the next end answers it.
     Taken(u64),
+    /// Refused before any turn took it (a hook's drop): nothing to wait on.
+    Failed,
 }
 
 /// What a folded line makes of the last prompt. `new_users` are the ids of
 /// the user items it added or changed, `unread` the queued ones no request
-/// has read, `ended` the turns ended so far. A user item that isn't queued
+/// has read, `ended` the turns ended so far, `failed` whether the line is the
+/// plugin's word that a prompt started no turn. A user item that isn't queued
 /// started or joined a turn; a queued one is taken once read while its turn
 /// runs, or by the next turn when that turn ends first.
 pub fn follow_prompt(
@@ -88,9 +91,11 @@ pub fn follow_prompt(
     unread: &[String],
     busy: bool,
     ended: u64,
+    failed: bool,
 ) -> Option<LastPrompt> {
     let queued = |id: &str| unread.iter().any(|u| u == id);
     match last {
+        LastPrompt::Sent if failed && new_users.is_empty() => Some(LastPrompt::Failed),
         LastPrompt::Sent => new_users.first().map(|id| {
             if queued(id) {
                 LastPrompt::Queued(id.to_string())
@@ -666,12 +671,13 @@ impl AgentSession {
         match &*lock(&self.last_prompt) {
             LastPrompt::None => ended > 0,
             LastPrompt::Taken(at) => ended > *at,
+            LastPrompt::Failed => true,
             LastPrompt::Sent | LastPrompt::Queued(_) | LastPrompt::Next => false,
         }
     }
 
     /// Follow the last prompt through a folded line (see [`follow_prompt`]).
-    fn note_prompt(&self, view: &dyn ChatView, changed: &[usize]) {
+    fn note_prompt(&self, view: &dyn ChatView, changed: &[usize], line: &str) {
         let items = view.items();
         let new_users: Vec<&str> = changed
             .iter()
@@ -683,10 +689,27 @@ impl AgentSession {
         let meta = view.meta();
         let mut last = lock(&self.last_prompt);
         let ended = self.turns_ended.load(Ordering::SeqCst);
-        if let Some(next) = follow_prompt(&last, &new_users, &meta.unread_queued, meta.busy, ended)
-        {
+        // `promptFailed` in the plugin's `chat.ts`.
+        let failed = *last == LastPrompt::Sent
+            && line.contains("wbmod-failed-")
+            && serde_json::from_str::<Value>(line).is_ok_and(|v| {
+                v["uuid"]
+                    .as_str()
+                    .is_some_and(|u| u.starts_with("wbmod-failed-"))
+            });
+        let unread = &meta.unread_queued;
+        if let Some(next) = follow_prompt(&last, &new_users, unread, meta.busy, ended, failed) {
             *last = next;
         }
+    }
+
+    /// A prompt has reached the transcript.
+    pub fn has_prompt(&self) -> bool {
+        let d = lock(&self.driver);
+        d.view()
+            .items()
+            .iter()
+            .any(|i| matches!(i, TranscriptItem::User { .. }))
     }
 
     /// The newest `n` transcript items.
@@ -1168,7 +1191,7 @@ impl AgentSession {
         self.note_busy(was_busy, d.view(), || line_kind(line));
         if !effects.snapshot {
             self.checkpoint_new(d.view(), &effects.items);
-            self.note_prompt(d.view(), &effects.items);
+            self.note_prompt(d.view(), &effects.items, line);
         }
         // Set by the echo, not the send: a keep-alive the plugin dropped (a turn
         // typed at the terminal was running) must not swallow that turn's end.

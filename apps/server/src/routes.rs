@@ -78,7 +78,7 @@ pub fn router(state: AppState) -> Router {
         .route("/mod/in", get(crate::mod_routes::poll))
         .route("/mod/ask", post(crate::mod_routes::ask))
         .route("/mod/bye", post(crate::mod_routes::bye))
-        .route("/mod/tools", get(crate::mod_routes::tools))
+        .route("/mod/tools", post(crate::mod_routes::tools))
         .route("/mod/tools/call", post(crate::mod_routes::tool_call))
         .route("/agent", get(crate::agent_routes::agent_list))
         .route(

@@ -43,6 +43,10 @@ pub struct ModGrant {
     /// Its `claude` runs under the sandbox runtime, so the worker tools must
     /// not do for it what the sandbox stops it doing (`workers.rs`).
     pub sandboxed: bool,
+    /// Its terminal had to run sandboxed, so a restart must too.
+    pub require_sandbox: bool,
+    /// The worker tools' key, given out once (`AgentManager::claim_tools_key`).
+    pub tools_key: Option<String>,
 }
 
 pub struct ModLink {

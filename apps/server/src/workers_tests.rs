@@ -88,11 +88,13 @@ fn located(status: crate::workspace::Status) -> crate::workspace::Located {
             command: None,
             codex_mode: None,
             owner: Some("c1".into()),
+            sandboxed: false,
         },
         label: "Claude 1".into(),
         project_path: "/p".into(),
         worktree_path: None,
         status,
+        generation: 1,
         error: None,
     }
 }
@@ -128,6 +130,7 @@ async fn a_sandboxed_coordinator_makes_no_worktree_and_no_codex_worker() {
             command: None,
             codex_mode: None,
             owner: None,
+            sandboxed: false,
         })
         .unwrap();
     let tools = super::Tools {

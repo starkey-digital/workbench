@@ -121,6 +121,8 @@ pub struct Located {
     pub project_path: String,
     pub worktree_path: Option<String>,
     pub status: Status,
+    /// Bumped by each spawn of the pane.
+    pub generation: u64,
     /// Why its last spawn failed.
     pub error: Option<String>,
 }
@@ -323,6 +325,7 @@ impl WorkspaceService {
                     let runtime = state.runtime.get(&pane.id);
                     found.push(Located {
                         status: runtime.map(|r| r.status).unwrap_or_default(),
+                        generation: runtime.map_or(0, |r| r.generation),
                         error: runtime.and_then(|r| r.error.clone()),
                         pane: pane.clone(),
                         label: tab.label.clone(),
@@ -386,6 +389,7 @@ impl WorkspaceService {
             command,
             codex_mode,
             owner,
+            sandboxed,
         } = cmd
         else {
             return Ok(cmd);
@@ -417,6 +421,7 @@ impl WorkspaceService {
             command,
             codex_mode,
             owner,
+            sandboxed,
         })
     }
 

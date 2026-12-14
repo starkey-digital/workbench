@@ -529,16 +529,47 @@ impl AgentManager {
     /// The pane a live terminal's token was issued to (the coordinator the
     /// worker tools act for) and whether its `claude` is sandboxed. `None` for
     /// an unknown token, a dead terminal or a terminal opened outside a pane.
-    pub fn grant_pane(&self, token: &str) -> Option<(String, bool)> {
+    pub fn grant_pane(&self, token: &str, key: &str) -> Option<(String, bool)> {
         let grant = lock(&self.mod_grants).get(token).cloned()?;
-        if grant
-            .terminal_id
+        let held = grant
+            .tools_key
             .as_deref()
-            .is_some_and(|t| !self.terminal_alive(t))
+            .is_some_and(|k| workbench_core::token::constant_time_eq(k.as_bytes(), key.as_bytes()));
+        if !held
+            || grant
+                .terminal_id
+                .as_deref()
+                .is_some_and(|t| !self.terminal_alive(t))
         {
             return None;
         }
         Some((grant.pane_id?, grant.sandboxed))
+    }
+
+    /// The worker tools' key for the terminal with this token: given once,
+    /// to its plugin as the session starts, and kept in that process. Every
+    /// process in the terminal has the token (its env), so only a call with
+    /// the key is one the plugin made after Claude's permission check.
+    pub fn claim_tools_key(&self, token: &str) -> Option<String> {
+        let mut grants = lock(&self.mod_grants);
+        let grant = grants.get_mut(token)?;
+        if grant.pane_id.is_none() || grant.tools_key.is_some() {
+            return None;
+        }
+        let key = workbench_core::token::generate().ok()?;
+        grant.tools_key = Some(key.clone());
+        Some(key)
+    }
+
+    /// Whether the pane's live terminal runs its `claude` under the sandbox runtime.
+    pub fn pane_sandboxed(&self, pane_id: &str) -> bool {
+        lock(&self.mod_grants).values().any(|g| {
+            g.sandboxed
+                && g.pane_id.as_deref() == Some(pane_id)
+                && g.terminal_id
+                    .as_deref()
+                    .is_some_and(|t| self.terminal_alive(t))
+        })
     }
 
     /// Withdraw a terminal's token: its plugin can no longer attach or post.
@@ -864,6 +895,9 @@ impl AgentManager {
         // Outside the lock: its end waits on its driver lock. The start lock
         // keeps a re-attach from slipping in meanwhile.
         session.replace();
+        let require_sandbox = lock(&self.mod_grants)
+            .get(&link.token)
+            .is_some_and(|g| g.require_sandbox);
         self.revoke_grant(&link.token);
         // One `claude` per session file: the old one goes before the new one starts.
         if let Some(old) = &link.terminal_id {
@@ -893,6 +927,7 @@ impl AgentManager {
                 codex_session: None,
                 native: false,
                 plugin_checked: verified.then(|| checked.clone()),
+                require_sandbox,
             };
         let Some((to_id, to_dir)) = to else {
             self.open_terminal(terminals, open(req.claude_account_id.clone(), true), |_| {})?;
@@ -1375,6 +1410,8 @@ mod tests {
             terminal_id: None,
             session_ids: Vec::new(),
             sandboxed: false,
+            require_sandbox: false,
+            tools_key: None,
         };
         let agents = AgentManager::default();
         assert!(
@@ -1417,6 +1454,8 @@ mod tests {
                 terminal_id: None,
                 session_ids: Vec::new(),
                 sandboxed: false,
+                require_sandbox: false,
+                tools_key: None,
             })
             .unwrap();
         let sid = "5e5e5e5e-0000-4000-8000-0000000000ad";

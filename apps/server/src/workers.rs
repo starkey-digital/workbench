@@ -212,19 +212,23 @@ pub struct Tools {
 /// Held from counting a coordinator's workers to opening the next one, so
 /// two starts at once can't both get under the cap.
 static STARTING: Mutex<()> = Mutex::new(());
-/// When each worker was started, to tell a slow start from one that never
-/// came (a `claude` that failed in its shell leaves the shell running).
-static STARTED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
-/// How long a worker may take to attach before it counts as stalled.
+/// When each worker's current spawn (its pane's `generation`) was first seen,
+/// to tell a slow start from one that never came: a `claude` that failed in
+/// its shell leaves the shell running.
+static SPAWNS: Mutex<Option<HashMap<String, (u64, Instant)>>> = Mutex::new(None);
+/// How long a worker's spawn may take to attach before it counts as stalled.
 const STALLED_AFTER: Duration = Duration::from_secs(120);
 
-fn started(id: &str) -> Option<Instant> {
-    STARTED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()?
-        .get(id)
-        .copied()
+fn spawned_at(id: &str, generation: u64) -> Instant {
+    let mut spawns = SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = spawns
+        .get_or_insert_with(HashMap::new)
+        .entry(id.to_string())
+        .or_insert((generation, Instant::now()));
+    if seen.0 != generation {
+        *seen = (generation, Instant::now());
+    }
+    seen.1
 }
 
 impl Tools {
@@ -358,13 +362,9 @@ impl Tools {
             command: None,
             codex_mode: (kind == PaneKind::Codex).then_some(CodexMode::AppServer),
             owner: Some(self.coordinator.clone()),
+            sandboxed: self.sandboxed,
         })?;
         let id = applied.pane_id.context("the worker's pane didn't open")?;
-        STARTED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_or_insert_with(HashMap::new)
-            .insert(id.clone(), Instant::now());
         text(&json!({ "id": id, "status": "starting" }))
     }
 
@@ -415,10 +415,16 @@ impl Tools {
     }
 
     fn message(&self, a: Message) -> Result<String> {
-        self.worker(&a.id)?;
+        let worker = self.worker(&a.id)?;
         let text = a.text.trim();
         if text.is_empty() {
             bail!("the message is empty");
+        }
+        // One started before this chat was sandboxed may run outside it.
+        if self.sandboxed
+            && !(worker.pane.kind == PaneKind::Claude && self.agents.pane_sandboxed(&a.id))
+        {
+            bail!("this worker runs outside the sandbox this chat runs in, so it can't be sent prompts from here");
         }
         let session = self
             .sessions()
@@ -428,6 +434,10 @@ impl Tools {
             .filter(|(s, _)| !s.exited)
             .map(|(_, session)| session)
             .context("the worker isn't running (still starting, or it exited)")?;
+        // Its launch prompt first, so this one's wait is on a turn of its own.
+        if !session.has_prompt() {
+            bail!("the worker hasn't taken its first prompt yet: wait_for_workers, then send this");
+        }
         session.prompt(text, &[], &[], false)?;
         Ok("Sent.".into())
     }
@@ -437,8 +447,8 @@ impl Tools {
         self.workspace.command(Command::ClosePane {
             pane_id: id.clone(),
         })?;
-        if let Some(started) = STARTED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            started.remove(&id);
+        if let Some(spawns) = SPAWNS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            spawns.remove(&id);
         }
         Ok("Stopped.".into())
     }
@@ -505,7 +515,7 @@ fn status(w: Located, live: Option<&Live>) -> Worker {
             ),
             Status::Exited => ("exited", true, None, None),
             Status::Starting | Status::Running
-                if started(&w.pane.id).is_some_and(|at| at.elapsed() >= STALLED_AFTER) =>
+                if spawned_at(&w.pane.id, w.generation).elapsed() >= STALLED_AFTER =>
             {
                 (
                     "stalled",

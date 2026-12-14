@@ -1,6 +1,6 @@
-//! The worker tools (`/mod/tools`): a coordinator's terminal token starts,
-//! reads, prompts, waits on and stops workers, reaches no one else's, and a
-//! worker starts none of its own. Its own test binary because it sets
+//! The worker tools (`/mod/tools`): a coordinator's terminal token, with the
+//! tools key its plugin claimed, starts, reads, prompts, waits on and stops
+//! workers, reaches no one else's, and a worker starts none of its own. Its own test binary because it sets
 //! process-global env.
 #![cfg(unix)]
 
@@ -62,20 +62,47 @@ async fn link(dir: &Path, sid: &str) -> (String, String) {
     panic!("{sid}'s terminal never started");
 }
 
+/// `POST /mod/tools` with a terminal's token: its status and body.
+async fn claim(url: &str, token: &str) -> (u16, Value) {
+    let res = reqwest::Client::new()
+        .post(format!("{url}/mod/tools"))
+        .header("x-workbench-mod-token", token)
+        .send()
+        .await
+        .unwrap();
+    let status = res.status().as_u16();
+    (status, res.json().await.unwrap_or(Value::Null))
+}
+
 struct Agent {
     url: String,
     token: String,
+    key: String,
 }
 
 impl Agent {
-    async fn call(&self, name: &str, arguments: Value) -> (Value, bool) {
-        let res = reqwest::Client::new()
+    /// The terminal's agent, holding the tools key its plugin claims first.
+    async fn claimed(url: String, token: String) -> Self {
+        let (status, body) = claim(&url, &token).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["tools"].as_array().unwrap().len(), 7);
+        let key = body["key"].as_str().unwrap().to_string();
+        Self { url, token, key }
+    }
+
+    async fn post_call(&self, key: &str, name: &str, arguments: Value) -> reqwest::Response {
+        reqwest::Client::new()
             .post(format!("{}/mod/tools/call", self.url))
             .header("x-workbench-mod-token", &self.token)
+            .header("x-workbench-tools-key", key)
             .json(&json!({ "name": name, "arguments": arguments }))
             .send()
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    async fn call(&self, name: &str, arguments: Value) -> (Value, bool) {
+        let res = self.post_call(&self.key, name, arguments).await;
         assert_eq!(res.status(), 200);
         let body: Value = res.json().await.unwrap();
         let text = body["text"].as_str().unwrap().to_string();
@@ -132,29 +159,26 @@ async fn a_coordinator_drives_only_its_own_workers() {
         let links = links.clone();
         async move {
             let (url, token) = link(&links, sid).await;
-            Agent { url, token }
+            Agent::claimed(url, token).await
         }
     };
     let coordinator = agent(COORDINATOR).await;
     let stranger = agent(STRANGER).await;
 
-    let tools: Value = reqwest::Client::new()
-        .get(format!("{}/mod/tools", coordinator.url))
-        .header("x-workbench-mod-token", &coordinator.token)
-        .send()
+    // The key goes out once: another process in the terminal, which has the
+    // token too, gets none and can't call without it.
+    assert_eq!(claim(&coordinator.url, &coordinator.token).await.0, 403);
+    assert_eq!(claim(&coordinator.url, "not-a-terminal-token").await.0, 403);
+    let keyless = coordinator
+        .post_call("", "list_workers", json!({}))
         .await
-        .unwrap()
-        .json()
+        .status();
+    assert_eq!(keyless, 403);
+    let wrong = coordinator
+        .post_call(&stranger.key, "list_workers", json!({}))
         .await
-        .unwrap();
-    assert_eq!(tools.as_array().unwrap().len(), 7);
-    let unknown = reqwest::Client::new()
-        .get(format!("{}/mod/tools", coordinator.url))
-        .header("x-workbench-mod-token", "not-a-terminal-token")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(unknown.status(), 403);
+        .status();
+    assert_eq!(wrong, 403);
 
     let started = coordinator
         .ok(
@@ -218,10 +242,7 @@ async fn a_coordinator_drives_only_its_own_workers() {
 
     // The worker itself starts none of its own.
     let worker_sid = owned[0].pane.session_id.clone().unwrap();
-    let worker = Agent {
-        url: coordinator.url.clone(),
-        token: link(&links, &worker_sid).await.1,
-    };
+    let worker = Agent::claimed(coordinator.url.clone(), link(&links, &worker_sid).await.1).await;
     let refused = worker
         .refused(
             "start_worker",

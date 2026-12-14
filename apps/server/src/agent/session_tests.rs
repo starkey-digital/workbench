@@ -256,36 +256,48 @@ fn a_prompt_is_taken_by_the_turn_it_starts_or_joins() {
     let none: &[String] = &[];
     // Its echo starts a turn, after 2 had ended: the third end answers it.
     assert_eq!(
-        follow_prompt(&P::Sent, &["u1"], none, true, 2),
+        follow_prompt(&P::Sent, &["u1"], none, true, 2, false),
         Some(P::Taken(2))
     );
     assert_eq!(
-        follow_prompt(&P::Sent, &[], none, false, 2),
+        follow_prompt(&P::Sent, &[], none, false, 2, false),
         None,
         "not yet"
     );
     // Put into a running turn: taken once read while that turn runs...
     let unread = vec!["q1".to_string()];
-    let queued = follow_prompt(&P::Sent, &["q1"], &unread, true, 2);
+    let queued = follow_prompt(&P::Sent, &["q1"], &unread, true, 2, false);
     assert_eq!(queued, Some(P::Queued("q1".into())));
     assert_eq!(
-        follow_prompt(&P::Queued("q1".into()), &[], &unread, true, 2),
+        follow_prompt(&P::Queued("q1".into()), &[], &unread, true, 2, false),
         None
     );
     assert_eq!(
-        follow_prompt(&P::Queued("q1".into()), &[], none, true, 2),
+        follow_prompt(&P::Queued("q1".into()), &[], none, true, 2, false),
         Some(P::Taken(2))
     );
     // ...or by the next turn, when the running one ends first.
     assert_eq!(
-        follow_prompt(&P::Queued("q1".into()), &[], none, false, 3),
+        follow_prompt(&P::Queued("q1".into()), &[], none, false, 3, false),
         Some(P::Next)
     );
-    assert_eq!(follow_prompt(&P::Next, &[], none, false, 3), None);
+    assert_eq!(follow_prompt(&P::Next, &[], none, false, 3, false), None);
     assert_eq!(
-        follow_prompt(&P::Next, &[], none, true, 3),
+        follow_prompt(&P::Next, &[], none, true, 3, false),
         Some(P::Taken(3))
     );
+    // The plugin's word that it started no turn; an older turn's end isn't.
+    assert_eq!(
+        follow_prompt(&P::Sent, &[], none, false, 2, true),
+        Some(P::Failed)
+    );
+    assert_eq!(
+        follow_prompt(&P::Queued("q1".into()), &[], &unread, true, 2, true),
+        None
+    );
     // Taken stays taken.
-    assert_eq!(follow_prompt(&P::Taken(3), &["u2"], none, true, 3), None);
+    assert_eq!(
+        follow_prompt(&P::Taken(3), &["u2"], none, true, 3, false),
+        None
+    );
 }

@@ -189,6 +189,8 @@ let runTool: string | undefined;
 const workerToolNames = new Map<string, string>();
 const WORKER_TOOLS_MS = 5_000;
 let workerLink: ServerLink | undefined;
+// Their key: given once per terminal, so claimed and registered once per process.
+let workerKey = '';
 const pendingAsks = new PendingAsks();
 // Approvals the terminal's own dialog asks (no chat was open): tool call id →
 // request id, and whether the main thread asked it (a background agent's
@@ -487,10 +489,13 @@ export const register: Register = (on) => {
 		// Before the first prompt, which may already ask to delegate; bounded, as
 		// `claude` waits on this hook (a server that is down offers none).
 		workerLink = { url, token };
-		const workers = await server.within(WORKER_TOOLS_MS, workerTools(fetch, workerLink), after);
-		for (const spec of workers ?? []) {
-			const registered = await $.tool.register(spec).catch(() => undefined);
-			if (registered) workerToolNames.set(registered.tool, spec.name);
+		if (!workerKey) {
+			const workers = await server.within(WORKER_TOOLS_MS, workerTools(fetch, workerLink), after);
+			workerKey = workers?.key ?? '';
+			for (const spec of workers?.tools ?? []) {
+				const registered = await $.tool.register(spec).catch(() => undefined);
+				if (registered) workerToolNames.set(registered.tool, spec.name);
+			}
 		}
 		// Bounded: `claude` waits on this hook before its first prompt. A failed
 		// hello (the server is down, or another terminal still holds the session)
@@ -1280,7 +1285,8 @@ export const register: Register = (on) => {
 	on('tool.run', { tool: /^mcp__workbench__/ }, async ($, e, next) => {
 		const worker = workerToolNames.get(e.tool);
 		if (!worker || !workerLink) return next(e);
-		return callWorkerTool((u, i) => $.http.fetch(u, i), workerLink, worker, toolArguments(e));
+		const fetch = (u: string, i: Parameters<typeof $.http.fetch>[1]) => $.http.fetch(u, i);
+		return callWorkerTool(fetch, workerLink, workerKey, worker, toolArguments(e));
 	});
 
 	// Structured results (an Artifact's link) and subagents for the tasks panel.

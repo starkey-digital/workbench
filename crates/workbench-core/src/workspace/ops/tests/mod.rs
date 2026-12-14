@@ -36,6 +36,7 @@ fn session(kind: PaneKind) -> Command {
         command: None,
         codex_mode: None,
         owner: None,
+        sandboxed: false,
     }
 }
 
@@ -50,6 +51,7 @@ fn in_ws(cmd: Command, ws: &str) -> Command {
             command,
             codex_mode,
             owner,
+            sandboxed,
             ..
         } => Command::NewSession {
             target: Target::Workspace {
@@ -63,6 +65,7 @@ fn in_ws(cmd: Command, ws: &str) -> Command {
             command,
             codex_mode,
             owner,
+            sandboxed,
         },
         c => c,
     }

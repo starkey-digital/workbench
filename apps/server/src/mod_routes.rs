@@ -71,12 +71,19 @@ fn token(headers: &HeaderMap) -> ApiResult<&str> {
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "missing terminal token"))
 }
 
-/// The worker tools of the pane this terminal's token was issued to.
+const TOOLS_KEY_HEADER: &str = "x-workbench-tools-key";
+
+/// The worker tools of the pane this terminal's token was issued to, for the
+/// holder of its key.
 fn coordinator(state: &AppState, headers: &HeaderMap) -> ApiResult<crate::workers::Tools> {
+    let key = headers
+        .get(TOOLS_KEY_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
     let (pane, sandboxed) = state
         .agents
-        .grant_pane(token(headers)?)
-        .ok_or_else(|| err(StatusCode::FORBIDDEN, "this terminal has no Workbench pane"))?;
+        .grant_pane(token(headers)?, key)
+        .ok_or_else(|| err(StatusCode::FORBIDDEN, "no worker tools for this terminal"))?;
     Ok(crate::workers::Tools {
         workspace: state.workspace.clone(),
         agents: state.agents.clone(),
@@ -85,10 +92,16 @@ fn coordinator(state: &AppState, headers: &HeaderMap) -> ApiResult<crate::worker
     })
 }
 
-/// `GET /mod/tools`: the worker tools, for the plugin to register.
+/// `POST /mod/tools`: the worker tools and their key, for the plugin to
+/// register; answered once per terminal (`AgentManager::claim_tools_key`).
 pub async fn tools(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    coordinator(&state, &headers)?;
-    Ok(Json(crate::workers::specs()))
+    let key = state
+        .agents
+        .claim_tools_key(token(&headers)?)
+        .ok_or_else(|| err(StatusCode::FORBIDDEN, "no worker tools for this terminal"))?;
+    Ok(Json(
+        json!({ "key": key, "tools": crate::workers::specs() }),
+    ))
 }
 
 #[derive(Deserialize)]

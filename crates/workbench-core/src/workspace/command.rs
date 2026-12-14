@@ -70,6 +70,9 @@ pub enum Command {
         /// The coordinator pane starting this one as its worker.
         #[serde(default)]
         owner: Option<String>,
+        /// See `Pane::sandboxed`.
+        #[serde(default)]
+        sandboxed: bool,
     },
     /// Ends the pane's process everywhere; the tab goes with its last pane.
     ClosePane {
