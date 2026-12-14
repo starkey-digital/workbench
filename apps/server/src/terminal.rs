@@ -722,11 +722,11 @@ fn create(
             sandboxed: body.claude_session.is_some()
                 && workbench_core::claude_launch::sandboxed(settings),
             require_sandbox: body.require_sandbox,
+            // What its command carries: a resume or a dropped prompt has none.
             prompted: body
                 .claude_session
                 .as_ref()
-                .and_then(|s| s.prompt.as_deref())
-                .is_some_and(|p| !p.trim().is_empty()),
+                .is_some_and(workbench_core::claude_launch::starts_turn),
             tools_key: None,
         })?
         .unzip();

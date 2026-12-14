@@ -717,13 +717,19 @@ impl AgentSession {
 
     /// Send `text` only if `ready` still holds, both under one gate, so two
     /// callers can't both find it ready (`workers.rs`). `false`: not sent.
+    /// Only a ready session takes one (a resumed Codex thread has its history
+    /// in), and only between turns: checked under the driver lock it's sent under.
     pub fn prompt_if(&self, text: &str, ready: impl FnOnce(&Self) -> bool) -> Result<bool> {
         let _gate = lock(&self.worker_gate);
-        if !ready(self) {
+        let started = matches!(*lock(&self.ready), Some(Ok(_)));
+        if !started || !ready(self) {
             return Ok(false);
         }
-        self.prompt(text, &[], &[], false)?;
-        Ok(true)
+        let busy = std::cell::Cell::new(false);
+        match self.prompt_with(text, &[], &[], false, Some(&busy)) {
+            Err(_) if busy.get() => Ok(false),
+            sent => sent.map(|()| true),
+        }
     }
 
     /// A chat prompt was sent to it since it attached.
@@ -858,6 +864,13 @@ impl AgentSession {
         let since = *lock(&self.busy_since);
         let effects = op(&mut d)?;
         self.note_busy(was_busy, d.view(), || what.to_string());
+        // A `turn/start` that timed out (`tick`) is refused like one codex answered.
+        if effects.prompt_rejected {
+            let mut last = lock(&self.last_prompt);
+            if *last == LastPrompt::Sent {
+                *last = LastPrompt::Failed;
+            }
+        }
         for frame in &effects.frames {
             self.frames.emit(d.view(), frame.to_string());
         }
@@ -909,6 +922,18 @@ impl AgentSession {
         files: &[PromptFile],
         now: bool,
     ) -> Result<()> {
+        self.prompt_with(text, images, files, now, None)
+    }
+
+    /// `idle_only`: refuse, and set it, if a turn is running when it would go.
+    fn prompt_with(
+        &self,
+        text: &str,
+        images: &[PromptImage],
+        files: &[PromptFile],
+        now: bool,
+        idle_only: Option<&std::cell::Cell<bool>>,
+    ) -> Result<()> {
         let Ok(_gate) = self.prompt_gate.try_read() else {
             bail!("Wait for the rewind to finish.");
         };
@@ -918,7 +943,7 @@ impl AgentSession {
             .flatten();
         let before = (text != KEEPALIVE_PROMPT)
             .then(|| std::mem::replace(&mut *lock(&self.last_prompt), LastPrompt::Sent));
-        let result = self.send_prompt(text, images, files, now, snapshot);
+        let result = self.send_prompt(text, images, files, now, snapshot, idle_only);
         // Not sent: nothing will take it.
         if let (Err(_), Some(before)) = (&result, before) {
             let mut last = lock(&self.last_prompt);
@@ -936,7 +961,18 @@ impl AgentSession {
         files: &[PromptFile],
         now: bool,
         snapshot: Option<Snapshot>,
+        idle_only: Option<&std::cell::Cell<bool>>,
     ) -> Result<()> {
+        let between_turns = |d: &Driver| {
+            let busy = idle_only.is_some() && d.view().meta().busy;
+            if let Some(flag) = idle_only {
+                flag.set(busy);
+            }
+            if busy {
+                bail!("a turn is running");
+            }
+            Ok(())
+        };
         if self.link.is_some() && !(images.is_empty() && files.is_empty()) {
             let (text, paths) =
                 super::attachment::attachments_saved(&self.id(), text, images, files)?;
@@ -944,13 +980,19 @@ impl AgentSession {
             let waiting = self.await_echo(&text, snapshot);
             self.sent(
                 waiting,
-                self.run("prompt", |d| d.prompt_attached(&text, &paths, now)),
+                self.run("prompt", |d| {
+                    between_turns(d)?;
+                    d.prompt_attached(&text, &paths, now)
+                }),
             )
         } else {
             let waiting = self.await_echo(text, snapshot);
             self.sent(
                 waiting,
-                self.run("prompt", |d| d.prompt(text, images, files, now)),
+                self.run("prompt", |d| {
+                    between_turns(d)?;
+                    d.prompt(text, images, files, now)
+                }),
             )
         }
     }

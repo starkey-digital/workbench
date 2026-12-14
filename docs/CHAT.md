@@ -33,9 +33,9 @@ An agent can start other agents and coordinate them (`apps/server/src/workers.rs
   - `Sent` until a user item folds. One that isn't queued is `Taken` by the turn it starts or joins.
   - A queued one (`unread_queued`) is `Taken` once read while its turn runs.
   - If that turn ends first, it is `Next`, and the next turn takes it.
-  - One refused before any turn is `Failed`, which counts as answered: the plugin's `promptFailed` (a `wbmod-failed-` line), or a Codex `turn/start` error (`Effects.prompt_rejected`).
+  - One refused before any turn is `Failed`, which counts as answered: the plugin's `promptFailed` (a `wbmod-failed-` line), or a Codex `turn/start` error or timeout (`Effects.prompt_rejected`, from a line or the `tick`).
   - `answered()` is true once a turn ends after it was taken. A launch prompt isn't tracked, so the first turn's end settles it.
-  - `message_worker` sends one prompt at a time, checking and sending under one gate (`AgentSession::prompt_if`): the worker's last one, or its launch prompt, must be answered first, so each wait is on a turn of its own. A Claude worker launched without a prompt (`ModGrant.prompted`, e.g. a restart after its first spawn failed) takes one straight away. A Codex worker sends its launch prompt as a chat prompt right after it starts (`Launch::Codex.prompted`, cleared on a relaunch), so one started without (a resumed thread after a restart) takes one straight away.
+  - `message_worker` sends one prompt at a time, checking and sending under one gate (`AgentSession::prompt_if`): the session must be ready (a resumed Codex thread has its history in), no turn may be running (checked under the driver lock it's sent under), and the worker's last one, or its launch prompt, must be answered first, so each wait is on a turn of its own. A Claude worker whose command carries no prompt (`ModGrant.prompted`, from `claude_launch::starts_turn`: a resume, a restart after its first spawn failed, or one Windows dropped) takes one straight away. A Codex worker sends its launch prompt as a chat prompt right after it starts (`Launch::Codex.prompted`, cleared on a relaunch), so one started without (a resumed thread after a restart) takes one straight away.
 - **Reading.** `read_worker` renders the newest items as lines: prompts, replies (4,000 characters each) and tool calls (300).
 
 ## Chat view
