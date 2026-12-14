@@ -380,6 +380,8 @@ jobs:
     needs: [changelog, build, android]
     permissions:
       contents: write
+      issues: write
+      pull-requests: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -445,33 +447,71 @@ jobs:
           echo "::error::could not move release to the ${VERSION} plugin"; exit 1
 
       - name: Publish release
+        id: publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit ${{ github.ref_name }} --draft=false --repo ${{ github.repository }}
 
-      # A PR that fixes a Sentry issue starts a line of its body with `Fixes WORKBENCH-X`,
-      # which Kodiak's squash puts in the commit. Once the release is out, resolve every
-      # issue named since the previous tag *in this release*, so events from older builds
-      # still in use don't reopen it; one from this release or later is a regression. The
-      # release is already published, so a failure here only fails this step; resolving
-      # needs a token with event:write.
-      - name: Resolve fixed Sentry issues
+      - name: Find the previous release
+        id: prev
+        run: echo "tag=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+
+      # The usual GitHub convention: issues close at merge (fixed in code), and the release
+      # says when they shipped. Every PR merged since the previous tag, and every issue
+      # those merges closed, gets a comment linking this release and the `released` label;
+      # one already labelled is left, so a re-run doesn't comment twice.
+      - name: Mark PRs and issues released
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PREV: ${{ steps.prev.outputs.tag }}
         run: |
-          api=https://sentry.starkeydigital.com/api/0
-          prev=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
-          ids=$(git log ${prev:+"$prev.."}"$GITHUB_REF_NAME" --format=%B \
-            | grep -oiE '^ *(fix(es|ed)?|close[sd]?|resolve[sd]?):? +WORKBENCH-[0-9A-Z]+' \
-            | tr '[:lower:]' '[:upper:]' | grep -oE 'WORKBENCH-[0-9A-Z]+' | sort -u || true)
-          [ -n "$ids" ] || { echo "No Sentry issues named since ${prev:-the first commit}"; exit 0; }
-          body=$(jq -nc --arg r "workbench@${GITHUB_REF_NAME#v}" '{status:"resolved",statusDetails:{inRelease:$r}}')
-          failed=0
-          for id in $ids; do
-            group=$(curl -fsS -H "Authorization: Bearer $SENTRY_AUTH_TOKEN" "$api/organizations/starkey-digital/shortids/$id/" | jq -r .groupId) \
-              && curl -fsS -o /dev/null -X PUT -H "Authorization: Bearer $SENTRY_AUTH_TOKEN" \
-                   -H 'Content-Type: application/json' -d "$body" "$api/projects/starkey-digital/workbench/issues/?id=$group" \
-              && echo "Resolved $id in workbench@${GITHUB_REF_NAME#v}" \
-              || { echo "::error::could not resolve $id in Sentry (the token needs event:write)"; failed=1; }
+          repo=${{ github.repository }}
+          url="https://github.com/${repo}/releases/tag/${GITHUB_REF_NAME}"
+          gh label create released --repo "$repo" --color 0e8a16 --description 'Shipped in a published release' --force
+          range=${PREV:+"$PREV.."}"$GITHUB_REF_NAME"
+          shas=$(git rev-list "$range")
+          in_range() { [ -n "$1" ] && grep -qx "$1" <<<"$shas"; }
+          failed=0 prs="" issues=""
+          # A PR counts only if it merged into this range; the issues it closed (its links
+          # in this repo) count with it. GitHub records those closes without a commit.
+          for pr in $(git log "$range" --format=%s | grep -oE '\(#[0-9]+\)$' | tr -d '(#)' | sort -un || true); do
+            info=$(gh pr view "$pr" --repo "$repo" --json mergeCommit,closingIssuesReferences \
+              -q "(.mergeCommit.oid // \"-\"), (.closingIssuesReferences[] | select(.url | startswith(\"https://github.com/${repo}/issues/\")) | .number)") \
+              || { echo "::error::could not read PR #${pr}"; failed=1; continue; }
+            in_range "$(head -n1 <<<"$info")" || continue
+            prs="$prs $pr" issues="$issues $(tail -n +2 <<<"$info" | tr '\n' ' ')"
+          done
+          # Closing keywords in the squashed commits close issues without linking a PR: one
+          # counts if any of its close events names a commit in this range.
+          for n in $(git log "$range" --format=%B | grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]+' | grep -oE '[0-9]+$' | sort -un || true); do
+            closes=$(gh api --paginate "repos/${repo}/issues/${n}/events" --jq '.[] | select(.event == "closed") | .commit_id // empty') \
+              || { echo "::error::could not read #${n}'s events"; failed=1; continue; }
+            for sha in $closes; do in_range "$sha" && { issues="$issues $n"; break; }; done
+          done
+          for n in $(printf '%s\n' $prs $issues | sort -un); do
+            labels=$(gh api "repos/${repo}/issues/${n}" --jq '.labels[].name') \
+              || { echo "::error::could not read #${n}"; failed=1; continue; }
+            if grep -qx released <<<"$labels"; then continue; fi
+            gh api "repos/${repo}/issues/${n}/comments" -f body="Released in [${GITHUB_REF_NAME}](${url})." >/dev/null \
+              && gh api "repos/${repo}/issues/${n}/labels" -f 'labels[]=released' >/dev/null \
+              && echo "Marked #${n} released" \
+              || { echo "::error::could not mark #${n} released"; failed=1; }
           done
           exit $failed
+
+      # A PR that fixes a Sentry issue starts a line of its body with `Fixes WORKBENCH-X`,
+      # which Kodiak's squash puts in the commit. The merge already resolved it in the next
+      # release (sentry-fixed.yml). One an event reopened since then is resolved here *in
+      # this release*, so only an event from this release or later is a regression; the rest
+      # are left as they are. The release is already published, so a failure here only
+      # fails this step.
+      - name: Resolve fixed Sentry issues
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          PREV: ${{ steps.prev.outputs.tag }}
+        run: |
+          release="workbench@${GITHUB_REF_NAME#v}"
+          git log ${PREV:+"$PREV.."}"$GITHUB_REF_NAME" --format=%B \
+            | bash .github/scripts/sentry-resolve.sh "$(jq -nc --arg r "$release" '{inRelease:$r}')" "$release"
