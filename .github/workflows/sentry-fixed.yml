@@ -1,0 +1,30 @@
+name: Sentry fixed in code
+
+# A merge that names `Fixes WORKBENCH-X` marks the issue resolved in the next release:
+# fixed in code, while events from the builds people still run don't reopen it. The
+# release workflow then resolves it in the exact release once that's published.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Sentry anchors "next release" to the newest release it knows, so a run after this
+      # commit was tagged (a re-run) would anchor past the fix, or re-resolve a regression
+      # the release reported: leave those to the release workflow's publish job.
+      - name: Resolve named Sentry issues in the next release
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          tag=$(git tag --contains "$GITHUB_SHA" --list 'v*' | head -n1)
+          [ -z "$tag" ] || { echo "Already in ${tag}: its release resolves these"; exit 0; }
+          jq -r '.commits[].message' "$GITHUB_EVENT_PATH" | bash .github/scripts/sentry-resolve.sh '{"inNextRelease":true}' 'the next release'
