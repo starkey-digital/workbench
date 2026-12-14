@@ -4,6 +4,7 @@
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { cn } from '@workbench/ui';
+	import { on } from 'svelte/events';
 	import type { ChangeScope, ChatChanges } from './chat-changes.svelte';
 	import DiffNote from './DiffNote.svelte';
 	import DiffView from './DiffView.svelte';
@@ -48,6 +49,11 @@
 <section
 	class="flex max-h-[60vh] w-full flex-col rounded-lg border border-wb-hair bg-wb-panel text-sm"
 	aria-label="Changes"
+	{@attach (node: HTMLElement) =>
+		on(node, 'keydown', (e) => {
+			// Esc in the panel never reaches the chat, where it stops the agent's turn.
+			if (e.key === 'Escape') e.stopPropagation();
+		})}
 >
 	<header class="flex flex-wrap items-center gap-2 px-3.5 pt-3">
 		<FileDiffIcon class="size-4 shrink-0 text-wb-ink-mute" aria-hidden="true" />
@@ -87,10 +93,6 @@
 					type="button"
 					class="mr-1 flex items-center gap-1 rounded-md bg-wb-accent px-2 py-0.5 text-xs font-semibold text-wb-accent-ink hover:brightness-110 focus-visible:ring-2 focus-visible:ring-wb-accent/50 focus-visible:outline-none"
 					title="Put your notes in the message box as one message"
-					onkeydown={(e) => {
-						// Esc here does nothing, rather than reach the chat and stop the agent's turn.
-						if (e.key === 'Escape') e.stopPropagation();
-					}}
 					onclick={() => addNotes()}
 				>
 					<MessageSquarePlusIcon class="size-3.5" aria-hidden="true" />

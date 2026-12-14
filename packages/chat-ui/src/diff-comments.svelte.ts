@@ -136,13 +136,16 @@ function fence(text: string): string {
 	return '`'.repeat(longest + 1);
 }
 
+/** How a message of notes starts. */
+export const NOTES_HEADING = 'Review notes on your changes:';
+
 /** The notes as one message, each quoting the lines it's about. */
 export function notesPrompt(comments: DiffComment[]): string {
 	const notes = comments.map((c) => {
 		const f = fence(c.quote);
 		return `${c.path}, ${c.label}:\n${f}diff\n${c.quote}\n${f}\n${c.body}`;
 	});
-	return `Review notes on your changes:\n\n${notes.join('\n\n')}`;
+	return `${NOTES_HEADING}\n\n${notes.join('\n\n')}`;
 }
 
 /** The chat's notes on its diffs, kept across refreshes and scopes until resolved. */
