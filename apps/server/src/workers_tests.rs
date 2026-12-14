@@ -2,57 +2,27 @@ use serde_json::json;
 use workbench_core::claude_transcript::{ToolStatus, TranscriptItem};
 
 use super::{phase, render, specs, Phase};
-use crate::agent::LastPrompt;
 
-fn idle(turn_ended_at: Option<u64>, last_prompt: LastPrompt) -> (&'static str, bool) {
+fn p(exited: bool, waiting: bool, working: bool, answered: bool) -> (&'static str, bool) {
     phase(Phase {
-        exited: false,
-        waiting: false,
-        working: false,
-        turn_ended_at,
-        last_prompt,
+        exited,
+        waiting,
+        working,
+        answered,
     })
 }
 
 #[test]
-fn a_worker_is_done_once_the_turn_that_took_its_last_prompt_ended() {
-    assert_eq!(
-        idle(None, LastPrompt::None),
-        ("idle", false),
-        "its launch turn hasn't ended"
-    );
-    assert_eq!(
-        idle(Some(10), LastPrompt::None),
-        ("idle", true),
-        "its launch turn ended"
-    );
-    assert_eq!(
-        idle(Some(30), LastPrompt::Sent("more".into())),
-        ("idle", false),
-        "a turn ended before the CLI took the prompt"
-    );
-    assert_eq!(
-        idle(Some(10), LastPrompt::Echoed(20)),
-        ("idle", false),
-        "an older turn"
-    );
-    assert_eq!(idle(Some(30), LastPrompt::Echoed(20)), ("idle", true));
+fn an_idle_worker_is_done_once_its_last_prompt_was_answered() {
+    assert_eq!(p(false, false, false, false), ("idle", false));
+    assert_eq!(p(false, false, false, true), ("idle", true));
 }
 
 #[test]
 fn waiting_and_exited_workers_are_done_and_working_ones_are_not() {
-    let p = |exited, waiting, working| {
-        phase(Phase {
-            exited,
-            waiting,
-            working,
-            turn_ended_at: None,
-            last_prompt: LastPrompt::Echoed(5),
-        })
-    };
-    assert_eq!(p(false, false, true), ("working", false));
-    assert_eq!(p(false, true, true), ("waiting", true));
-    assert_eq!(p(true, true, false), ("exited", true));
+    assert_eq!(p(false, false, true, true), ("working", false));
+    assert_eq!(p(false, true, true, false), ("waiting", true));
+    assert_eq!(p(true, true, false, false), ("exited", true));
 }
 
 #[test]

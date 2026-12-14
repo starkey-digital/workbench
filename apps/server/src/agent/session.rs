@@ -24,6 +24,7 @@ use super::driver::{Driver, Effects, Launch};
 use super::frames::{Frame, Frames};
 use super::modlink::ModLink;
 use super::{lock, now_ms, AgentKind, AgentSummary, PromptFile, PromptImage, StartAgent};
+use workbench_core::checkpoint::Snapshot;
 
 /// Items in an attach snapshot; older history stays on disk.
 pub(super) const SNAPSHOT_ITEMS: usize = 500;
@@ -60,15 +61,51 @@ fn reset_target(line: &str) -> Option<(String, bool)> {
     Some((id, value["resumed"] == true))
 }
 
-/// The newest chat prompt sent through [`AgentSession::prompt`] (not a
-/// keep-alive, nor one with attachments, whose echo carries their mentions).
+/// Where the newest chat prompt sent through [`AgentSession::prompt`] (not a
+/// keep-alive) is, so a worker's coordinator waits on the turn that took it
+/// (`workers.rs`). Followed by [`follow_prompt`] as lines fold.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LastPrompt {
     None,
-    /// Its text, until its echo arrives.
-    Sent(String),
-    /// Unix ms its echo arrived: the CLI took it.
-    Echoed(u64),
+    /// On its way to the CLI.
+    Sent,
+    /// Put into a running turn that hasn't read it yet: this user item.
+    Queued(String),
+    /// That turn ended first: it runs as the next turn.
+    Next,
+    /// Taken by the CLI when this many turns had ended: the next end answers it.
+    Taken(u64),
+}
+
+/// What a folded line makes of the last prompt. `new_users` are the ids of
+/// the user items it added or changed, `unread` the queued ones no request
+/// has read, `ended` the turns ended so far. A user item that isn't queued
+/// started or joined a turn; a queued one is taken once read while its turn
+/// runs, or by the next turn when that turn ends first.
+pub fn follow_prompt(
+    last: &LastPrompt,
+    new_users: &[&str],
+    unread: &[String],
+    busy: bool,
+    ended: u64,
+) -> Option<LastPrompt> {
+    let queued = |id: &str| unread.iter().any(|u| u == id);
+    match last {
+        LastPrompt::Sent => new_users.first().map(|id| {
+            if queued(id) {
+                LastPrompt::Queued(id.to_string())
+            } else {
+                LastPrompt::Taken(ended)
+            }
+        }),
+        LastPrompt::Queued(id) if !queued(id) => Some(if busy {
+            LastPrompt::Taken(ended)
+        } else {
+            LastPrompt::Next
+        }),
+        LastPrompt::Next if busy => Some(LastPrompt::Taken(ended)),
+        _ => None,
+    }
 }
 
 pub struct AgentSession {
@@ -94,6 +131,8 @@ pub struct AgentSession {
     /// The newest chat prompt, so a worker's coordinator waits on the turn
     /// that took it, not an older one (`workers.rs`).
     last_prompt: Mutex<LastPrompt>,
+    /// Turns ended (keep-alives aside), counted with `turn_ended_at`.
+    turns_ended: AtomicU64,
     frames: Frames,
     /// Held by whatever changes the driver (lines, client messages) across
     /// work done outside the driver lock, so readers (the session list, an
@@ -352,6 +391,7 @@ impl AgentSession {
             updated_at: AtomicU64::new(now_ms()),
             turn_ended_at: Mutex::new(None),
             last_prompt: Mutex::new(LastPrompt::None),
+            turns_ended: AtomicU64::new(0),
             keepalive_turn: AtomicBool::new(false),
             frames: Frames::new(),
             writer: Mutex::new(()),
@@ -619,22 +659,33 @@ impl AgentSession {
         self.link.as_ref()?.terminal_waiting()
     }
 
-    /// See `last_prompt`.
-    pub fn last_prompt(&self) -> LastPrompt {
-        lock(&self.last_prompt).clone()
+    /// A turn ended after the newest chat prompt was taken (or, with none
+    /// sent, any turn ended: a launch prompt's).
+    pub fn answered(&self) -> bool {
+        let ended = self.turns_ended.load(Ordering::SeqCst);
+        match &*lock(&self.last_prompt) {
+            LastPrompt::None => ended > 0,
+            LastPrompt::Taken(at) => ended > *at,
+            LastPrompt::Sent | LastPrompt::Queued(_) | LastPrompt::Next => false,
+        }
     }
 
-    /// A user message just arrived: the last prompt's echo marks when the CLI took it.
-    fn note_echo(&self, view: &dyn ChatView, changed: &[usize]) {
+    /// Follow the last prompt through a folded line (see [`follow_prompt`]).
+    fn note_prompt(&self, view: &dyn ChatView, changed: &[usize]) {
+        let items = view.items();
+        let new_users: Vec<&str> = changed
+            .iter()
+            .filter_map(|&i| match items.get(i) {
+                Some(TranscriptItem::User { id, .. }) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let meta = view.meta();
         let mut last = lock(&self.last_prompt);
-        let LastPrompt::Sent(sent) = &*last else {
-            return;
-        };
-        let echoed = changed.iter().any(|&i| {
-            matches!(view.items().get(i), Some(TranscriptItem::User { text, .. }) if text.trim() == sent)
-        });
-        if echoed {
-            *last = LastPrompt::Echoed(now_ms());
+        let ended = self.turns_ended.load(Ordering::SeqCst);
+        if let Some(next) = follow_prompt(&last, &new_users, &meta.unread_queued, meta.busy, ended)
+        {
+            *last = next;
         }
     }
 
@@ -813,6 +864,27 @@ impl AgentSession {
         let snapshot = (text != KEEPALIVE_PROMPT)
             .then(|| self.snapshot_now())
             .flatten();
+        let before = (text != KEEPALIVE_PROMPT)
+            .then(|| std::mem::replace(&mut *lock(&self.last_prompt), LastPrompt::Sent));
+        let result = self.send_prompt(text, images, files, now, snapshot);
+        // Not sent: nothing will take it.
+        if let (Err(_), Some(before)) = (&result, before) {
+            let mut last = lock(&self.last_prompt);
+            if *last == LastPrompt::Sent {
+                *last = before;
+            }
+        }
+        result
+    }
+
+    fn send_prompt(
+        &self,
+        text: &str,
+        images: &[PromptImage],
+        files: &[PromptFile],
+        now: bool,
+        snapshot: Option<Snapshot>,
+    ) -> Result<()> {
         if self.link.is_some() && !(images.is_empty() && files.is_empty()) {
             let (text, paths) =
                 super::attachment::attachments_saved(&self.id(), text, images, files)?;
@@ -824,22 +896,10 @@ impl AgentSession {
             )
         } else {
             let waiting = self.await_echo(text, snapshot);
-            let tracked = text != KEEPALIVE_PROMPT && images.is_empty() && files.is_empty();
-            let sent = LastPrompt::Sent(text.trim().to_string());
-            let before =
-                tracked.then(|| std::mem::replace(&mut *lock(&self.last_prompt), sent.clone()));
-            let result = self.sent(
+            self.sent(
                 waiting,
                 self.run("prompt", |d| d.prompt(text, images, files, now)),
-            );
-            // Not sent: nothing will echo it.
-            if let (Err(_), Some(before)) = (&result, before) {
-                let mut last = lock(&self.last_prompt);
-                if *last == sent {
-                    *last = before;
-                }
-            }
-            result
+            )
         }
     }
 
@@ -1108,7 +1168,7 @@ impl AgentSession {
         self.note_busy(was_busy, d.view(), || line_kind(line));
         if !effects.snapshot {
             self.checkpoint_new(d.view(), &effects.items);
-            self.note_echo(d.view(), &effects.items);
+            self.note_prompt(d.view(), &effects.items);
         }
         // Set by the echo, not the send: a keep-alive the plugin dropped (a turn
         // typed at the terminal was running) must not swallow that turn's end.
@@ -1261,6 +1321,7 @@ impl AgentSession {
         // A keep-alive turn isn't work anyone waits on: no "turn complete".
         if since.is_some() && !busy && !self.keepalive_turn.swap(false, Ordering::SeqCst) {
             *lock(&self.turn_ended_at) = Some(now);
+            self.turns_ended.fetch_add(1, Ordering::SeqCst);
         }
         *since = busy.then(|| since.unwrap_or(now));
         drop(since);

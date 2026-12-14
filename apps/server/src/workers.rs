@@ -6,6 +6,7 @@
 //! starts none of its own, and every worker launches as one the person opened
 //! would: the saved permission mode and sandbox, never the coordinator's.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ use workbench_core::claude_transcript::{ToolStatus, TranscriptItem};
 use workbench_core::types::CreateWorktreeRequest;
 use workbench_core::workspace::{CodexMode, Command, PaneKind, Target};
 
-use crate::agent::{AgentManager, AgentSession, AgentSummary, LastPrompt};
+use crate::agent::{AgentManager, AgentSession, AgentSummary};
 use crate::workspace::{Located, Status, WorkspaceService};
 
 /// Workers one coordinator may have open at once.
@@ -211,6 +212,20 @@ pub struct Tools {
 /// Held from counting a coordinator's workers to opening the next one, so
 /// two starts at once can't both get under the cap.
 static STARTING: Mutex<()> = Mutex::new(());
+/// When each worker was started, to tell a slow start from one that never
+/// came (a `claude` that failed in its shell leaves the shell running).
+static STARTED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+/// How long a worker may take to attach before it counts as stalled.
+const STALLED_AFTER: Duration = Duration::from_secs(120);
+
+fn started(id: &str) -> Option<Instant> {
+    STARTED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()?
+        .get(id)
+        .copied()
+}
 
 impl Tools {
     /// Run tool `name`; its answer is text for the model. Blocking, except
@@ -291,10 +306,17 @@ impl Tools {
             "codex" => PaneKind::Codex,
             other => bail!("unknown agent {other}: claude or codex"),
         };
-        // Codex never runs under the sandbox runtime: a sandboxed coordinator
-        // must not get out of it through a worker.
-        if kind == PaneKind::Codex && self.sandboxed {
-            bail!("this chat runs in Workbench's sandbox, which Codex doesn't run under: start a Claude worker");
+        // Nothing a sandboxed coordinator starts may run outside the sandbox:
+        // Codex never runs under it, and a Claude worker launches under the
+        // settings as they are now.
+        if self.sandboxed {
+            if kind == PaneKind::Codex {
+                bail!("this chat runs in Workbench's sandbox, which Codex doesn't run under: start a Claude worker");
+            }
+            let settings = workbench_core::config::load_workbench_settings()?;
+            if !workbench_core::claude_launch::sandboxed(&settings) {
+                bail!("this chat runs in Workbench's sandbox, which is now turned off: a worker would run outside it. Ask the person to restart this chat first");
+            }
         }
         // A Claude worker gets its first prompt on its command line, which
         // Windows can't carry every character on.
@@ -303,8 +325,18 @@ impl Tools {
         if kind == PaneKind::Claude && launchable.is_none() {
             bail!("on this host a Claude worker's first prompt can't hold a line break or any of \" % $ ` !: start it with a short one-line task, then send the rest with message_worker");
         }
+        let own = me.worktree_path.as_deref().unwrap_or(&me.project_path);
         let (worktree_path, branch) = match a.worktree_path.as_deref().map(str::trim) {
             None | Some("") => (me.worktree_path.clone(), None),
+            Some(path) if workbench_core::workspace::same_path(path, own) => {
+                (me.worktree_path.clone(), None)
+            }
+            // On Linux the sandbox's limits are fixed at launch: a worktree
+            // made since may have git files this chat can write, which host
+            // git in a worker's folder would then trust.
+            Some(_) if self.sandboxed => {
+                bail!("this chat runs in Workbench's sandbox, so its workers run in its own folder")
+            }
             Some(path) => worktree_of(&me.project_path, path)?,
         };
         let _starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
@@ -328,6 +360,11 @@ impl Tools {
             owner: Some(self.coordinator.clone()),
         })?;
         let id = applied.pane_id.context("the worker's pane didn't open")?;
+        STARTED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(id.clone(), Instant::now());
         text(&json!({ "id": id, "status": "starting" }))
     }
 
@@ -397,7 +434,12 @@ impl Tools {
 
     fn stop(&self, id: String) -> Result<String> {
         self.worker(&id)?;
-        self.workspace.command(Command::ClosePane { pane_id: id })?;
+        self.workspace.command(Command::ClosePane {
+            pane_id: id.clone(),
+        })?;
+        if let Some(started) = STARTED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            started.remove(&id);
+        }
         Ok("Stopped.".into())
     }
 
@@ -462,6 +504,19 @@ fn status(w: Located, live: Option<&Live>) -> Worker {
                 Some("the person to trust this folder in Workbench".to_string()),
             ),
             Status::Exited => ("exited", true, None, None),
+            Status::Starting | Status::Running
+                if started(&w.pane.id).is_some_and(|at| at.elapsed() >= STALLED_AFTER) =>
+            {
+                (
+                    "stalled",
+                    true,
+                    None,
+                    Some(
+                        "it hasn't started after 2 minutes: the person should look at its tab"
+                            .to_string(),
+                    ),
+                )
+            }
             Status::Starting | Status::Running => ("starting", false, None, None),
         },
         Some((s, session)) => {
@@ -473,8 +528,7 @@ fn status(w: Located, live: Option<&Live>) -> Worker {
                 exited: s.exited,
                 waiting: waiting_on.is_some(),
                 working: s.busy || s.awaiting_wake,
-                turn_ended_at: s.turn_ended_at,
-                last_prompt: session.last_prompt(),
+                answered: session.answered(),
             });
             (status, settled, s.title.clone(), waiting_on)
         }
@@ -499,14 +553,12 @@ struct Phase {
     exited: bool,
     waiting: bool,
     working: bool,
-    turn_ended_at: Option<u64>,
-    last_prompt: LastPrompt,
+    /// The turn that took its last prompt ended (`AgentSession::answered`).
+    answered: bool,
 }
 
 /// A worker's status, and whether it is done for now: exited, waiting on the
-/// person, or idle after the turn that took its last prompt. A prompt the CLI
-/// hasn't echoed yet is still to come, whatever turn ends meanwhile; a launch
-/// prompt isn't tracked, so its first turn's end settles it.
+/// person, or idle once the turn that took its last prompt ended.
 fn phase(p: Phase) -> (&'static str, bool) {
     if p.exited {
         ("exited", true)
@@ -515,12 +567,7 @@ fn phase(p: Phase) -> (&'static str, bool) {
     } else if p.working {
         ("working", false)
     } else {
-        let answered = match p.last_prompt {
-            LastPrompt::None => p.turn_ended_at.is_some(),
-            LastPrompt::Sent(_) => false,
-            LastPrompt::Echoed(at) => p.turn_ended_at.is_some_and(|t| t >= at),
-        };
-        ("idle", answered)
+        ("idle", p.answered)
     }
 }
 
