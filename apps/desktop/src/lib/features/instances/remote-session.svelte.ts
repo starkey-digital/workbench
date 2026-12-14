@@ -9,6 +9,7 @@ import type {
 import { defaultAccountName } from '$types/accounts';
 import { workbenchServer, type WorkbenchServer } from '$features/chat/agent-api';
 import { releaseChat } from '$features/chat/chat-registry.svelte';
+import { EditorStore } from '$features/editor/editor.svelte';
 import { ClaudeSessionStore } from '$stores/claudeSessions.svelte';
 import { getWorkbenchSettingsStore } from '$stores/context';
 import type { WorkbenchSettingsStore } from '$stores/workbench-settings.svelte';
@@ -36,6 +37,8 @@ export class RemoteSession {
 	readonly server: WorkbenchServer;
 	readonly workspaces: WorkspaceStore;
 	readonly sessions: ClaudeSessionStore;
+	/** Files open from the host, on this device. */
+	readonly editor: EditorStore;
 	/** The host's Claude logins: a chat switches to one of these, never this machine's. */
 	claudeAccounts = $state<ClaudeAccount[]>([]);
 	defaultAccountName = $state(defaultAccountName(null));
@@ -69,6 +72,7 @@ export class RemoteSession {
 		this.control = control;
 		this.uiKey = `workbench.workspace-ui.${id}`;
 		this.server = { ...workbenchServer(id, async () => address, true), accounts: this };
+		this.editor = new EditorStore(this.server.address, `workbench.editor.${id}`);
 		this.workspaces = new WorkspaceStore(transport, {
 			uiKey: this.uiKey,
 			remote: true,

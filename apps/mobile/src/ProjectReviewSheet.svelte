@@ -49,6 +49,12 @@
 		onClose();
 		void client.resume(agent, where, session.sessionId, session.accountId);
 	}
+	/** The file in the editor; like `pick`, `folder` is read before the sheet closes. */
+	function openFile(path: string) {
+		const where = { ...folder };
+		onClose();
+		client.openFiles(where, path);
+	}
 	function preview(file: GitFileStatus, staged: boolean) {
 		selected = { file, staged };
 		void review.preview(file, staged);
@@ -161,6 +167,14 @@
 				<p class="font-mono text-xs break-all">
 					{selected.file.path} · {selected.staged ? 'staged' : 'working tree'}
 				</p>
+				{#if selected.file.status !== 'deleted'}
+					{@const path = selected.file.path}
+					<button
+						type="button"
+						class="self-start py-1 text-xs text-wb-accent"
+						onclick={() => openFile(path)}>Open file</button
+					>
+				{/if}
 				{#if review.diff !== null}
 					<div class="max-h-[50vh] overflow-auto">
 						<DiffView text={review.diff} />

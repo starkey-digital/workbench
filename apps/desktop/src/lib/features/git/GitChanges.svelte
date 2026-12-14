@@ -2,8 +2,9 @@
 	import ConfirmDialog from '$components/ConfirmDialog.svelte';
 	import SidebarSection from '$features/sidebar/SidebarSection.svelte';
 	import { textButton } from '$features/sidebar/styles';
-	import { getGitStore } from '$stores/context';
+	import { getEditorStore, getGitStore, getWorkspaceStore } from '$stores/context';
 	import { ConfirmAction } from '$lib/utils/confirm-action.svelte';
+	import { effectivePath } from '$lib/utils/path';
 	import type { GitFileStatus } from '$types/workbench';
 	import FileItem from './FileItem.svelte';
 	import { splitPath, stagedFiles, unstagedFiles } from './git-view';
@@ -12,6 +13,13 @@
 
 	const gitStore = getGitStore();
 	const discard = new ConfirmAction<GitFileStatus>();
+	const editor = getEditorStore();
+	const workspaceStore = getWorkspaceStore();
+	/** The open workspace on this checkout, whose editor shows its files. */
+	const workspace = $derived(workspaceStore.workspaces.find((w) => effectivePath(w) === path));
+	const open = $derived(
+		workspace ? (file: GitFileStatus) => editor.open(workspace, file.path) : undefined
+	);
 
 	let staged = $derived(stagedFiles(files));
 	let unstaged = $derived(unstagedFiles(files));
@@ -34,7 +42,12 @@
 			</button>
 		{/snippet}
 		{#each staged as file (file.path)}
-			<FileItem {file} staged onToggle={() => gitStore.unstageFiles(path, [file.path])} />
+			<FileItem
+				{file}
+				staged
+				onToggle={() => gitStore.unstageFiles(path, [file.path])}
+				onOpen={open && (() => open(file))}
+			/>
 		{/each}
 	</SidebarSection>
 {/if}
@@ -60,6 +73,7 @@
 				staged={false}
 				onToggle={() => gitStore.stageFiles(path, [file.path])}
 				onDiscard={file.status === 'untracked' ? undefined : () => discard.request(file)}
+				onOpen={open && (() => open(file))}
 			/>
 		{/each}
 	</SidebarSection>

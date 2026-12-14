@@ -16,7 +16,7 @@ export class FileSearchState {
 	readonly groups = $derived.by(() => {
 		const groups: { path: string; hits: SearchHit[] }[] = [];
 		for (const hit of this.result?.hits ?? []) {
-			const last = groups.at(-1);
+			const last = groups[groups.length - 1];
 			if (last?.path === hit.path) last.hits.push(hit);
 			else groups.push({ path: hit.path, hits: [hit] });
 		}

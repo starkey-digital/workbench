@@ -3,6 +3,7 @@
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import { AgentIcon } from '@workbench/ui/agent-icon';
 	import Columns2Icon from '@lucide/svelte/icons/columns-2';
+	import FileSearchIcon from '@lucide/svelte/icons/file-search';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import Rows2Icon from '@lucide/svelte/icons/rows-2';
 	import XIcon from '@lucide/svelte/icons/x';
@@ -11,7 +12,8 @@
 	import * as Tooltip from '@workbench/ui/tooltip';
 	import AgentActionsMenu from '$features/agent-actions/AgentActionsMenu.svelte';
 	import ClaudeSessionMenu from '$features/claude/ClaudeSessionMenu.svelte';
-	import { getClaudeSessionStore, getWorkspaceStore } from '$stores/context';
+	import FileTabs from '$features/editor/FileTabs.svelte';
+	import { getClaudeSessionStore, getEditorStore, getWorkspaceStore } from '$stores/context';
 	import { overlayScrollbars } from '$lib/utils/overlay-scrollbars';
 	import { effectivePath } from '$lib/utils/path';
 	import { TabReorder } from '$lib/utils/tab-reorder.svelte';
@@ -20,6 +22,7 @@
 
 	const workspaceStore = getWorkspaceStore();
 	const claudeSessionStore = getClaudeSessionStore();
+	const editor = getEditorStore();
 
 	let {
 		workspace
@@ -28,7 +31,8 @@
 	} = $props();
 
 	let tabs = $derived(workspace.terminalTabs);
-	let activeTabId = $derived(workspace.activeTerminalTabId);
+	// A file tab picked covers the terminals: no terminal tab shows as active then.
+	let activeTabId = $derived(editor.isShown(workspace) ? null : workspace.activeTerminalTabId);
 	let wsCwd = $derived(effectivePath(workspace));
 	let split = $derived(visibleSplit(workspace));
 	// Per workspace, like the grid App.svelte renders: native panes are OS views CSS can't split.
@@ -111,7 +115,10 @@
 						role="tab"
 						aria-selected={isActive}
 						title={tab.label}
-						onclick={() => workspaceStore.setActiveTab(workspace.id, tab.id)}
+						onclick={() => {
+							editor.hide(workspace.id);
+							workspaceStore.setActiveTab(workspace.id, tab.id);
+						}}
 					>
 						<!-- Index number -->
 						<span class="text-[10px] text-wb-ink-soft">{idx + 1}</span>
@@ -141,10 +148,30 @@
 					</button>
 				</div>
 			{/each}
+			<FileTabs {workspace} />
 		</div>
 	</div>
 
 	<div class="flex shrink-0 items-center gap-0.5 border-l border-wb-hair px-1">
+		<Tooltip.Root>
+			<Tooltip.Trigger>
+				{#snippet child({ props })}
+					<Button
+						{...props}
+						variant="ghost"
+						size="icon-sm"
+						class="size-6 text-wb-ink-soft hover:bg-wb-panel2 hover:text-wb-ink"
+						type="button"
+						aria-label="Go to file"
+						onclick={() => (editor.quickOpenFor = workspace.id)}
+					>
+						<FileSearchIcon class="size-3.5" />
+					</Button>
+				{/snippet}
+			</Tooltip.Trigger>
+			<Tooltip.Content>Go to File</Tooltip.Content>
+		</Tooltip.Root>
+
 		<Tooltip.Root>
 			<Tooltip.Trigger>
 				{#snippet child({ props })}

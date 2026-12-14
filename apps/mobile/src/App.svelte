@@ -3,6 +3,7 @@
 	import { watch } from 'runed';
 	import { Button } from '@workbench/ui/button';
 	import { Input } from '@workbench/ui/input';
+	import FilesScreen from './FilesScreen.svelte';
 	import Home from './Home.svelte';
 	import MachineList from './MachineList.svelte';
 	import PaneScreen from './PaneScreen.svelte';
@@ -150,4 +151,11 @@
 		</main>
 		<UpdateBanner {updater} persistent />
 	</div>
+{/if}
+
+{#if c.files && c.store}
+	<!-- Over the screen it was opened from, which stays as it was for Back. -->
+	{#key c.files}
+		<div class="screen-in fixed inset-0 z-50"><FilesScreen client={c} screen={c.files} /></div>
+	{/key}
 {/if}

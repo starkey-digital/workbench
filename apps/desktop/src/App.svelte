@@ -12,6 +12,7 @@
 	import { InstancesStore, type RemoteInstance } from '$features/instances/instances.svelte';
 	import RemoteWorkspaceArea from '$features/instances/RemoteWorkspaceArea.svelte';
 	import { loopbackWorkbench } from '$features/chat/agent-api';
+	import { EditorStore } from '$features/editor/editor.svelte';
 	import RightSidebar from '$features/sidebar/RightSidebar.svelte';
 	import WorkspaceArea from '$features/workspaces/WorkspaceArea.svelte';
 	import WorktreeManager from '$features/worktrees/WorktreeManager.svelte';
@@ -36,6 +37,7 @@
 		setUpdaterStore,
 		setWorkbenchSettingsStore,
 		setWorktreeManager,
+		setEditorStore,
 		setWorkbenchServer,
 		setWorkspaceStore
 	} from '$stores/context';
@@ -78,6 +80,7 @@
 	setSidebarStore(new SidebarStore());
 	const instancesStore = setInstancesStore(new InstancesStore());
 	setWorkbenchServer(loopbackWorkbench);
+	setEditorStore(new EditorStore(loopbackWorkbench.address, 'workbench.editor'));
 	/** The remote server the main area shows, or none for this machine's. */
 	const remote = $derived(instancesStore.activeIsLocal ? undefined : instancesStore.activeRemote);
 	const local = $derived(!remote);

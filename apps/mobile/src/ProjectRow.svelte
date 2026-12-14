@@ -2,6 +2,7 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import FileDiffIcon from '@lucide/svelte/icons/file-diff';
+	import FolderTreeIcon from '@lucide/svelte/icons/folder-tree';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import HistoryIcon from '@lucide/svelte/icons/history';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
@@ -72,6 +73,9 @@
 		</button>
 		<button type="button" class={chip} onclick={() => onReview(folder, 'changes')}>
 			<FileDiffIcon class="size-3.5 shrink-0" />Changes
+		</button>
+		<button type="button" class={chip} onclick={() => client.openFiles(folder)}>
+			<FolderTreeIcon class="size-3.5 shrink-0" />Files
 		</button>
 		{#if !worktreePath}
 			<button type="button" class={chip} onclick={onEdit}>
