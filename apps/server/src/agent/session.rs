@@ -24,6 +24,7 @@ use super::driver::{Driver, Effects, Launch};
 use super::frames::{Frame, Frames};
 use super::modlink::ModLink;
 use super::{lock, now_ms, AgentKind, AgentSummary, PromptFile, PromptImage, StartAgent};
+use workbench_core::checkpoint::Snapshot;
 
 /// Items in an attach snapshot; older history stays on disk.
 pub(super) const SNAPSHOT_ITEMS: usize = 500;
@@ -60,6 +61,64 @@ fn reset_target(line: &str) -> Option<(String, bool)> {
     Some((id, value["resumed"] == true))
 }
 
+/// Where the newest chat prompt sent through [`AgentSession::prompt`] (not a
+/// keep-alive) is, so a worker's coordinator waits on the turn that took it
+/// (`workers.rs`). Followed by [`follow_prompt`] as lines fold.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LastPrompt {
+    None,
+    /// On its way to the CLI.
+    Sent,
+    /// Put into a running turn that hasn't read it yet: this user item.
+    Queued(String),
+    /// That turn ended first: it runs as the next turn.
+    Next,
+    /// Taken by the CLI when this many turns had ended: the next end answers it.
+    Taken(u64),
+    /// Refused before any turn took it (a hook's drop): nothing to wait on.
+    Failed,
+}
+
+/// What a folded line makes of the last prompt. `new_users` are the ids of
+/// the user items it added or changed, `unread` the queued ones no request
+/// has read, `ended` the turns ended so far, `failed` whether the line is the
+/// plugin's word that a prompt started no turn. A user item that isn't queued
+/// started or joined a turn; a queued one is taken once read while its turn
+/// runs, or by the next turn when that turn ends first.
+pub fn follow_prompt(
+    last: &LastPrompt,
+    new_users: &[&str],
+    unread: &[String],
+    busy: bool,
+    ended: u64,
+    failed: bool,
+) -> Option<LastPrompt> {
+    let queued = |id: &str| unread.iter().any(|u| u == id);
+    match last {
+        LastPrompt::Sent if failed && new_users.is_empty() => Some(LastPrompt::Failed),
+        LastPrompt::Sent => new_users.first().map(|id| {
+            if queued(id) {
+                LastPrompt::Queued(id.to_string())
+            } else {
+                LastPrompt::Taken(ended)
+            }
+        }),
+        LastPrompt::Queued(id) if !queued(id) => Some(if busy {
+            LastPrompt::Taken(ended)
+        } else {
+            LastPrompt::Next
+        }),
+        LastPrompt::Next if busy => Some(LastPrompt::Taken(ended)),
+        _ => None,
+    }
+}
+
+/// How long a finished subagent's wake keeps an idle Claude chat counted as
+/// in a turn, waiting for the turn that handles its result: long, as that
+/// turn shows busy only at its first reply, after any API retries. A fallback
+/// for a wake that never comes; the turn starting clears it.
+const WAKE_GRACE_MS: u64 = 5 * 60_000;
+
 pub struct AgentSession {
     pub kind: AgentKind,
     /// Changes when `/clear` continues the conversation under a new id; empty
@@ -80,6 +139,20 @@ pub struct AgentSession {
     turn_ended_at: Mutex<Option<u64>>,
     /// The running (or next) turn is a cache keep-alive, so its end isn't recorded.
     keepalive_turn: AtomicBool,
+    /// The newest chat prompt, so a worker's coordinator waits on the turn
+    /// that took it, not an older one (`workers.rs`).
+    last_prompt: Mutex<LastPrompt>,
+    /// Turns ended (keep-alives aside), counted with `turn_ended_at`.
+    turns_ended: AtomicU64,
+    /// Held across `prompt_if`'s check and send.
+    worker_gate: Mutex<()>,
+    /// The subagents running that will wake it, as of the last `touch`.
+    waking: Mutex<Vec<String>>,
+    /// Unix ms such a subagent finished while it was idle: the turn that
+    /// handles its result is due (`in_turn`). Cleared when a turn starts.
+    wake_due: Mutex<Option<u64>>,
+    /// A Codex chat whose first prompt follows its start (`Launch::Codex`).
+    launch_prompted: bool,
     frames: Frames,
     /// Held by whatever changes the driver (lines, client messages) across
     /// work done outside the driver lock, so readers (the session list, an
@@ -193,7 +266,11 @@ impl AgentSession {
         cache_policies: Arc<PolicyStore>,
         attention: crate::attention_feed::AttentionFeed,
     ) -> Result<Arc<Self>> {
-        let relaunch = req.clone();
+        let mut relaunch = req.clone();
+        // A relaunch sends no first prompt.
+        if let super::Launch::Codex { prompted, .. } = &mut relaunch.launch {
+            *prompted = false;
+        }
         let Launch {
             mut cmd,
             driver,
@@ -337,6 +414,12 @@ impl AgentSession {
             busy_since: Mutex::new(None),
             updated_at: AtomicU64::new(now_ms()),
             turn_ended_at: Mutex::new(None),
+            last_prompt: Mutex::new(LastPrompt::None),
+            turns_ended: AtomicU64::new(0),
+            worker_gate: Mutex::new(()),
+            waking: Mutex::new(Vec::new()),
+            wake_due: Mutex::new(None),
+            launch_prompted: matches!(req.launch, super::Launch::Codex { prompted: true, .. }),
             keepalive_turn: AtomicBool::new(false),
             frames: Frames::new(),
             writer: Mutex::new(()),
@@ -604,6 +687,102 @@ impl AgentSession {
         self.link.as_ref()?.terminal_waiting()
     }
 
+    /// A turn ended after the newest chat prompt was taken (or, with none
+    /// sent, any turn ended: a launch prompt's).
+    pub fn answered(&self) -> bool {
+        let ended = self.turns_ended.load(Ordering::SeqCst);
+        match &*lock(&self.last_prompt) {
+            LastPrompt::None => ended > 0,
+            LastPrompt::Taken(at) => ended > *at,
+            LastPrompt::Failed => true,
+            LastPrompt::Sent | LastPrompt::Queued(_) | LastPrompt::Next => false,
+        }
+    }
+
+    /// Follow the last prompt through a folded line (see [`follow_prompt`]).
+    fn note_prompt(&self, view: &dyn ChatView, changed: &[usize], line: &str, rejected: bool) {
+        let items = view.items();
+        let new_users: Vec<&str> = changed
+            .iter()
+            .filter_map(|&i| match items.get(i) {
+                Some(TranscriptItem::User { id, .. }) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let meta = view.meta();
+        let mut last = lock(&self.last_prompt);
+        let ended = self.turns_ended.load(Ordering::SeqCst);
+        // Codex refused its `turn/start`, or `promptFailed` in the plugin's `chat.ts`.
+        let plugin_failed = || {
+            line.contains("wbmod-failed-")
+                && serde_json::from_str::<Value>(line).is_ok_and(|v| {
+                    v["uuid"]
+                        .as_str()
+                        .is_some_and(|u| u.starts_with("wbmod-failed-"))
+                })
+        };
+        let failed = *last == LastPrompt::Sent && (rejected || plugin_failed());
+        let unread = &meta.unread_queued;
+        if let Some(next) = follow_prompt(&last, &new_users, unread, meta.busy, ended, failed) {
+            *last = next;
+        }
+    }
+
+    /// Send `text` only if `ready` still holds, both under one gate, so two
+    /// callers can't both find it ready (`workers.rs`). `false`: not sent.
+    /// Only a ready session takes one (a resumed Codex thread has its history
+    /// in), and only between turns: checked under the driver lock it's sent under.
+    pub fn prompt_if(&self, text: &str, ready: impl FnOnce(&Self) -> bool) -> Result<bool> {
+        let _gate = lock(&self.worker_gate);
+        let started = matches!(*lock(&self.ready), Some(Ok(_)));
+        if !started || !ready(self) {
+            return Ok(false);
+        }
+        let busy = std::cell::Cell::new(false);
+        match self.prompt_with(text, &[], &[], false, Some(&busy)) {
+            Err(_) if busy.get() => Ok(false),
+            sent => sent.map(|()| true),
+        }
+    }
+
+    /// A chat prompt was sent to it since it attached.
+    pub fn sent_prompt(&self) -> bool {
+        *lock(&self.last_prompt) != LastPrompt::None
+    }
+
+    /// A turn is running, a Codex `turn/start` is in flight (one the
+    /// transcript doesn't show yet), or a Claude subagent will wake it for
+    /// another: all read under one lock.
+    /// A finished subagent's wake counts for [`WAKE_GRACE_MS`], in case its
+    /// turn never comes.
+    pub fn in_turn(&self) -> bool {
+        let d = lock(&self.driver);
+        let meta = d.view().meta();
+        let wakes = self.kind == AgentKind::Claude
+            && !self.has_exited()
+            && meta.tasks.iter().any(TaskInfo::wakes_parent);
+        let due =
+            lock(&self.wake_due).is_some_and(|at| now_ms().saturating_sub(at) < WAKE_GRACE_MS);
+        meta.busy || wakes || due || d.starting_turn()
+    }
+
+    /// See `launch_prompted`.
+    pub fn launch_prompted(&self) -> bool {
+        self.launch_prompted
+    }
+
+    /// The token of the terminal a Claude chat runs in (its grant's key).
+    pub fn mod_token(&self) -> Option<&str> {
+        self.link.as_ref().map(|l| l.token.as_str())
+    }
+
+    /// The newest `n` transcript items.
+    pub fn recent_items(&self, n: usize) -> Vec<TranscriptItem> {
+        let d = lock(&self.driver);
+        let items = d.view().items();
+        items[items.len().saturating_sub(n)..].to_vec()
+    }
+
     pub fn summary(&self) -> AgentSummary {
         let d = lock(&self.driver);
         self.summary_with_view(d.view())
@@ -714,6 +893,13 @@ impl AgentSession {
         let since = *lock(&self.busy_since);
         let effects = op(&mut d)?;
         self.note_busy(was_busy, d.view(), || what.to_string());
+        // A `turn/start` that timed out (`tick`) is refused like one codex answered.
+        if effects.prompt_rejected {
+            let mut last = lock(&self.last_prompt);
+            if *last == LastPrompt::Sent {
+                *last = LastPrompt::Failed;
+            }
+        }
         for frame in &effects.frames {
             self.frames.emit(d.view(), frame.to_string());
         }
@@ -765,6 +951,18 @@ impl AgentSession {
         files: &[PromptFile],
         now: bool,
     ) -> Result<()> {
+        self.prompt_with(text, images, files, now, None)
+    }
+
+    /// `idle_only`: refuse, and set it, if a turn is running when it would go.
+    fn prompt_with(
+        &self,
+        text: &str,
+        images: &[PromptImage],
+        files: &[PromptFile],
+        now: bool,
+        idle_only: Option<&std::cell::Cell<bool>>,
+    ) -> Result<()> {
         let Ok(_gate) = self.prompt_gate.try_read() else {
             bail!("Wait for the rewind to finish.");
         };
@@ -772,6 +970,38 @@ impl AgentSession {
         let snapshot = (text != KEEPALIVE_PROMPT)
             .then(|| self.snapshot_now())
             .flatten();
+        let before = (text != KEEPALIVE_PROMPT)
+            .then(|| std::mem::replace(&mut *lock(&self.last_prompt), LastPrompt::Sent));
+        let result = self.send_prompt(text, images, files, now, snapshot, idle_only);
+        // Not sent: nothing will take it.
+        if let (Err(_), Some(before)) = (&result, before) {
+            let mut last = lock(&self.last_prompt);
+            if *last == LastPrompt::Sent {
+                *last = before;
+            }
+        }
+        result
+    }
+
+    fn send_prompt(
+        &self,
+        text: &str,
+        images: &[PromptImage],
+        files: &[PromptFile],
+        now: bool,
+        snapshot: Option<Snapshot>,
+        idle_only: Option<&std::cell::Cell<bool>>,
+    ) -> Result<()> {
+        let between_turns = |d: &Driver| {
+            let busy = idle_only.is_some() && (d.view().meta().busy || d.starting_turn());
+            if let Some(flag) = idle_only {
+                flag.set(busy);
+            }
+            if busy {
+                bail!("a turn is running");
+            }
+            Ok(())
+        };
         if self.link.is_some() && !(images.is_empty() && files.is_empty()) {
             let (text, paths) =
                 super::attachment::attachments_saved(&self.id(), text, images, files)?;
@@ -779,13 +1009,19 @@ impl AgentSession {
             let waiting = self.await_echo(&text, snapshot);
             self.sent(
                 waiting,
-                self.run("prompt", |d| d.prompt_attached(&text, &paths, now)),
+                self.run("prompt", |d| {
+                    between_turns(d)?;
+                    d.prompt_attached(&text, &paths, now)
+                }),
             )
         } else {
             let waiting = self.await_echo(text, snapshot);
             self.sent(
                 waiting,
-                self.run("prompt", |d| d.prompt(text, images, files, now)),
+                self.run("prompt", |d| {
+                    between_turns(d)?;
+                    d.prompt(text, images, files, now)
+                }),
             )
         }
     }
@@ -1055,6 +1291,7 @@ impl AgentSession {
         self.note_busy(was_busy, d.view(), || line_kind(line));
         if !effects.snapshot {
             self.checkpoint_new(d.view(), &effects.items);
+            self.note_prompt(d.view(), &effects.items, line, effects.prompt_rejected);
         }
         // Set by the echo, not the send: a keep-alive the plugin dropped (a turn
         // typed at the terminal was running) must not swallow that turn's end.
@@ -1145,8 +1382,19 @@ impl AgentSession {
         self.note_busy(was_busy, d.view(), || "claude restarted".into());
         // The old process's turn ended without finishing: no "turn complete".
         *lock(&self.busy_since) = None;
+        // A launch prompt was on the old process's command line, which a resume
+        // doesn't repeat: nothing will answer it now. One sent through the link
+        // stays pending, as the link may still hand it to the new process.
+        let mut last = lock(&self.last_prompt);
+        if *last == LastPrompt::None {
+            *last = LastPrompt::Failed;
+        }
+        drop(last);
         self.keepalive_turn.store(false, Ordering::SeqCst);
         self.touch(d.view());
+        // The old process's subagents died with it: none will wake this one.
+        lock(&self.waking).clear();
+        *lock(&self.wake_due) = None;
         self.broadcast_snapshot(d.view());
     }
 
@@ -1207,9 +1455,31 @@ impl AgentSession {
         // A keep-alive turn isn't work anyone waits on: no "turn complete".
         if since.is_some() && !busy && !self.keepalive_turn.swap(false, Ordering::SeqCst) {
             *lock(&self.turn_ended_at) = Some(now);
+            self.turns_ended.fetch_add(1, Ordering::SeqCst);
         }
         *since = busy.then(|| since.unwrap_or(now));
         drop(since);
+        // Only Claude starts a turn for a finished subagent, and only for one
+        // that completed or failed (a stopped one wakes nothing).
+        let tasks = &t.meta().tasks;
+        let waking: Vec<String> = tasks
+            .iter()
+            .filter(|task| self.kind == AgentKind::Claude && task.wakes_parent())
+            .map(|task| task.id.clone())
+            .collect();
+        let was_waking = std::mem::replace(&mut *lock(&self.waking), waking.clone());
+        // One of those that woke it just finished.
+        let finished = tasks.iter().any(|task| {
+            was_waking.contains(&task.id) && matches!(task.status.as_str(), "completed" | "failed")
+        });
+        let mut due = lock(&self.wake_due);
+        // Only a turn starting answers it; others still running keep their own.
+        if busy {
+            *due = None;
+        } else if finished {
+            *due = Some(now);
+        }
+        drop(due);
         self.attention
             .observe(self.attention_source, self.summary_with_view(t));
     }

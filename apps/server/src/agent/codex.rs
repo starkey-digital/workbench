@@ -154,6 +154,10 @@ pub(super) fn launch(
 }
 
 impl CodexDriver {
+    pub fn starting_turn(&self) -> bool {
+        self.starting_turn
+    }
+
     pub fn transcript(&self) -> &CodexTranscript {
         &self.t
     }
@@ -448,6 +452,7 @@ impl CodexDriver {
                     .t
                     .notice(&format!("rejected:{}", self.next_id), &message);
                 fx.meta = true;
+                fx.prompt_rejected = true;
             }
             // The turn ended before the steer landed: start a new one with it.
             Pending::Steer { input, turn } if self.t.active_turn() != Some(turn.as_str()) => {
@@ -823,6 +828,18 @@ mod tests {
             .find(|m| m["method"] == "turn/interrupt")
             .expect("the started turn is interrupted");
         assert_eq!(stop["params"]["turnId"], "turn-1");
+    }
+
+    #[test]
+    fn a_refused_turn_start_says_the_prompt_was_rejected() {
+        let mut d = driver();
+        let start = d.prompt("hi", &[], &[]).unwrap();
+        let start_id = start.send[0]["id"].as_u64().unwrap();
+        let fx = d.apply_line(
+            &json!({"jsonrpc": "2.0", "id": start_id, "error": {"code": -1, "message": "no"}})
+                .to_string(),
+        );
+        assert!(fx.prompt_rejected);
     }
 
     #[test]

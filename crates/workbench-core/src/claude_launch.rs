@@ -74,7 +74,8 @@ pub fn startup_command(
 }
 
 /// srt wraps Claude when enabled; its Windows support is alpha, so never there.
-fn sandboxed(settings: &WorkbenchSettings) -> bool {
+/// Whether a Claude session launches under the sandbox runtime.
+pub fn sandboxed(settings: &WorkbenchSettings) -> bool {
     settings.sandbox_runtime_enabled && !cfg!(windows)
 }
 
@@ -164,6 +165,14 @@ fn terminal_command_with(
         cmd.push_str(&arg);
     }
     Ok(cmd)
+}
+
+/// The command [`terminal_command`] builds starts a turn with a prompt.
+pub fn starts_turn(session: &ClaudeSessionLaunch) -> bool {
+    new_prompt(session)
+        .as_deref()
+        .and_then(launch_prompt::arg)
+        .is_some()
 }
 
 /// Why a new session's prompt was left out of its command, to tell the person.
@@ -333,6 +342,7 @@ mod tests {
             format!("claude --session-id {SID} -- 'it'\"'\"'s $(broken)\nfix it'")
         );
         assert_eq!(prompt_notice(&session), None);
+        assert!(starts_turn(&session));
     }
 
     #[test]
@@ -370,6 +380,7 @@ mod tests {
             command(&blank, "default").unwrap(),
             format!("claude --session-id {SID}")
         );
+        assert!(!starts_turn(&resume) && !starts_turn(&blank));
     }
 
     #[cfg(windows)]
@@ -393,6 +404,7 @@ mod tests {
                 "{bad}"
             );
             assert!(prompt_notice(&session).is_some(), "{bad}");
+            assert!(!starts_turn(&session), "{bad}");
         }
     }
 

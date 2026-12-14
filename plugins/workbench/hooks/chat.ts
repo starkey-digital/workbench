@@ -10,6 +10,7 @@ import * as server from './link';
 import { PendingAsks } from './asks';
 import { notifiedJobs, startJob, stoppedJobs } from './jobs';
 import { RUN_TOOL_SPEC, runInput, runResult } from './run';
+import { callWorkerTool, toolArguments, workerTools, type ServerLink } from './workers';
 import { Titles, TITLE_SYSTEM } from './titles';
 import {
 	askLine,
@@ -184,6 +185,12 @@ const printed = new Set<string>();
 const ASKED_IN_CALL = 'AskUserQuestion';
 // `mcp__<plugin>__run_in_terminal`, once registered (`run.ts`).
 let runTool: string | undefined;
+// The worker tools the server offers this pane (`workers.ts`): registered name → its own.
+const workerToolNames = new Map<string, string>();
+const WORKER_TOOLS_MS = 5_000;
+let workerLink: ServerLink | undefined;
+// Their key: given once per terminal, so claimed and registered once per process.
+let workerKey = '';
 const pendingAsks = new PendingAsks();
 // Approvals the terminal's own dialog asks (no chat was open): tool call id →
 // request id, and whether the main thread asked it (a background agent's
@@ -479,6 +486,17 @@ export const register: Register = (on) => {
 		runTool = (await $.tool.register(RUN_TOOL_SPEC).catch(() => undefined))?.tool;
 		const fetch = (u: string, i: Parameters<typeof $.http.fetch>[1]) => $.http.fetch(u, i);
 		const after: server.After = (ms, fn) => $.clock.after(ms, fn);
+		// Before the first prompt, which may already ask to delegate; bounded, as
+		// `claude` waits on this hook (a server that is down offers none).
+		workerLink = { url, token };
+		if (!workerKey) {
+			const workers = await server.within(WORKER_TOOLS_MS, workerTools(fetch, workerLink), after);
+			workerKey = workers?.key ?? '';
+			for (const spec of workers?.tools ?? []) {
+				const registered = await $.tool.register(spec).catch(() => undefined);
+				if (registered) workerToolNames.set(registered.tool, spec.name);
+			}
+		}
 		// Bounded: `claude` waits on this hook before its first prompt. A failed
 		// hello (the server is down, or another terminal still holds the session)
 		// is said again from the timer below, so the session still becomes a chat.
@@ -1260,6 +1278,15 @@ export const register: Register = (on) => {
 		// Typed while Claude works, it raises the rest of the running turn.
 		if (runningTurn && raisesEffort(e.text)) raisedTurn = true;
 		return next(e);
+	});
+
+	// A worker tool acts only once its call is allowed: after PreToolUse, the
+	// permission rules and any approval, as any tool that changes something.
+	on('tool.run', { tool: /^mcp__workbench__/ }, async ($, e, next) => {
+		const worker = workerToolNames.get(e.tool);
+		if (!worker || !workerLink) return next(e);
+		const fetch = (u: string, i: Parameters<typeof $.http.fetch>[1]) => $.http.fetch(u, i);
+		return callWorkerTool(fetch, workerLink, workerKey, worker, toolArguments(e));
 	});
 
 	// Structured results (an Artifact's link) and subagents for the tasks panel.

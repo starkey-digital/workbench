@@ -76,6 +76,14 @@ pub struct Pane {
     /// Codex panes only: it picks the process, so it is shared state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_mode: Option<CodexMode>,
+    /// A worker's coordinator: the pane whose agent started it through the
+    /// Workbench tools, and the only one whose agent may read, prompt or stop it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Launches only under the sandbox runtime, or not at all: a worker of a
+    /// sandboxed coordinator, which must not get out of it through one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sandboxed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

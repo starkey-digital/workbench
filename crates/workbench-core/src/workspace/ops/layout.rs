@@ -61,6 +61,8 @@ pub(super) fn split(
                 prompt: None,
                 command: None,
                 codex_mode: None,
+                owner: None,
+                sandboxed: false,
             };
             effects.push(spawn(ws.cwd(), ws.renderer, &mut pane, false).0);
             let tab = Tab {

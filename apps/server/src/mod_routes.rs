@@ -71,6 +71,60 @@ fn token(headers: &HeaderMap) -> ApiResult<&str> {
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "missing terminal token"))
 }
 
+const TOOLS_KEY_HEADER: &str = "x-workbench-tools-key";
+
+/// The worker tools of the pane this terminal's token was issued to, for the
+/// holder of its key.
+fn coordinator(state: &AppState, headers: &HeaderMap) -> ApiResult<crate::workers::Tools> {
+    let key = headers
+        .get(TOOLS_KEY_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let (pane, sandboxed) = state
+        .agents
+        .grant_pane(token(headers)?, key)
+        .ok_or_else(|| err(StatusCode::FORBIDDEN, "no worker tools for this terminal"))?;
+    Ok(crate::workers::Tools {
+        workspace: state.workspace.clone(),
+        agents: state.agents.clone(),
+        coordinator: pane,
+        sandboxed,
+    })
+}
+
+/// `POST /mod/tools`: the worker tools and their key, for the plugin to
+/// register; answered once per terminal (`AgentManager::claim_tools_key`).
+pub async fn tools(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let key = state
+        .agents
+        .claim_tools_key(token(&headers)?)
+        .ok_or_else(|| err(StatusCode::FORBIDDEN, "no worker tools for this terminal"))?;
+    Ok(Json(
+        json!({ "key": key, "tools": crate::workers::specs() }),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct ToolCall {
+    name: String,
+    #[serde(default)]
+    arguments: Value,
+}
+
+/// `POST /mod/tools/call`: one tool's answer, `{text}`, or `{text, isError}`
+/// for a refusal the model should read.
+pub async fn tool_call(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ToolCall>,
+) -> ApiResult<Json<Value>> {
+    let tools = coordinator(&state, &headers)?;
+    Ok(Json(match tools.call(&body.name, body.arguments).await {
+        Ok(text) => json!({ "text": text }),
+        Err(e) => json!({ "text": format!("{e:#}"), "isError": true }),
+    }))
+}
+
 fn session(
     state: &AppState,
     headers: &HeaderMap,
@@ -103,7 +157,10 @@ pub async fn hello(
     let token = token(&headers)?.to_string();
     // Still attached (the plugin's worker restarted, or an earlier hello's
     // reply was lost): nothing is loaded again.
-    let loaded = state.agents.mod_session(&token, &body.session_id, None).is_none();
+    let loaded = state
+        .agents
+        .mod_session(&token, &body.session_id, None)
+        .is_none();
     let agents = state.agents.clone();
     let session_id = body.session_id.clone();
     // `hello_from` waits for a batch `/mod/out` is folding, which may read the

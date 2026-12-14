@@ -22,6 +22,7 @@ pub mod terminal;
 pub mod transfer_routes;
 pub mod usage;
 pub mod watchdog;
+pub mod workers;
 pub mod workspace;
 
 use anyhow::Context;
