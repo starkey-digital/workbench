@@ -357,6 +357,7 @@ fn start_codex_chat(
             thread_id: session_id.filter(|id| workbench_core::codex_launch::thread_exists(id)),
             mode: None,
             options,
+            prompted: prompt.is_some(),
         },
     })?;
     service.fold_in(Command::SessionAttached {

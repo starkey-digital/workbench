@@ -140,6 +140,8 @@ pub struct AgentSession {
     turns_ended: AtomicU64,
     /// Held across `prompt_if`'s check and send.
     worker_gate: Mutex<()>,
+    /// A Codex chat whose first prompt follows its start (`Launch::Codex`).
+    launch_prompted: bool,
     frames: Frames,
     /// Held by whatever changes the driver (lines, client messages) across
     /// work done outside the driver lock, so readers (the session list, an
@@ -253,7 +255,11 @@ impl AgentSession {
         cache_policies: Arc<PolicyStore>,
         attention: crate::attention_feed::AttentionFeed,
     ) -> Result<Arc<Self>> {
-        let relaunch = req.clone();
+        let mut relaunch = req.clone();
+        // A relaunch sends no first prompt.
+        if let super::Launch::Codex { prompted, .. } = &mut relaunch.launch {
+            *prompted = false;
+        }
         let Launch {
             mut cmd,
             driver,
@@ -400,6 +406,7 @@ impl AgentSession {
             last_prompt: Mutex::new(LastPrompt::None),
             turns_ended: AtomicU64::new(0),
             worker_gate: Mutex::new(()),
+            launch_prompted: matches!(req.launch, super::Launch::Codex { prompted: true, .. }),
             keepalive_turn: AtomicBool::new(false),
             frames: Frames::new(),
             writer: Mutex::new(()),
@@ -680,7 +687,7 @@ impl AgentSession {
     }
 
     /// Follow the last prompt through a folded line (see [`follow_prompt`]).
-    fn note_prompt(&self, view: &dyn ChatView, changed: &[usize], line: &str) {
+    fn note_prompt(&self, view: &dyn ChatView, changed: &[usize], line: &str, rejected: bool) {
         let items = view.items();
         let new_users: Vec<&str> = changed
             .iter()
@@ -692,14 +699,16 @@ impl AgentSession {
         let meta = view.meta();
         let mut last = lock(&self.last_prompt);
         let ended = self.turns_ended.load(Ordering::SeqCst);
-        // `promptFailed` in the plugin's `chat.ts`.
-        let failed = *last == LastPrompt::Sent
-            && line.contains("wbmod-failed-")
-            && serde_json::from_str::<Value>(line).is_ok_and(|v| {
-                v["uuid"]
-                    .as_str()
-                    .is_some_and(|u| u.starts_with("wbmod-failed-"))
-            });
+        // Codex refused its `turn/start`, or `promptFailed` in the plugin's `chat.ts`.
+        let plugin_failed = || {
+            line.contains("wbmod-failed-")
+                && serde_json::from_str::<Value>(line).is_ok_and(|v| {
+                    v["uuid"]
+                        .as_str()
+                        .is_some_and(|u| u.starts_with("wbmod-failed-"))
+                })
+        };
+        let failed = *last == LastPrompt::Sent && (rejected || plugin_failed());
         let unread = &meta.unread_queued;
         if let Some(next) = follow_prompt(&last, &new_users, unread, meta.busy, ended, failed) {
             *last = next;
@@ -722,13 +731,9 @@ impl AgentSession {
         *lock(&self.last_prompt) != LastPrompt::None
     }
 
-    /// Its transcript holds a prompt (sent now, or in a resumed history).
-    pub fn has_prompts(&self) -> bool {
-        let d = lock(&self.driver);
-        d.view()
-            .items()
-            .iter()
-            .any(|i| matches!(i, TranscriptItem::User { .. }))
+    /// See `launch_prompted`.
+    pub fn launch_prompted(&self) -> bool {
+        self.launch_prompted
     }
 
     /// The token of the terminal a Claude chat runs in (its grant's key).
@@ -1215,7 +1220,7 @@ impl AgentSession {
         self.note_busy(was_busy, d.view(), || line_kind(line));
         if !effects.snapshot {
             self.checkpoint_new(d.view(), &effects.items);
-            self.note_prompt(d.view(), &effects.items, line);
+            self.note_prompt(d.view(), &effects.items, line, effects.prompt_rejected);
         }
         // Set by the echo, not the send: a keep-alive the plugin dropped (a turn
         // typed at the terminal was running) must not swallow that turn's end.

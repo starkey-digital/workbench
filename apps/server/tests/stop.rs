@@ -64,6 +64,7 @@ fn codex(cwd: &std::path::Path, pane: &str, thread_id: Option<&str>) -> StartAge
             thread_id: thread_id.map(String::from),
             mode: None,
             options: Default::default(),
+            prompted: false,
         },
     }
 }

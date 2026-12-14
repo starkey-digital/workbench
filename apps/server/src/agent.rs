@@ -87,6 +87,9 @@ pub enum Launch {
         /// A `CodexMode`; `None` leaves `~/.codex/config.toml` in charge.
         mode: Option<String>,
         options: workbench_core::codex_controls::LaunchOptions,
+        /// A first prompt is sent as a chat prompt right after it starts
+        /// (`AgentSession::launch_prompted`); never on a relaunch.
+        prompted: bool,
     },
 }
 
@@ -327,6 +330,7 @@ impl AgentManager {
             thread_id,
             mode,
             options,
+            ..
         } = &req.launch
         else {
             bail!("Claude chats start in a terminal");

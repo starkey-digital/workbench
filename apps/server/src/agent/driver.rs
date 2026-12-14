@@ -44,6 +44,8 @@ pub(super) struct Effects {
     pub ready: Option<Result<String, String>>,
     /// A cache keep-alive's turn began: its end is nobody's "turn complete".
     pub keepalive: bool,
+    /// The CLI refused to start a turn for the last prompt (Codex `turn/start`).
+    pub prompt_rejected: bool,
 }
 
 /// A process to spawn, the driver for it, and its opening lines.

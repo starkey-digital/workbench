@@ -425,14 +425,10 @@ impl Tools {
             if s.sent_prompt() {
                 return s.answered();
             }
-            match launch {
-                // A Claude launch prompt (on its command line) is no chat prompt.
-                Some((_, true)) => s.answered(),
-                Some((_, false)) => true,
-                // Codex sends its launch prompt as a chat prompt; a resumed
-                // thread (a restart) has its history and none.
-                None => s.has_prompts(),
-            }
+            // A Claude launch prompt is on its command line; Codex sends
+            // one as a chat prompt just after it starts. Answered first.
+            let prompted = launch.map_or_else(|| s.launch_prompted(), |(_, prompted)| prompted);
+            !prompted || s.answered()
         })?;
         if !sent {
             bail!("the worker is still on its last prompt: wait_for_workers, then send this");
