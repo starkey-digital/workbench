@@ -120,6 +120,9 @@ pub struct Located {
     pub label: String,
     pub project_path: String,
     pub worktree_path: Option<String>,
+    pub status: Status,
+    /// Why its last spawn failed.
+    pub error: Option<String>,
 }
 
 struct Ctx {
@@ -317,7 +320,10 @@ impl WorkspaceService {
         for ws in &state.model.workspaces {
             for tab in &ws.tabs {
                 for pane in tab.panes.iter().filter(|p| keep(p)) {
+                    let runtime = state.runtime.get(&pane.id);
                     found.push(Located {
+                        status: runtime.map(|r| r.status).unwrap_or_default(),
+                        error: runtime.and_then(|r| r.error.clone()),
                         pane: pane.clone(),
                         label: tab.label.clone(),
                         project_path: ws.project_path.clone(),

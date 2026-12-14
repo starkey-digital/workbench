@@ -29,7 +29,7 @@ pub use attachment::{PromptFile, PromptImage, MAX_FILES, MAX_IMAGES};
 pub use cache::CachePolicy;
 pub use frames::Frame;
 pub use modlink::{ModGrant, ModLink, OtherWorker};
-pub use session::{short_id, AgentSession};
+pub use session::{short_id, AgentSession, LastPrompt};
 
 const DEFAULT_MAX_AGENTS: usize = 16;
 /// How long a start waits for codex to open (or resume) its thread.
@@ -526,10 +526,10 @@ impl AgentManager {
         }
     }
 
-    /// The pane a live terminal's token was issued to: the coordinator the
-    /// worker tools act for. `None` for an unknown token, a dead terminal or a
-    /// terminal opened outside a pane.
-    pub fn grant_pane(&self, token: &str) -> Option<String> {
+    /// The pane a live terminal's token was issued to (the coordinator the
+    /// worker tools act for) and whether its `claude` is sandboxed. `None` for
+    /// an unknown token, a dead terminal or a terminal opened outside a pane.
+    pub fn grant_pane(&self, token: &str) -> Option<(String, bool)> {
         let grant = lock(&self.mod_grants).get(token).cloned()?;
         if grant
             .terminal_id
@@ -538,7 +538,7 @@ impl AgentManager {
         {
             return None;
         }
-        grant.pane_id
+        Some((grant.pane_id?, grant.sandboxed))
     }
 
     /// Withdraw a terminal's token: its plugin can no longer attach or post.
@@ -1374,6 +1374,7 @@ mod tests {
             permission_mode: None,
             terminal_id: None,
             session_ids: Vec::new(),
+            sandboxed: false,
         };
         let agents = AgentManager::default();
         assert!(
@@ -1415,6 +1416,7 @@ mod tests {
                 permission_mode: None,
                 terminal_id: None,
                 session_ids: Vec::new(),
+                sandboxed: false,
             })
             .unwrap();
         let sid = "5e5e5e5e-0000-4000-8000-0000000000ad";

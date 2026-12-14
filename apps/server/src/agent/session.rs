@@ -60,6 +60,17 @@ fn reset_target(line: &str) -> Option<(String, bool)> {
     Some((id, value["resumed"] == true))
 }
 
+/// The newest chat prompt sent through [`AgentSession::prompt`] (not a
+/// keep-alive, nor one with attachments, whose echo carries their mentions).
+#[derive(Debug, Clone, PartialEq)]
+pub enum LastPrompt {
+    None,
+    /// Its text, until its echo arrives.
+    Sent(String),
+    /// Unix ms its echo arrived: the CLI took it.
+    Echoed(u64),
+}
+
 pub struct AgentSession {
     pub kind: AgentKind,
     /// Changes when `/clear` continues the conversation under a new id; empty
@@ -80,9 +91,9 @@ pub struct AgentSession {
     turn_ended_at: Mutex<Option<u64>>,
     /// The running (or next) turn is a cache keep-alive, so its end isn't recorded.
     keepalive_turn: AtomicBool,
-    /// Unix ms of the last prompt sent through [`Self::prompt`] (0: none), so a
-    /// worker's coordinator can tell a turn that answered it from an older one.
-    prompted_at: AtomicU64,
+    /// The newest chat prompt, so a worker's coordinator waits on the turn
+    /// that took it, not an older one (`workers.rs`).
+    last_prompt: Mutex<LastPrompt>,
     frames: Frames,
     /// Held by whatever changes the driver (lines, client messages) across
     /// work done outside the driver lock, so readers (the session list, an
@@ -340,7 +351,7 @@ impl AgentSession {
             busy_since: Mutex::new(None),
             updated_at: AtomicU64::new(now_ms()),
             turn_ended_at: Mutex::new(None),
-            prompted_at: AtomicU64::new(0),
+            last_prompt: Mutex::new(LastPrompt::None),
             keepalive_turn: AtomicBool::new(false),
             frames: Frames::new(),
             writer: Mutex::new(()),
@@ -608,9 +619,23 @@ impl AgentSession {
         self.link.as_ref()?.terminal_waiting()
     }
 
-    /// See `prompted_at`.
-    pub fn prompted_at(&self) -> u64 {
-        self.prompted_at.load(Ordering::SeqCst)
+    /// See `last_prompt`.
+    pub fn last_prompt(&self) -> LastPrompt {
+        lock(&self.last_prompt).clone()
+    }
+
+    /// A user message just arrived: the last prompt's echo marks when the CLI took it.
+    fn note_echo(&self, view: &dyn ChatView, changed: &[usize]) {
+        let mut last = lock(&self.last_prompt);
+        let LastPrompt::Sent(sent) = &*last else {
+            return;
+        };
+        let echoed = changed.iter().any(|&i| {
+            matches!(view.items().get(i), Some(TranscriptItem::User { text, .. }) if text.trim() == sent)
+        });
+        if echoed {
+            *last = LastPrompt::Echoed(now_ms());
+        }
     }
 
     /// The newest `n` transcript items.
@@ -784,9 +809,6 @@ impl AgentSession {
         let Ok(_gate) = self.prompt_gate.try_read() else {
             bail!("Wait for the rewind to finish.");
         };
-        if text != KEEPALIVE_PROMPT {
-            self.prompted_at.store(now_ms(), Ordering::SeqCst);
-        }
         // Before the CLI has the prompt, so none of its turn is in it.
         let snapshot = (text != KEEPALIVE_PROMPT)
             .then(|| self.snapshot_now())
@@ -802,10 +824,22 @@ impl AgentSession {
             )
         } else {
             let waiting = self.await_echo(text, snapshot);
-            self.sent(
+            let tracked = text != KEEPALIVE_PROMPT && images.is_empty() && files.is_empty();
+            let sent = LastPrompt::Sent(text.trim().to_string());
+            let before =
+                tracked.then(|| std::mem::replace(&mut *lock(&self.last_prompt), sent.clone()));
+            let result = self.sent(
                 waiting,
                 self.run("prompt", |d| d.prompt(text, images, files, now)),
-            )
+            );
+            // Not sent: nothing will echo it.
+            if let (Err(_), Some(before)) = (&result, before) {
+                let mut last = lock(&self.last_prompt);
+                if *last == sent {
+                    *last = before;
+                }
+            }
+            result
         }
     }
 
@@ -1074,6 +1108,7 @@ impl AgentSession {
         self.note_busy(was_busy, d.view(), || line_kind(line));
         if !effects.snapshot {
             self.checkpoint_new(d.view(), &effects.items);
+            self.note_echo(d.view(), &effects.items);
         }
         // Set by the echo, not the send: a keep-alive the plugin dropped (a turn
         // typed at the terminal was running) must not swallow that turn's end.

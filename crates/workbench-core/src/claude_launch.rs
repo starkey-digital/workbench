@@ -74,7 +74,8 @@ pub fn startup_command(
 }
 
 /// srt wraps Claude when enabled; its Windows support is alpha, so never there.
-fn sandboxed(settings: &WorkbenchSettings) -> bool {
+/// Whether a Claude session launches under the sandbox runtime.
+pub fn sandboxed(settings: &WorkbenchSettings) -> bool {
     settings.sandbox_runtime_enabled && !cfg!(windows)
 }
 

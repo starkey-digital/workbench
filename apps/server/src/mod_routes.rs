@@ -73,7 +73,7 @@ fn token(headers: &HeaderMap) -> ApiResult<&str> {
 
 /// The worker tools of the pane this terminal's token was issued to.
 fn coordinator(state: &AppState, headers: &HeaderMap) -> ApiResult<crate::workers::Tools> {
-    let pane = state
+    let (pane, sandboxed) = state
         .agents
         .grant_pane(token(headers)?)
         .ok_or_else(|| err(StatusCode::FORBIDDEN, "this terminal has no Workbench pane"))?;
@@ -81,6 +81,7 @@ fn coordinator(state: &AppState, headers: &HeaderMap) -> ApiResult<crate::worker
         workspace: state.workspace.clone(),
         agents: state.agents.clone(),
         coordinator: pane,
+        sandboxed,
     })
 }
 

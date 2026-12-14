@@ -706,6 +706,8 @@ fn create(
                 .and_then(|s| s.permission_mode.clone()),
             terminal_id: None,
             session_ids: body.claude_session.iter().map(|s| s.id.clone()).collect(),
+            sandboxed: body.claude_session.is_some()
+                && workbench_core::claude_launch::sandboxed(settings),
         })?
         .unzip();
     let mut mod_env = mod_env.unwrap_or_default();

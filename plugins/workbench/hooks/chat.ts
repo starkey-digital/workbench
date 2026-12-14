@@ -187,6 +187,7 @@ const ASKED_IN_CALL = 'AskUserQuestion';
 let runTool: string | undefined;
 // The worker tools the server offers this pane (`workers.ts`): registered name → its own.
 const workerToolNames = new Map<string, string>();
+const WORKER_TOOLS_MS = 5_000;
 let workerLink: ServerLink | undefined;
 const pendingAsks = new PendingAsks();
 // Approvals the terminal's own dialog asks (no chat was open): tool call id →
@@ -481,16 +482,16 @@ export const register: Register = (on) => {
 		}
 		server.open({ url, token, sessionId, process });
 		runTool = (await $.tool.register(RUN_TOOL_SPEC).catch(() => undefined))?.tool;
-		workerLink = { url, token };
-		// Off the start: `claude` waits on this hook before its first prompt.
-		void workerTools((u, i) => $.http.fetch(u, i), workerLink).then(async (tools) => {
-			for (const spec of tools) {
-				const registered = await $.tool.register(spec).catch(() => undefined);
-				if (registered) workerToolNames.set(registered.tool, spec.name);
-			}
-		});
 		const fetch = (u: string, i: Parameters<typeof $.http.fetch>[1]) => $.http.fetch(u, i);
 		const after: server.After = (ms, fn) => $.clock.after(ms, fn);
+		// Before the first prompt, which may already ask to delegate; bounded, as
+		// `claude` waits on this hook (a server that is down offers none).
+		workerLink = { url, token };
+		const workers = await server.within(WORKER_TOOLS_MS, workerTools(fetch, workerLink), after);
+		for (const spec of workers ?? []) {
+			const registered = await $.tool.register(spec).catch(() => undefined);
+			if (registered) workerToolNames.set(registered.tool, spec.name);
+		}
 		// Bounded: `claude` waits on this hook before its first prompt. A failed
 		// hello (the server is down, or another terminal still holds the session)
 		// is said again from the timer below, so the session still becomes a chat.
@@ -1274,12 +1275,17 @@ export const register: Register = (on) => {
 		return next(e);
 	});
 
+	// A worker tool acts only once its call is allowed: after PreToolUse, the
+	// permission rules and any approval, as any tool that changes something.
+	on('tool.run', { tool: /^mcp__workbench__/ }, async ($, e, next) => {
+		const worker = workerToolNames.get(e.tool);
+		if (!worker || !workerLink) return next(e);
+		return callWorkerTool((u, i) => $.http.fetch(u, i), workerLink, worker, toolArguments(e));
+	});
+
 	// Structured results (an Artifact's link) and subagents for the tasks panel.
 	on('tool.call', async ($, e, next) => {
 		if (e.agentId && stoppedAgents.has(e.agentId)) return { deny: 'Stopped in Workbench chat' };
-		const worker = workerToolNames.get(e.tool);
-		if (worker && workerLink)
-			return callWorkerTool((u, i) => $.http.fetch(u, i), workerLink, worker, toolArguments(e));
 		const id = e.tool_use_id;
 		// A command for the person: the chat's card answers it (Run, then Done or Skip).
 		if (runTool && e.tool === runTool) {

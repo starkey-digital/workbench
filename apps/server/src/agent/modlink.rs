@@ -40,6 +40,9 @@ pub struct ModGrant {
     /// `/resume` moved it to, the only ids it may attach as. Empty for a
     /// plain shell, which runs whatever `claude` is typed into it.
     pub session_ids: Vec<String>,
+    /// Its `claude` runs under the sandbox runtime, so the worker tools must
+    /// not do for it what the sandbox stops it doing (`workers.rs`).
+    pub sandboxed: bool,
 }
 
 pub struct ModLink {

@@ -6,7 +6,7 @@
 //! starts none of its own, and every worker launches as one the person opened
 //! would: the saved permission mode and sandbox, never the coordinator's.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -16,8 +16,8 @@ use workbench_core::claude_transcript::{ToolStatus, TranscriptItem};
 use workbench_core::types::CreateWorktreeRequest;
 use workbench_core::workspace::{CodexMode, Command, PaneKind, Target};
 
-use crate::agent::{AgentManager, AgentSession, AgentSummary};
-use crate::workspace::{Located, WorkspaceService};
+use crate::agent::{AgentManager, AgentSession, AgentSummary, LastPrompt};
+use crate::workspace::{Located, Status, WorkspaceService};
 
 /// Workers one coordinator may have open at once.
 pub const MAX_WORKERS: usize = 8;
@@ -136,6 +136,9 @@ pub struct Worker {
     /// What it waits on the person for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_on: Option<String>,
+    /// Why its pane failed to start.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     /// Done for now: what `wait_for_workers` returns on.
     #[serde(skip)]
     pub settled: bool,
@@ -201,7 +204,13 @@ pub struct Tools {
     pub agents: AgentManager,
     /// The calling pane.
     pub coordinator: String,
+    /// Its `claude` runs under the sandbox runtime.
+    pub sandboxed: bool,
 }
+
+/// Held from counting a coordinator's workers to opening the next one, so
+/// two starts at once can't both get under the cap.
+static STARTING: Mutex<()> = Mutex::new(());
 
 impl Tools {
     /// Run tool `name`; its answer is text for the model. Blocking, except
@@ -247,6 +256,11 @@ impl Tools {
         if branch.is_empty() || branch.starts_with('-') {
             bail!("invalid branch name");
         }
+        // The sandbox keeps the session from registering worktrees: one made
+        // for it, git dir included, would be writable to it on Linux.
+        if self.sandboxed {
+            bail!("this chat runs in Workbench's sandbox, which keeps it from making worktrees: ask the person to create one in Workbench, then start a worker in it");
+        }
         let me = self.me()?;
         let exists = workbench_core::git::list_branches(&me.project_path)?
             .iter()
@@ -268,9 +282,6 @@ impl Tools {
         if me.pane.owner.is_some() {
             bail!("a worker can't start workers of its own");
         }
-        if self.mine().len() >= MAX_WORKERS {
-            bail!("you have {MAX_WORKERS} workers open: stop one first");
-        }
         let prompt = a.prompt.trim();
         if prompt.is_empty() {
             bail!("the prompt is empty");
@@ -282,15 +293,24 @@ impl Tools {
         };
         // Codex never runs under the sandbox runtime: a sandboxed coordinator
         // must not get out of it through a worker.
-        if kind == PaneKind::Codex
-            && workbench_core::config::load_workbench_settings()?.sandbox_runtime_enabled
-        {
-            bail!("Workbench runs Claude in its sandbox runtime here, which Codex doesn't run under: start a Claude worker");
+        if kind == PaneKind::Codex && self.sandboxed {
+            bail!("this chat runs in Workbench's sandbox, which Codex doesn't run under: start a Claude worker");
+        }
+        // A Claude worker gets its first prompt on its command line, which
+        // Windows can't carry every character on.
+        let launchable = workbench_core::launch_prompt::normalize(Some(prompt))
+            .and_then(|p| workbench_core::launch_prompt::arg(&p));
+        if kind == PaneKind::Claude && launchable.is_none() {
+            bail!("on this host a Claude worker's first prompt can't hold a line break or any of \" % $ ` !: start it with a short one-line task, then send the rest with message_worker");
         }
         let (worktree_path, branch) = match a.worktree_path.as_deref().map(str::trim) {
             None | Some("") => (me.worktree_path.clone(), None),
             Some(path) => worktree_of(&me.project_path, path)?,
         };
+        let _starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+        if self.mine().len() >= MAX_WORKERS {
+            bail!("you have {MAX_WORKERS} workers open: stop one first");
+        }
         let applied = self.workspace.command(Command::NewSession {
             target: Target::Location {
                 project_path: me.project_path,
@@ -414,15 +434,17 @@ impl Tools {
     }
 }
 
-/// The worktree of `project` at `path`, and its branch.
+/// The worktree of `project` at `path`, and its branch; `None` for the
+/// project's own folder. Git's main checkout is a worktree too when the
+/// project is one of its linked checkouts.
 fn worktree_of(project: &str, path: &str) -> Result<(Option<String>, Option<String>)> {
+    if workbench_core::workspace::same_path(project, path) {
+        return Ok((None, None));
+    }
     let found = workbench_core::git::list_worktrees(project)?
         .into_iter()
         .find(|w| workbench_core::workspace::same_path(&w.path, path))
         .with_context(|| format!("{path} is not a worktree of your project"))?;
-    if found.is_main {
-        return Ok((None, None));
-    }
     Ok((
         Some(found.path),
         Some(found.branch).filter(|b| !b.is_empty()),
@@ -431,7 +453,17 @@ fn worktree_of(project: &str, path: &str) -> Result<(Option<String>, Option<Stri
 
 fn status(w: Located, live: Option<&Live>) -> Worker {
     let (status, settled, title, waiting_on) = match live {
-        None => ("starting", false, None, None),
+        // No session yet: what its pane shows.
+        None => match w.status {
+            Status::NeedsTrust => (
+                "waiting",
+                true,
+                None,
+                Some("the person to trust this folder in Workbench".to_string()),
+            ),
+            Status::Exited => ("exited", true, None, None),
+            Status::Starting | Status::Running => ("starting", false, None, None),
+        },
         Some((s, session)) => {
             let waiting_on = s
                 .waiting
@@ -442,7 +474,7 @@ fn status(w: Located, live: Option<&Live>) -> Worker {
                 waiting: waiting_on.is_some(),
                 working: s.busy || s.awaiting_wake,
                 turn_ended_at: s.turn_ended_at,
-                prompted_at: session.prompted_at(),
+                last_prompt: session.last_prompt(),
             });
             (status, settled, s.title.clone(), waiting_on)
         }
@@ -458,6 +490,7 @@ fn status(w: Located, live: Option<&Live>) -> Worker {
         status,
         title,
         waiting_on,
+        error: w.error,
         settled,
     }
 }
@@ -467,12 +500,13 @@ struct Phase {
     waiting: bool,
     working: bool,
     turn_ended_at: Option<u64>,
-    prompted_at: u64,
+    last_prompt: LastPrompt,
 }
 
 /// A worker's status, and whether it is done for now: exited, waiting on the
-/// person, or idle after a turn that ended since its last prompt (a launch
-/// prompt counts as 0, so its first turn's end settles it).
+/// person, or idle after the turn that took its last prompt. A prompt the CLI
+/// hasn't echoed yet is still to come, whatever turn ends meanwhile; a launch
+/// prompt isn't tracked, so its first turn's end settles it.
 fn phase(p: Phase) -> (&'static str, bool) {
     if p.exited {
         ("exited", true)
@@ -481,7 +515,12 @@ fn phase(p: Phase) -> (&'static str, bool) {
     } else if p.working {
         ("working", false)
     } else {
-        ("idle", p.turn_ended_at.is_some_and(|t| t >= p.prompted_at))
+        let answered = match p.last_prompt {
+            LastPrompt::None => p.turn_ended_at.is_some(),
+            LastPrompt::Sent(_) => false,
+            LastPrompt::Echoed(at) => p.turn_ended_at.is_some_and(|t| t >= at),
+        };
+        ("idle", answered)
     }
 }
 

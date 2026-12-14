@@ -814,6 +814,7 @@ mod tests {
                 permission_mode: None,
                 terminal_id: None,
                 session_ids: Vec::new(),
+                sandboxed: false,
             })
             .unwrap();
         let session = state
