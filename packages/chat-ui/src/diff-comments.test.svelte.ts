@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DiffComments, lineKey, notesPrompt, rangeLabel } from './diff-comments.svelte';
+import {
+	DiffComments,
+	joinNotes,
+	lineKey,
+	NOTES_HEADING,
+	notesPrompt,
+	rangeLabel
+} from './diff-comments.svelte';
 import { parseDiff } from './diff-parse';
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
@@ -188,5 +195,30 @@ ${body}`;
 		note(comments, 'b', 3);
 		comments.resolve(comments.list[0]!.id);
 		expect(comments.list.map((c) => c.body)).toEqual(['b']);
+	});
+});
+
+describe('joinNotes', () => {
+	const notes = (body: string) => `${NOTES_HEADING}\n\n${body}`;
+
+	it('starts an empty draft with the notes', () => {
+		expect(joinNotes('  \n', notes('a'), null)).toBe(notes('a'));
+	});
+
+	it('puts notes after typed text, under their heading', () => {
+		expect(joinNotes('Please also run the tests.\n', notes('a'), null)).toBe(
+			`Please also run the tests.\n\n${notes('a')}`
+		);
+	});
+
+	it('adds to the last notes under one heading while the draft is as they left it', () => {
+		const first = joinNotes('', notes('a'), null);
+		expect(joinNotes(`${first}\n`, notes('b'), first)).toBe(`${notes('a')}\n\nb`);
+	});
+
+	it('keeps the heading once anything was typed after the last notes', () => {
+		const first = joinNotes('', notes('a'), null);
+		const typed = `${first}\n\nAlso bump the version.`;
+		expect(joinNotes(typed, notes('b'), first)).toBe(`${typed}\n\n${notes('b')}`);
 	});
 });

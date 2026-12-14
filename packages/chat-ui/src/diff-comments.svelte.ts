@@ -148,6 +148,22 @@ export function notesPrompt(comments: DiffComment[]): string {
 	return `${NOTES_HEADING}\n\n${notes.join('\n\n')}`;
 }
 
+/**
+ * `notes` after the draft. Under the draft's own heading when the draft is
+ * still just as the last notes left it (`lastJoined`); anything typed since
+ * keeps the new notes' heading, so they never read as part of that text.
+ */
+export function joinNotes(draft: string, notes: string, lastJoined: string | null): string {
+	const typed = draft.trimEnd();
+	if (!typed) return notes;
+	const heading = `${NOTES_HEADING}\n\n`;
+	const body =
+		lastJoined !== null && typed === lastJoined.trimEnd() && notes.startsWith(heading)
+			? notes.slice(heading.length)
+			: notes;
+	return `${typed}\n\n${body}`;
+}
+
 /** The chat's notes on its diffs, kept across refreshes and scopes until resolved. */
 export class DiffComments {
 	list = $state<DiffComment[]>([]);

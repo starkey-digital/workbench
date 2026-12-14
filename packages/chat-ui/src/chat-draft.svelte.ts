@@ -5,6 +5,8 @@ export class ChatDraft {
 	text = $state('');
 	images = $state<ChatImage[]>([]);
 	files = $state<ChatFile[]>([]);
+	/** The text as diff notes last left it (`joinNotes`), so more join them under one heading. */
+	notesJoined: string | null = null;
 	constructor(text = '') {
 		this.text = text;
 	}
