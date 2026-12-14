@@ -1,6 +1,7 @@
 <script lang="ts">
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+	import FileCodeIcon from '@lucide/svelte/icons/file-code';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { cn } from '@workbench/ui';
 	import {
@@ -12,6 +13,8 @@
 	} from './chat-format';
 	import ChatMarkdown from './ChatMarkdown.svelte';
 	import Elapsed from './Elapsed.svelte';
+	import { toolFile } from './file-refs';
+	import { getChatPlatform } from './platform';
 
 	let {
 		tool,
@@ -43,6 +46,8 @@
 	}
 
 	const detail = $derived(toolDetail(tool, cwd));
+	const openFile = getChatPlatform().openFile;
+	const file = $derived(openFile ? toolFile(tool) : null);
 	const stats = $derived(patchStats(tool.patch));
 	const expandable = $derived(Boolean(tool.patch?.length || tool.output || tool.input?.artifacts));
 	const running = $derived(tool.status === 'running');
@@ -56,37 +61,50 @@
 		tool.status === 'error' ? 'border-wb-err/40' : 'border-wb-hair'
 	)}
 >
-	<button
-		type="button"
-		class="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none focus-visible:ring-inset enabled:hover:bg-wb-panel2"
-		disabled={!expandable}
-		aria-expanded={open}
-		onclick={() => (open = !open)}
-	>
-		{#if tool.status === 'ok'}
-			<CheckIcon class="size-3.5 shrink-0 text-wb-ok" aria-label="Done" />
-		{:else if tool.status === 'error'}
-			<XIcon class="size-3.5 shrink-0 text-wb-err" aria-label="Failed" />
-		{:else}
-			<span class="spinner size-3.5 shrink-0" aria-label="Running"></span>
+	<div class="flex items-stretch">
+		<button
+			type="button"
+			class="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left text-xs focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none focus-visible:ring-inset enabled:hover:bg-wb-panel2"
+			disabled={!expandable}
+			aria-expanded={open}
+			onclick={() => (open = !open)}
+		>
+			{#if tool.status === 'ok'}
+				<CheckIcon class="size-3.5 shrink-0 text-wb-ok" aria-label="Done" />
+			{:else if tool.status === 'error'}
+				<XIcon class="size-3.5 shrink-0 text-wb-err" aria-label="Failed" />
+			{:else}
+				<span class="spinner size-3.5 shrink-0" aria-label="Running"></span>
+			{/if}
+			<span class="shrink-0 text-wb-ink-mute">{tool.name}</span>
+			<span class="min-w-0 flex-1 truncate font-mono text-[11px] text-wb-ink">{detail}</span>
+			{#if stats.added || stats.removed}
+				<span class="shrink-0 font-mono text-[11px] tabular-nums">
+					<span class="text-wb-ok">+{stats.added}</span>
+					<span class="text-wb-err">−{stats.removed}</span>
+				</span>
+			{/if}
+			{#if running && startedAt}
+				<span class="shrink-0 text-[11px] text-wb-ink-soft"><Elapsed since={startedAt} /></span>
+			{/if}
+			{#if expandable}
+				<ChevronRightIcon
+					class={cn('size-3 shrink-0 text-wb-ink-soft transition-transform', open && 'rotate-90')}
+				/>
+			{/if}
+		</button>
+		{#if file && openFile}
+			<button
+				type="button"
+				class="flex w-7 shrink-0 items-center justify-center text-wb-ink-soft hover:bg-wb-panel2 hover:text-wb-accent focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none focus-visible:ring-inset"
+				title="Open in editor"
+				aria-label={`Open ${file.path} in the editor`}
+				onclick={() => openFile(file.path, file.line)}
+			>
+				<FileCodeIcon class="size-3.5" />
+			</button>
 		{/if}
-		<span class="shrink-0 text-wb-ink-mute">{tool.name}</span>
-		<span class="min-w-0 flex-1 truncate font-mono text-[11px] text-wb-ink">{detail}</span>
-		{#if stats.added || stats.removed}
-			<span class="shrink-0 font-mono text-[11px] tabular-nums">
-				<span class="text-wb-ok">+{stats.added}</span>
-				<span class="text-wb-err">−{stats.removed}</span>
-			</span>
-		{/if}
-		{#if running && startedAt}
-			<span class="shrink-0 text-[11px] text-wb-ink-soft"><Elapsed since={startedAt} /></span>
-		{/if}
-		{#if expandable}
-			<ChevronRightIcon
-				class={cn('size-3 shrink-0 text-wb-ink-soft transition-transform', open && 'rotate-90')}
-			/>
-		{/if}
-	</button>
+	</div>
 	{#if running}
 		<span class="sweep" aria-hidden="true"></span>
 	{/if}
