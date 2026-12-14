@@ -37,6 +37,8 @@ export class ChatChanges {
 
 	async refresh(): Promise<void> {
 		const request = ++this.request;
+		// The open note box is on lines of the diff being replaced.
+		this.comments.cancel();
 		this.text = null;
 		this.error = null;
 		if (this.scope === 'turn' && !this.messageId) {
@@ -59,6 +61,7 @@ export class ChatChanges {
 
 	close(): void {
 		this.request++;
+		this.comments.cancel();
 		this.open = false;
 		this.loading = false;
 	}

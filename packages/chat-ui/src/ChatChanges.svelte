@@ -5,6 +5,7 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import { cn } from '@workbench/ui';
 	import type { ChangeScope, ChatChanges } from './chat-changes.svelte';
+	import DiffNote from './DiffNote.svelte';
 	import DiffView from './DiffView.svelte';
 
 	let {
@@ -16,10 +17,16 @@
 		onNotes?: (text: string) => void;
 	} = $props();
 
-	const unsent = $derived(changes.comments.unsent.length);
+	const notes = $derived(changes.comments);
+	const unsent = $derived(notes.unsent.length);
+	/** Notes the shown diff can't put under their lines (none while one loads): listed above it. */
+	const elsewhere = $derived(
+		onNotes && (changes.text !== null || changes.error) ? notes.place(changes.files).elsewhere : []
+	);
 
 	function addNotes() {
-		const text = changes.comments.take();
+		// With every note added already, add them all again (the draft lost them).
+		const text = notes.take(unsent === 0);
 		if (text) onNotes?.(text);
 	}
 
@@ -75,7 +82,7 @@
 			</span>
 		{/if}
 		<span class="ml-auto flex items-center gap-0.5">
-			{#if onNotes && unsent > 0}
+			{#if onNotes && notes.list.length > 0}
 				<button
 					type="button"
 					class="mr-1 flex items-center gap-1 rounded-md bg-wb-accent px-2 py-0.5 text-xs font-semibold text-wb-accent-ink hover:brightness-110 focus-visible:ring-2 focus-visible:ring-wb-accent/50 focus-visible:outline-none"
@@ -83,7 +90,11 @@
 					onclick={addNotes}
 				>
 					<MessageSquarePlusIcon class="size-3.5" aria-hidden="true" />
-					{unsent === 1 ? 'Add 1 note to message' : `Add ${unsent} notes to message`}
+					{#if unsent === 0}
+						Add {notes.list.length === 1 ? 'the note' : `all ${notes.list.length} notes`} again
+					{:else}
+						Add {unsent === 1 ? '1 note' : `${unsent} notes`} to message
+					{/if}
 				</button>
 			{/if}
 			<button
@@ -107,6 +118,16 @@
 		</span>
 	</header>
 	<div class="min-h-0 flex-1 overflow-y-auto px-3.5 pt-2 pb-3" aria-busy={changes.loading}>
+		{#if elsewhere.length > 0}
+			<div class="mb-2 overflow-hidden rounded-md border border-wb-hair">
+				<p class="bg-wb-panel px-2.5 py-1 text-[11px] text-wb-ink-mute">
+					Notes on lines not in this diff
+				</p>
+				{#each elsewhere as c (c.id)}
+					<DiffNote comment={c} where onResolve={() => notes.resolve(c.id)} />
+				{/each}
+			</div>
+		{/if}
 		{#if changes.error}
 			<p class="text-xs text-wb-err" role="alert">{changes.error}</p>
 		{:else if changes.text === null}
@@ -114,11 +135,7 @@
 		{:else if changes.text === ''}
 			<p class="text-xs text-wb-ink-mute">No changes.</p>
 		{:else}
-			<DiffView
-				text={changes.text}
-				files={changes.files}
-				comments={onNotes ? changes.comments : undefined}
-			/>
+			<DiffView text={changes.text} files={changes.files} comments={onNotes ? notes : undefined} />
 		{/if}
 	</div>
 </section>

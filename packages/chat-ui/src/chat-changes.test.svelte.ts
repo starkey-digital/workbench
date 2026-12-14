@@ -41,3 +41,20 @@ describe('ChatChanges', () => {
 		expect(changes.error).toBe('not a git repository');
 	});
 });
+
+describe('ChatChanges notes', () => {
+	it('closes the open note box when the diff is replaced or the panel closes', async () => {
+		const changes = new ChatChanges(
+			async () => '',
+			() => 'm1'
+		);
+		changes.comments.pick('a.ts', 3);
+		changes.comments.draft = 'half typed';
+		await changes.show('branch');
+		expect(changes.comments.selection).toBeNull();
+		expect(changes.comments.draft).toBe('');
+		changes.comments.pick('a.ts', 1);
+		changes.close();
+		expect(changes.comments.selection).toBeNull();
+	});
+});

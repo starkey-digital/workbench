@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DiffComments, lineKey, notesPrompt } from './diff-comments.svelte';
+import { DiffComments, lineKey, notesPrompt, rangeLabel } from './diff-comments.svelte';
 import { parseDiff } from './diff-parse';
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
@@ -42,7 +42,7 @@ describe('DiffComments', () => {
 		const c = comments.list[0]!;
 		expect(c).toMatchObject({
 			path: 'src/a.ts',
-			label: 'line 2',
+			label: 'old line 2, new line 2',
 			quote: '-const b = 2;\n+const b = 3;',
 			body: 'keep b at 2',
 			sent: false
@@ -96,6 +96,36 @@ describe('DiffComments', () => {
 		note(comments, 'second', 4);
 		expect(comments.take()).toContain('second');
 		expect(comments.list.every((c) => c.sent)).toBe(true);
+		// Taken out of the draft before it was sent: every note again.
+		expect(comments.take(true)).toContain('first');
+		expect(comments.take()).toBeNull();
+	});
+
+	it('labels removed lines by their old numbers and the rest by their new ones', () => {
+		const [file] = parseDiff(DIFF);
+		const lines = file!.lines;
+		expect(rangeLabel(lines.slice(2, 3))).toBe('old line 2');
+		expect(rangeLabel(lines.slice(1, 5))).toBe('old line 2, new lines 1–3');
+		expect(rangeLabel(lines.slice(0, 1))).toBe('');
+	});
+
+	it('never moves a note onto a repeated line with other lines around it', () => {
+		const braces = (body: string) => `diff --git a/b.ts b/b.ts
+--- a/b.ts
++++ b/b.ts
+@@ -1,3 +1,3 @@
+${body}`;
+		const comments = new DiffComments();
+		const [file] = parseDiff(braces(' function a() {\n+  return 1;\n }\n'));
+		comments.pick('b.ts', 3);
+		comments.draft = 'on a closing brace';
+		expect(comments.save(file!)).toBe(true);
+		// The same brace, now after another function's body.
+		const other = comments.place(parseDiff(braces(' function b() {\n+  return 2;\n }\n')));
+		expect(other.elsewhere).toHaveLength(1);
+		// The same lines further down: still found.
+		const moved = comments.place(parseDiff(braces(' x\n function a() {\n+  return 1;\n }\n')));
+		expect(moved.at[lineKey('b.ts', 4)]).toHaveLength(1);
 	});
 
 	it('fences a quote longer than any backticks in it', () => {
@@ -105,7 +135,7 @@ describe('DiffComments', () => {
 				path: 'a.md',
 				label: 'line 1',
 				quote: '+```js',
-				anchor: { side: 'new', number: 1, text: '```js' },
+				anchor: { side: 'new', number: 1, text: '```js', before: null, after: null },
 				body: 'b',
 				sent: false
 			}

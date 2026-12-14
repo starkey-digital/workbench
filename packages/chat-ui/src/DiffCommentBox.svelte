@@ -15,6 +15,8 @@
 	function keydown(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
 			e.preventDefault();
+			// Esc here closes the note, not the agent's turn.
+			e.stopPropagation();
 			onCancel();
 		} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 			e.preventDefault();

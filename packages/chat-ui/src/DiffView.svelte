@@ -1,14 +1,9 @@
 <script lang="ts">
-	import CheckIcon from '@lucide/svelte/icons/check';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { cn } from '@workbench/ui';
-	import {
-		commentable,
-		lineKey,
-		type DiffComment,
-		type DiffComments
-	} from './diff-comments.svelte';
+	import { commentable, lineKey, rangeLabel, type DiffComments } from './diff-comments.svelte';
 	import DiffCommentBox from './DiffCommentBox.svelte';
+	import DiffNote from './DiffNote.svelte';
 	import { parseDiff, type DiffFile } from './diff-parse';
 
 	let {
@@ -19,7 +14,7 @@
 		text: string;
 		/** Already parsed from `text`, to skip parsing it again. */
 		files?: DiffFile[];
-		/** Notes on lines: given, each code line can take one. */
+		/** Notes on lines: given, each code line can take one. The host lists notes this diff can't place. */
 		comments?: DiffComments;
 	} = $props();
 
@@ -32,13 +27,8 @@
 	}
 
 	/** "line 12" / "lines 12–14" for the open box. */
-	function rangeLabel(file: DiffFile): string {
-		if (!open) return '';
-		const lines = file.lines.slice(open.start, open.end + 1).filter(commentable);
-		const n = (i: number) => lines[i]?.new ?? lines[i]?.old;
-		const first = n(0);
-		const last = n(lines.length - 1);
-		return first === last ? `line ${last}` : `lines ${first}–${last}`;
+	function openLabel(file: DiffFile): string {
+		return open ? rangeLabel(file.lines.slice(open.start, open.end + 1)) : '';
 	}
 
 	/** Long diffs open folded, so the file list reads first. */
@@ -46,41 +36,6 @@
 	const STATUS = { added: 'A', deleted: 'D', renamed: 'R', modified: 'M' } as const;
 	const truncated = $derived(text.endsWith('… Diff truncated'));
 </script>
-
-{#snippet note(c: DiffComment, where: boolean)}
-	<div
-		class="sticky left-0 flex items-start gap-2 border-y border-wb-hair bg-wb-panel2 px-2.5 py-1.5 font-sans text-xs"
-	>
-		<p class="min-w-0 flex-1 whitespace-pre-wrap text-wb-ink">
-			{#if where}<span class="font-mono text-[11px] text-wb-ink-mute"
-					>{c.path}, {c.label}:
-				</span>{/if}{c.body}
-		</p>
-		{#if c.sent}
-			<span class="shrink-0 text-[11px] text-wb-ink-mute" title="Added to your message">Added</span>
-		{/if}
-		<button
-			type="button"
-			class="shrink-0 rounded p-0.5 text-wb-ink-mute hover:bg-wb-panel hover:text-wb-ink focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none"
-			aria-label="Resolve note on {c.path}, {c.label}"
-			title="Resolve"
-			onclick={() => comments?.resolve(c.id)}
-		>
-			<CheckIcon class="size-3.5" />
-		</button>
-	</div>
-{/snippet}
-
-{#if placed && placed.elsewhere.length > 0}
-	<div class="mb-2 overflow-hidden rounded-md border border-wb-hair">
-		<p class="bg-wb-panel px-2.5 py-1 text-[11px] text-wb-ink-mute">
-			Notes on lines not in this diff
-		</p>
-		{#each placed.elsewhere as c (c.id)}
-			{@render note(c, true)}
-		{/each}
-	</div>
-{/if}
 
 {#if files.length === 0}
 	<pre
@@ -155,11 +110,11 @@
 								<span class="pr-3 whitespace-pre text-wb-ink">{line.text}</span>
 							</div>
 							{#each placed?.at[lineKey(file.path, i)] ?? [] as c (c.id)}
-								{@render note(c, false)}
+								<DiffNote comment={c} onResolve={() => comments?.resolve(c.id)} />
 							{/each}
 							{#if comments && open && open.path === file.path && open.end === i}
 								<DiffCommentBox
-									label={rangeLabel(file)}
+									label={openLabel(file)}
 									bind:body={comments.draft}
 									onSave={() => comments.save(file)}
 									onCancel={() => comments.cancel()}
