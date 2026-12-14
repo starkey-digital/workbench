@@ -15,6 +15,11 @@
 		onAdd?: () => void;
 		onResolve: () => void;
 	} = $props();
+
+	/** Esc on a note's controls does nothing, rather than reach the chat and stop the agent's turn. */
+	function spare(e: KeyboardEvent) {
+		if (e.key === 'Escape') e.stopPropagation();
+	}
 </script>
 
 <div
@@ -30,6 +35,7 @@
 			type="button"
 			class="shrink-0 rounded px-1 text-[11px] text-wb-ink-mute hover:bg-wb-panel hover:text-wb-ink focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none"
 			title="It's in your message already; add it again if that lost it"
+			onkeydown={spare}
 			onclick={onAdd}>Added · add again</button
 		>
 	{:else if comment.sent}
@@ -40,6 +46,7 @@
 		class="shrink-0 rounded p-0.5 text-wb-ink-mute hover:bg-wb-panel hover:text-wb-ink focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none"
 		aria-label="Resolve note on {comment.path}, {comment.label}"
 		title="Resolve"
+		onkeydown={spare}
 		onclick={onResolve}
 	>
 		<CheckIcon class="size-3.5" />

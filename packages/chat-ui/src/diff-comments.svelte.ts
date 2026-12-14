@@ -20,6 +20,8 @@ export interface DiffComment {
 	quote: string;
 	/** Its last line, to find it again in a newer diff. */
 	anchor: Anchor;
+	/** The text of every line it covers, all of which must still be there for it to sit inline. */
+	span: string[];
 	body: string;
 	/** Already added to the composer; resolving it removes it. */
 	sent: boolean;
@@ -85,6 +87,17 @@ function anchorAt(lines: DiffLine[], i: number): Anchor | null {
 		before: neighbour(lines, i, on, -1),
 		after: neighbour(lines, i, on, 1)
 	};
+}
+
+/** The code lines ending at `end` are `span`'s lines, so a range note's whole quote still holds. */
+function spans(lines: DiffLine[], end: number, span: string[]): boolean {
+	let k = end;
+	for (let j = span.length - 1; j >= 0; j--) {
+		while (k >= 0 && !commentable(lines[k]!)) k--;
+		if (k < 0 || lines[k]!.text !== span[j]) return false;
+		k--;
+	}
+	return true;
 }
 
 /**
@@ -162,6 +175,7 @@ export class DiffComments {
 			label: rangeLabel(lines),
 			quote: lines.map((l) => MARK[l.kind] + l.text).join('\n'),
 			anchor,
+			span: lines.map((l) => l.text),
 			body: text,
 			sent: false
 		});
@@ -201,7 +215,7 @@ export class DiffComments {
 			lines.forEach((line, i) => {
 				if (!commentable(line) || line.text !== c.anchor.text) return;
 				const found = anchorAt(lines, i);
-				if (!found || !same(c.anchor, found)) return;
+				if (!found || !same(c.anchor, found) || !spans(lines, i, c.span)) return;
 				const d = Math.abs(found.number - c.anchor.number);
 				if (d < distance) [best, distance] = [i, d];
 			});

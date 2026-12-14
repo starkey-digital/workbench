@@ -138,6 +138,7 @@ ${body}`;
 				label: 'line 1',
 				quote: '+```js',
 				anchor: { side: 'new', number: 1, text: '```js', before: null, after: null },
+				span: ['```js'],
 				body: 'b',
 				sent: false
 			}
@@ -157,6 +158,14 @@ ${body}`;
 		const rewritten = comments.place(parseDiff(DIFF.replace('+const b = 3;', '+const b = 5;')));
 		expect(rewritten.elsewhere.map((c) => c.body)).toEqual(['on the added line']);
 		expect(comments.place([]).elsewhere).toHaveLength(2);
+	});
+
+	it('sets a range note aside once any of its lines changes', () => {
+		const comments = new DiffComments();
+		note(comments, 'the replacement', 2, 4);
+		expect(comments.place(parseDiff(SHIFTED)).elsewhere).toEqual([]);
+		const edited = DIFF.replace('-const b = 2;', '-const b = 9;');
+		expect(comments.place(parseDiff(edited)).elsewhere).toHaveLength(1);
 	});
 
 	it('resolves a note away', () => {
