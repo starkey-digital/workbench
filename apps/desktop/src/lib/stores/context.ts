@@ -14,6 +14,7 @@ import type { SidebarStore } from './sidebar.svelte';
 import type { WorkbenchSettingsStore } from './workbench-settings.svelte';
 import type { InstancesStore } from '$features/instances/instances.svelte';
 import type { WorkbenchServer } from '$features/chat/agent-api';
+import type { EditorStore } from '$features/editor/editor.svelte';
 
 export const [getProjectStore, setProjectStore] = createContext<ProjectStore>();
 export const [getWorkspaceStore, setWorkspaceStore] = createContext<WorkspaceStore>();
@@ -34,3 +35,5 @@ export const [getSidebarStore, setSidebarStore] = createContext<SidebarStore>();
 export const [getInstancesStore, setInstancesStore] = createContext<InstancesStore>();
 /** The server the workspaces below run on: the loopback one, or a remote instance's. */
 export const [getWorkbenchServer, setWorkbenchServer] = createContext<WorkbenchServer>();
+/** Open files on the server in context; this device's, not the server's. */
+export const [getEditorStore, setEditorStore] = createContext<EditorStore>();

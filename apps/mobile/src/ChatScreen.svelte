@@ -53,6 +53,16 @@
 		openLink: openExternal,
 		enterSends: false,
 		report,
+		openFile: (path, line) => {
+			const ws = entry.workspace;
+			const folder = {
+				projectPath: ws.projectPath,
+				worktreePath: ws.worktreePath,
+				name: ws.projectName
+			};
+			if (!client.openFiles(folder, path, line))
+				client.notice = `${path} is outside this chat's folder.`;
+		},
 		...(supportsDictation() ? { dictate } : {})
 	});
 	// A command Claude hands over runs on the host, in a new terminal opened here.

@@ -33,6 +33,7 @@
 	import type { PaneStatus } from '$types/workspace';
 	import {
 		getClaudeSessionStore,
+		getEditorStore,
 		getGitHubStore,
 		getWorkbenchServer,
 		getWorkbenchSettingsStore,
@@ -74,7 +75,14 @@
 		onShowTerminal: () => void;
 	} = $props();
 
-	setChatPlatform(desktopChatPlatform);
+	const editor = getEditorStore();
+	setChatPlatform({
+		...desktopChatPlatform,
+		openFile: (path, line) => {
+			if (workspace && !editor.open(workspace, path, line))
+				toast.error(`${path} is outside this workspace's folder.`);
+		}
+	});
 
 	const workdir = $derived(cwd ?? project.path);
 	const claudeSessionStore = getClaudeSessionStore();

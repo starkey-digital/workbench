@@ -20,6 +20,7 @@
 		"@tauri-apps/plugin-log": "^2.10.1",
 		"@tauri-apps/plugin-opener": "^2.7.1",
 		"@workbench/chat-ui": "workspace:*",
+		"@workbench/files-ui": "workspace:*",
 		"@workbench/control-plane-ui": "workspace:*",
 		"@workbench/telemetry": "workspace:*",
 		"@workbench/theme": "workspace:*",

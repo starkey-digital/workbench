@@ -1,6 +1,6 @@
 import { load } from '@tauri-apps/plugin-store';
 
-export type SidebarTab = 'git' | 'github' | 'scripts' | 'boards';
+export type SidebarTab = 'git' | 'files' | 'github' | 'scripts' | 'boards';
 
 /** The right sidebar's UI state: one panel, whichever instance it shows. */
 export class SidebarStore {

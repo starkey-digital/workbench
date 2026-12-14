@@ -1,4 +1,5 @@
 <script lang="ts">
+	import FileCodeIcon from '@lucide/svelte/icons/file-code';
 	import MinusIcon from '@lucide/svelte/icons/minus';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import UndoIcon from '@lucide/svelte/icons/undo-2';
@@ -10,12 +11,15 @@
 		file,
 		staged,
 		onToggle,
-		onDiscard
+		onDiscard,
+		onOpen
 	}: {
 		file: GitFileStatus;
 		staged: boolean;
 		onToggle: () => void;
 		onDiscard?: () => void;
+		/** Show the file in the editor; absent for a deleted one. */
+		onOpen?: () => void;
 	} = $props();
 
 	let display = $derived(getStatusDisplay(file.status));
@@ -38,6 +42,17 @@
 	<div
 		class="flex shrink-0 items-center gap-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
 	>
+		{#if onOpen && file.status !== 'deleted'}
+			<button
+				type="button"
+				class={iconButton}
+				aria-label="Open {parts.name} in the editor"
+				title="Open in editor"
+				onclick={onOpen}
+			>
+				<FileCodeIcon class="size-3" />
+			</button>
+		{/if}
 		{#if onDiscard}
 			<button
 				type="button"

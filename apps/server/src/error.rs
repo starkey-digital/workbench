@@ -32,6 +32,11 @@ where
         {
             StatusCode::FORBIDDEN
         } else if err
+            .downcast_ref::<workbench_core::files::Conflict>()
+            .is_some()
+        {
+            StatusCode::CONFLICT
+        } else if err
             .downcast_ref::<workbench_core::claude_plugins::Refused>()
             .is_some()
             || err
@@ -73,6 +78,13 @@ mod tests {
         let refused = workbench_core::cwd::NotAllowed("not registered".into());
         let err: ApiError = anyhow::Error::new(refused).context("creating").into();
         assert_eq!(err.status, StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn a_stale_save_maps_to_409() {
+        let stale = workbench_core::files::Conflict("changed on disk".into());
+        let err: ApiError = anyhow::Error::new(stale).into();
+        assert_eq!(err.status, StatusCode::CONFLICT);
     }
 
     #[test]

@@ -9,10 +9,12 @@ import type {
 import { defaultAccountName } from '$types/accounts';
 import { workbenchServer, type WorkbenchServer } from '$features/chat/agent-api';
 import { releaseChat } from '$features/chat/chat-registry.svelte';
+import { EditorStore } from '$features/editor/editor.svelte';
 import { ClaudeSessionStore } from '$stores/claudeSessions.svelte';
 import {
 	getWorkbenchSettingsStore,
 	setClaudeSessionStore,
+	setEditorStore,
 	setGitHubStore,
 	setGitStore,
 	setWorkbenchServer,
@@ -43,6 +45,7 @@ export function provideRemoteSession(instance: RemoteInstance): RemoteSession {
 	setClaudeSessionStore(session.sessions);
 	setGitStore(session.git);
 	setGitHubStore(session.github);
+	setEditorStore(session.editor);
 	return session;
 }
 
@@ -57,6 +60,8 @@ export class RemoteSession {
 	readonly server: WorkbenchServer;
 	readonly workspaces: WorkspaceStore;
 	readonly sessions: ClaudeSessionStore;
+	/** Files open from the host, on this device. */
+	readonly editor: EditorStore;
 	/** The host's git and GitHub state, for the right sidebar and the tabs. */
 	readonly git: GitStore;
 	readonly github: GitHubStore;
@@ -120,6 +125,7 @@ export class RemoteSession {
 			api: transport,
 			remote: true
 		});
+		this.editor = new EditorStore(this.server.address, `workbench.editor.${id}`, this.workspaces);
 		void this.workspaces.load();
 		void this.loadAccounts();
 	}

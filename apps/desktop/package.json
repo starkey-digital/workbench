@@ -27,6 +27,7 @@
 		"@tauri-apps/plugin-notification": "^2.6.0",
 		"@tauri-apps/plugin-store": "^2.5.0",
 		"@workbench/chat-ui": "workspace:*",
+		"@workbench/files-ui": "workspace:*",
 		"@workbench/control-plane-ui": "workspace:*",
 		"@workbench/telemetry": "workspace:*",
 		"@workbench/theme": "workspace:*",
