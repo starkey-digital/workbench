@@ -24,9 +24,9 @@
 		onNotes && (changes.text !== null || changes.error) ? notes.place(changes.files).elsewhere : []
 	);
 
-	function addNotes() {
-		// With every note added already, add them all again (the draft lost them).
-		const text = notes.take(unsent === 0);
+	/** The unsent notes, or with `id` that one note again. */
+	function addNotes(id?: number) {
+		const text = notes.take(id);
 		if (text) onNotes?.(text);
 	}
 
@@ -82,19 +82,15 @@
 			</span>
 		{/if}
 		<span class="ml-auto flex items-center gap-0.5">
-			{#if onNotes && notes.list.length > 0}
+			{#if onNotes && unsent > 0}
 				<button
 					type="button"
 					class="mr-1 flex items-center gap-1 rounded-md bg-wb-accent px-2 py-0.5 text-xs font-semibold text-wb-accent-ink hover:brightness-110 focus-visible:ring-2 focus-visible:ring-wb-accent/50 focus-visible:outline-none"
 					title="Put your notes in the message box as one message"
-					onclick={addNotes}
+					onclick={() => addNotes()}
 				>
 					<MessageSquarePlusIcon class="size-3.5" aria-hidden="true" />
-					{#if unsent === 0}
-						Add {notes.list.length === 1 ? 'the note' : `all ${notes.list.length} notes`} again
-					{:else}
-						Add {unsent === 1 ? '1 note' : `${unsent} notes`} to message
-					{/if}
+					Add {unsent === 1 ? '1 note' : `${unsent} notes`} to message
 				</button>
 			{/if}
 			<button
@@ -124,7 +120,12 @@
 					Notes on lines not in this diff
 				</p>
 				{#each elsewhere as c (c.id)}
-					<DiffNote comment={c} where onResolve={() => notes.resolve(c.id)} />
+					<DiffNote
+						comment={c}
+						where
+						onAdd={() => addNotes(c.id)}
+						onResolve={() => notes.resolve(c.id)}
+					/>
 				{/each}
 			</div>
 		{/if}
@@ -135,7 +136,12 @@
 		{:else if changes.text === ''}
 			<p class="text-xs text-wb-ink-mute">No changes.</p>
 		{:else}
-			<DiffView text={changes.text} files={changes.files} comments={onNotes ? notes : undefined} />
+			<DiffView
+				text={changes.text}
+				files={changes.files}
+				comments={onNotes ? notes : undefined}
+				onAdd={addNotes}
+			/>
 		{/if}
 	</div>
 </section>

@@ -96,8 +96,10 @@ describe('DiffComments', () => {
 		note(comments, 'second', 4);
 		expect(comments.take()).toContain('second');
 		expect(comments.list.every((c) => c.sent)).toBe(true);
-		// Taken out of the draft before it was sent: every note again.
-		expect(comments.take(true)).toContain('first');
+		// Taken out of the draft before it was sent: that one note again.
+		const again = comments.take(comments.list[0]!.id);
+		expect(again).toContain('first');
+		expect(again).not.toContain('second');
 		expect(comments.take()).toBeNull();
 	});
 

@@ -174,12 +174,12 @@ export class DiffComments {
 	}
 
 	/**
-	 * The unsent notes as one message, now marked added; with `all`, every
-	 * note again (one taken out of the composer before it was sent). Null when
+	 * The unsent notes as one message, now marked added; with `id`, that one
+	 * note again (taken out of the composer before it was sent). Null when
 	 * there are none.
 	 */
-	take(all = false): string | null {
-		const notes = all ? this.list : this.unsent;
+	take(id?: number): string | null {
+		const notes = id === undefined ? this.unsent : this.list.filter((c) => c.id === id);
 		if (notes.length === 0) return null;
 		const prompt = notesPrompt(notes);
 		for (const c of notes) c.sent = true;

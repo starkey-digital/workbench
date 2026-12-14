@@ -5,11 +5,14 @@
 	let {
 		comment,
 		where = false,
+		onAdd,
 		onResolve
 	}: {
 		comment: DiffComment;
 		/** Say which file and lines it's on (when it isn't under them). */
 		where?: boolean;
+		/** Add an added note to the message again (the draft lost it). */
+		onAdd?: () => void;
 		onResolve: () => void;
 	} = $props();
 </script>
@@ -22,7 +25,14 @@
 				>{comment.path}, {comment.label}:
 			</span>{/if}{comment.body}
 	</p>
-	{#if comment.sent}
+	{#if comment.sent && onAdd}
+		<button
+			type="button"
+			class="shrink-0 rounded px-1 text-[11px] text-wb-ink-mute hover:bg-wb-panel hover:text-wb-ink focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none"
+			title="It's in your message already; add it again if that lost it"
+			onclick={onAdd}>Added · add again</button
+		>
+	{:else if comment.sent}
 		<span class="shrink-0 text-[11px] text-wb-ink-mute" title="Added to your message">Added</span>
 	{/if}
 	<button

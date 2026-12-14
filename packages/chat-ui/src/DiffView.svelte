@@ -9,13 +9,16 @@
 	let {
 		text,
 		files: given,
-		comments
+		comments,
+		onAdd
 	}: {
 		text: string;
 		/** Already parsed from `text`, to skip parsing it again. */
 		files?: DiffFile[];
 		/** Notes on lines: given, each code line can take one. The host lists notes this diff can't place. */
 		comments?: DiffComments;
+		/** Add one note to the message again. */
+		onAdd?: (id: number) => void;
 	} = $props();
 
 	const files = $derived(given ?? parseDiff(text));
@@ -110,7 +113,11 @@
 								<span class="pr-3 whitespace-pre text-wb-ink">{line.text}</span>
 							</div>
 							{#each placed?.at[lineKey(file.path, i)] ?? [] as c (c.id)}
-								<DiffNote comment={c} onResolve={() => comments?.resolve(c.id)} />
+								<DiffNote
+									comment={c}
+									onAdd={onAdd && (() => onAdd(c.id))}
+									onResolve={() => comments?.resolve(c.id)}
+								/>
 							{/each}
 							{#if comments && open && open.path === file.path && open.end === i}
 								<DiffCommentBox
