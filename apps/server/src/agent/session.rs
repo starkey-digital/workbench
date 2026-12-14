@@ -737,9 +737,11 @@ impl AgentSession {
         *lock(&self.last_prompt) != LastPrompt::None
     }
 
-    /// See `Driver::starting_turn`.
-    pub fn starting_turn(&self) -> bool {
-        lock(&self.driver).starting_turn()
+    /// A turn is running, or a Codex `turn/start` is in flight (one the
+    /// transcript doesn't show yet): both read under one lock.
+    pub fn in_turn(&self) -> bool {
+        let d = lock(&self.driver);
+        d.view().meta().busy || d.starting_turn()
     }
 
     /// See `launch_prompted`.
@@ -1359,10 +1361,11 @@ impl AgentSession {
         // The old process's turn ended without finishing: no "turn complete".
         *lock(&self.busy_since) = None;
         // A launch prompt was on the old process's command line, which a resume
-        // doesn't repeat: nothing will answer it now. One sent through the link
-        // stays pending, as the link may still hand it to the new process.
+        // doesn't repeat, and a taken one died with its turn: nothing will
+        // answer either now. One not yet taken stays pending, as the link may
+        // still hand it to the new process.
         let mut last = lock(&self.last_prompt);
-        if *last == LastPrompt::None {
+        if matches!(*last, LastPrompt::None | LastPrompt::Taken(_)) {
             *last = LastPrompt::Failed;
         }
         drop(last);

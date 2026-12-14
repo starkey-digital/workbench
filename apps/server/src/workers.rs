@@ -528,8 +528,7 @@ fn status(w: Located, live: Option<&Live>) -> Worker {
             let (status, settled) = phase(Phase {
                 exited: s.exited,
                 waiting: waiting_on.is_some(),
-                // A Codex `turn/start` in flight is a turn the transcript doesn't show yet.
-                working: s.busy || s.awaiting_wake || session.starting_turn(),
+                working: s.awaiting_wake || session.in_turn(),
                 answered: session.answered(),
             });
             (status, settled, s.title.clone(), waiting_on)
