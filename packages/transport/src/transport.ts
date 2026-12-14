@@ -20,12 +20,21 @@ import type {
 	CreateFolderRequest,
 	DiscoveredClaudeSession,
 	FolderListing,
+	GitCommitFile,
+	GitCommitResult,
+	GitHubCheckTransitionEvent,
+	GitHubProjectStatus,
+	GitHubProjectStatusEvent,
 	GitHubRemote,
 	GitHubRepo,
 	GitInfo,
+	GitLogEntry,
+	GitStashEntry,
 	GitStatusResult,
 	HostUpdateStarted,
 	HostUpdateStatus,
+	MergePrOptions,
+	PackageInfo,
 	ProjectConfig,
 	ProjectEdit,
 	ProjectRefreshRequestedEvent,
@@ -79,12 +88,58 @@ export interface ControlPlaneCommands {
 	host_update_status: { args: { fresh?: boolean } | void; result: HostUpdateStatus };
 	/** Server only: install the reviewed `version`; the host restarts. 501 from a standalone server. */
 	host_update_install: { args: { version?: string } | void; result: HostUpdateStarted };
+
+	// The right sidebar (git, GitHub, Scripts). `path` is the folder (a project or
+	// one of its worktrees); a remote client also sends `projectPath` when they differ.
+	git_log: { args: GitTarget & { maxCount?: number }; result: GitLogEntry[] };
+	git_stash_list: { args: GitTarget; result: GitStashEntry[] };
+	git_show_files: { args: GitTarget & { sha: string }; result: GitCommitFile[] };
+	git_stage: { args: GitTarget & { files: string[] }; result: unknown };
+	git_unstage: { args: GitTarget & { files: string[] }; result: unknown };
+	git_commit: { args: GitTarget & { message: string }; result: GitCommitResult };
+	git_commit_amend: { args: GitTarget & { message: string }; result: GitCommitResult };
+	git_revert: { args: GitTarget & { sha: string }; result: GitCommitResult };
+	git_checkout_branch: { args: GitTarget & { branch: string }; result: unknown };
+	git_create_branch: { args: GitTarget & { name: string; checkout: boolean }; result: unknown };
+	git_stash_push: { args: GitTarget & { message?: string }; result: unknown };
+	git_stash_pop: { args: GitTarget & { index: number }; result: unknown };
+	git_stash_drop: { args: GitTarget & { index: number }; result: unknown };
+	git_discard_file: { args: GitTarget & { file: string }; result: unknown };
+	git_fetch: { args: GitTarget; result: unknown };
+	git_pull: { args: GitTarget; result: unknown };
+	git_push: { args: GitTarget & { setUpstream: boolean }; result: unknown };
+	get_package_info: { args: GitTarget; result: PackageInfo | null };
+	github_is_available: { args: void; result: boolean };
+	/** Server only: the project's PRs, runs and checks (the desktop's poller emits them instead). */
+	github_project_status: { args: { projectPath: string }; result: GitHubProjectStatus };
+	/** Desktop only: fetch now and emit `github:project-status`. */
+	github_refresh_project: { args: { projectPath: string }; result: unknown };
+	/** Desktop only: the projects its poller follows. */
+	github_set_tracked_projects: { args: { projectPaths: string[] }; result: unknown };
+	github_rerun_workflow: { args: { projectPath: string; runId: number }; result: unknown };
+	github_checkout_pr: { args: { projectPath: string; prNumber: number }; result: unknown };
+	github_fetch_pr_branch: {
+		args: { projectPath: string; prNumber: number; branch: string };
+		result: unknown;
+	};
+	github_update_pr_branch: { args: { projectPath: string; prNumber: number }; result: unknown };
+	github_mark_pr_ready: { args: { projectPath: string; prNumber: number }; result: unknown };
+	github_merge_pr: {
+		args: { projectPath: string; prNumber: number; options: MergePrOptions };
+		result: unknown;
+	};
 }
+
+/** A folder git runs in, and the project it belongs to when that is another. */
+export type GitTarget = { path: string; projectPath?: string };
 
 /** Control-plane events streamed from the backend (NOT `terminal:data/exit`). */
 export interface ControlPlaneEvents {
 	'project:refresh-requested': ProjectRefreshRequestedEvent;
 	'codex:notify': CodexNotifyEvent;
+	/** Desktop only: its GitHub poller's fetches. */
+	'github:project-status': GitHubProjectStatusEvent;
+	'github:check-transition': GitHubCheckTransitionEvent;
 }
 
 export type Unsubscribe = () => void;

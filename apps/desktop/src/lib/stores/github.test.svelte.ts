@@ -7,6 +7,7 @@ import {
 	clearListeners,
 	listenSpy
 } from '../../test/tauri-mocks';
+import { createMockTransport, type MockTransport } from '@workbench/transport';
 import { GitHubStore } from './github.svelte';
 import type {
 	GitHubCheckDetail,
@@ -15,18 +16,6 @@ import type {
 	GitHubBranchRuns,
 	ProjectConfig
 } from '$types/workbench';
-
-// Mock plugin-store (used by initSidebarState/toggleSidebar)
-const mockStoreGet = vi.fn();
-const mockStoreSet = vi.fn();
-const mockStoreSave = vi.fn();
-vi.mock('@tauri-apps/plugin-store', () => ({
-	load: vi.fn(async () => ({
-		get: mockStoreGet,
-		set: mockStoreSet,
-		save: mockStoreSave
-	}))
-}));
 
 // Mock context dependencies
 const mockWorkspaceStore = {
@@ -116,9 +105,6 @@ describe('GitHubStore', () => {
 		mockGitStore.worktreesByProject = {};
 		mockSessionStore.activeSessionsByProject = {};
 		mockProjectStore.projects = [];
-		mockStoreGet.mockReset();
-		mockStoreSet.mockReset();
-		mockStoreSave.mockReset();
 		store = new GitHubStore();
 	});
 
@@ -448,46 +434,6 @@ describe('GitHubStore', () => {
 				projectPath: '/project',
 				runId: 43
 			});
-		});
-	});
-
-	// ─── toggleSidebar ────────────────────────────────────────
-
-	describe('toggleSidebar', () => {
-		it('toggles sidebarOpen state', async () => {
-			expect(store.sidebarOpen).toBe(false);
-
-			await store.toggleSidebar();
-			expect(store.sidebarOpen).toBe(true);
-
-			await store.toggleSidebar();
-			expect(store.sidebarOpen).toBe(false);
-		});
-	});
-
-	describe('initSidebarState', () => {
-		it('loads persisted state', async () => {
-			mockStoreGet.mockResolvedValueOnce(true);
-
-			await store.initSidebarState();
-
-			expect(store.sidebarOpen).toBe(true);
-		});
-
-		it('ignores non-boolean persisted value', async () => {
-			mockStoreGet.mockResolvedValueOnce('not-a-boolean');
-
-			await store.initSidebarState();
-
-			expect(store.sidebarOpen).toBe(false);
-		});
-
-		it('handles load failure gracefully', async () => {
-			mockStoreGet.mockRejectedValueOnce(new Error('no file'));
-
-			await store.initSidebarState();
-
-			expect(store.sidebarOpen).toBe(false);
 		});
 	});
 
@@ -830,5 +776,107 @@ describe('GitHubStore', () => {
 				expect(invokeSpy).not.toHaveBeenCalledWith('github_refresh_project', expect.anything());
 			}
 		);
+	});
+
+	// ─── a remote host ────────────────────────────────────────
+
+	describe('on a remote host', () => {
+		let api: MockTransport;
+		let remote: GitHubStore;
+		let statusCalls: number;
+
+		beforeEach(() => {
+			api = createMockTransport();
+			statusCalls = 0;
+			api.mockInvoke('github_is_available', () => true);
+			api.mockInvoke('github_project_status', () => {
+				statusCalls++;
+				return makeProjectStatus({ prs: [makePR({ headRefName: 'feature' })] });
+			});
+			remote = new GitHubStore({
+				workspaces: mockWorkspaceStore as never,
+				git: mockGitStore as never,
+				sessions: mockSessionStore as never,
+				projects: mockProjectStore,
+				api,
+				remote: true
+			});
+		});
+
+		afterEach(() => vi.useRealTimers());
+
+		it('fetches and applies the status itself, asking for gh first', async () => {
+			await remote.refreshProject('/project');
+
+			expect(remote.ghAvailable).toBe(true);
+			expect(statusCalls).toBe(1);
+			expect(remote.prsByProject['/project']?.[0].headRefName).toBe('feature');
+		});
+
+		it('keeps what it showed when the host cannot list PRs', async () => {
+			await remote.refreshProject('/project');
+			api.mockInvoke('github_project_status', () => {
+				throw new Error('gh failed');
+			});
+
+			await remote.refreshProject('/project');
+
+			expect(remote.prsByProject['/project']).toHaveLength(1);
+		});
+
+		it('never sends tracked projects: the host has no poller for it', async () => {
+			api.mockInvoke('github_set_tracked_projects', () => {
+				throw new Error('not a server route');
+			});
+			mockSessionStore.activeSessionsByProject = { '/project': ['s'] };
+			mockProjectStore.projects = [{ name: 'p', path: '/project' } as ProjectConfig];
+			mockGitStore.branchByProject = { '/project': 'main' };
+			await remote.checkGhAvailable();
+
+			await expect(remote.syncTrackedProjects()).resolves.toBeUndefined();
+		});
+
+		it('polls the shown project every 90s, every 15s while its checks run', async () => {
+			vi.useFakeTimers();
+			mockWorkspaceStore.activeWorkspace = { id: 'w', projectPath: '/project' };
+			mockWorkspaceStore.activeWorkspaceId = 'w';
+			mockWorkspaceStore.resolvedBranch = vi.fn(() => 'feature');
+
+			await remote.pollShown();
+			expect(statusCalls).toBe(1);
+			vi.advanceTimersByTime(20_000);
+			await remote.pollShown();
+			expect(statusCalls).toBe(1);
+			vi.advanceTimersByTime(70_000);
+			await remote.pollShown();
+			expect(statusCalls).toBe(2);
+
+			api.mockInvoke('github_project_status', () => {
+				statusCalls++;
+				return makeProjectStatus({
+					prs: [
+						makePR({
+							headRefName: 'feature',
+							checksStatus: { overall: 'pending', total: 1, passing: 0, failing: 0, pending: 1 }
+						})
+					]
+				});
+			});
+			vi.advanceTimersByTime(90_000);
+			await remote.pollShown();
+			vi.advanceTimersByTime(15_000);
+			await remote.pollShown();
+			expect(statusCalls).toBe(4);
+		});
+
+		it('sends a PR change to the host', async () => {
+			const sent: unknown[] = [];
+			api.mockInvoke('github_merge_pr', (args) => sent.push(args));
+			const options = { method: 'squash', deleteBranch: true, admin: false, auto: false };
+
+			await remote.prAction('github_merge_pr', '/project', 7, { options });
+
+			expect(sent).toEqual([{ projectPath: '/project', prNumber: 7, options }]);
+		});
 	});
 });

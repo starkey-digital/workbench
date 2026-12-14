@@ -116,10 +116,8 @@
 				command
 			});
 	});
-	// GitHub status is polled for this machine's checkouts only.
-	const pr = $derived(
-		branch && !server.remote ? githubStore.getBranchStatus(project.path, branch)?.pr : null
-	);
+	// The pane's host's GitHub status (a remote host's is fetched by its sidebar).
+	const pr = $derived(branch ? githubStore.getBranchStatus(project.path, branch)?.pr : null);
 
 	// The chat's Restart is the pane's: the server restarts it, then the chat re-attaches.
 	chat.onRestart = () => void claudeSessionStore.restartSession('', tabId, agent);

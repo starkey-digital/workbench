@@ -13,6 +13,7 @@
 	import RemoteWorkspaceArea from '$features/instances/RemoteWorkspaceArea.svelte';
 	import { loopbackWorkbench } from '$features/chat/agent-api';
 	import RightSidebar from '$features/sidebar/RightSidebar.svelte';
+	import RemoteRightSidebar from '$features/instances/RemoteRightSidebar.svelte';
 	import WorkspaceArea from '$features/workspaces/WorkspaceArea.svelte';
 	import WorktreeManager from '$features/worktrees/WorktreeManager.svelte';
 	import { WorktreeManagerStore } from '$features/worktrees/worktree-manager.svelte';
@@ -75,13 +76,12 @@
 	setWorktreeManager(
 		new WorktreeManagerStore(projectStore, workspaceStore, gitStore, githubStore, trelloStore)
 	);
-	setSidebarStore(new SidebarStore());
+	const sidebarStore = setSidebarStore(new SidebarStore());
 	const instancesStore = setInstancesStore(new InstancesStore());
 	setWorkbenchServer(loopbackWorkbench);
 	/** The remote server the main area shows, or none for this machine's. */
 	const remote = $derived(instancesStore.activeIsLocal ? undefined : instancesStore.activeRemote);
-	const local = $derived(!remote);
-	const showRightSidebar = $derived(local && workspaceStore.workspaces.length > 0);
+	const showRightSidebar = $derived(!!remote || workspaceStore.workspaces.length > 0);
 	new NotificationStore(workspaceStore, claudeSessionStore);
 
 	let sidebarCollapsed = $state(false);
@@ -184,11 +184,11 @@
 		void githubStore.refreshProject(projectPath);
 	});
 
-	// Sync githubStore.sidebarOpen → pane expand/collapse (imperative DOM API).
+	// Sync sidebarStore.open → pane expand/collapse (imperative DOM API).
 	// The pane stays mounted, collapsed while it doesn't apply: adding or removing a
 	// pane makes paneforge reset every pane to its defaultSize.
 	watch(
-		() => [githubStore.sidebarOpen, githubSidebarPane, showRightSidebar] as const,
+		() => [sidebarStore.open, githubSidebarPane, showRightSidebar] as const,
 		([open, pane, show]) => {
 			if (open && show) {
 				pane?.expand();
@@ -246,7 +246,7 @@
 		}
 		gitStore.refreshAll(projectStore.projects.map((p) => p.path));
 		void githubStore.initForProjects(projectStore.projects.map((p) => p.path));
-		void githubStore.initSidebarState();
+		void sidebarStore.init();
 		await attempt('load Trello', loadTrello);
 		if (workbenchSettingsStore.serverMode) {
 			try {
@@ -313,7 +313,7 @@
 					<Resizable.Pane defaultSize={83} minSize={50} class="h-full">
 						<main class="flex h-full min-w-0 flex-1 flex-col">
 							<!-- Hidden, not unmounted: local terminals stay attached while a remote is shown. -->
-							<div class="flex min-h-0 flex-1 flex-col" class:hidden={!!remote}>
+							<div class={['flex min-h-0 flex-1 flex-col', { hidden: !!remote }]}>
 								<WorkspaceArea projectFor={(ws) => projectStore.getByPath(ws.projectPath)} />
 							</div>
 							{#if remote}
@@ -334,13 +334,17 @@
 						collapsible
 						collapsedSize={0}
 						onCollapse={() => {
-							if (showRightSidebar) githubStore.sidebarOpen = false;
+							if (showRightSidebar) sidebarStore.open = false;
 						}}
-						onExpand={() => (githubStore.sidebarOpen = true)}
+						onExpand={() => (sidebarStore.open = true)}
 						class="h-full"
 					>
-						{#if showRightSidebar}
-							<RightSidebar onClose={() => githubStore.toggleSidebar()} />
+						{#if remote}
+							{#key remote}
+								<RemoteRightSidebar instance={remote} onClose={() => sidebarStore.toggle()} />
+							{/key}
+						{:else if showRightSidebar}
+							<RightSidebar onClose={() => sidebarStore.toggle()} />
 						{/if}
 					</Resizable.Pane>
 				</Resizable.PaneGroup>

@@ -9,6 +9,7 @@
 	import {
 		getGitHubStore,
 		getGitStore,
+		getSidebarStore,
 		getUpdaterStore,
 		getWorkspaceStore,
 		getWorktreeManager
@@ -24,6 +25,7 @@
 	const workspaceStore = getWorkspaceStore();
 	const gitStore = getGitStore();
 	const githubStore = getGitHubStore();
+	const sidebarStore = getSidebarStore();
 	const worktreeManager = getWorktreeManager();
 	const updaterStore = getUpdaterStore();
 
@@ -87,9 +89,9 @@
 	)}
 	{@render railButton(
 		'GitHub',
-		githubStore.sidebarOpen,
+		sidebarStore.open,
 		openPrCount || undefined,
-		() => void githubStore.toggleSidebar(),
+		() => void sidebarStore.toggle(),
 		GithubIcon
 	)}
 	{@render railButton('Remote server', false, undefined, onOpenRemote, ServerIcon)}
