@@ -737,6 +737,11 @@ impl AgentSession {
         *lock(&self.last_prompt) != LastPrompt::None
     }
 
+    /// See `Driver::starting_turn`.
+    pub fn starting_turn(&self) -> bool {
+        lock(&self.driver).starting_turn()
+    }
+
     /// See `launch_prompted`.
     pub fn launch_prompted(&self) -> bool {
         self.launch_prompted
