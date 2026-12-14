@@ -154,6 +154,10 @@ pub(super) fn launch(
 }
 
 impl CodexDriver {
+    pub fn starting_turn(&self) -> bool {
+        self.starting_turn
+    }
+
     pub fn transcript(&self) -> &CodexTranscript {
         &self.t
     }

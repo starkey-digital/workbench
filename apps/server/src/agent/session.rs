@@ -964,7 +964,7 @@ impl AgentSession {
         idle_only: Option<&std::cell::Cell<bool>>,
     ) -> Result<()> {
         let between_turns = |d: &Driver| {
-            let busy = idle_only.is_some() && d.view().meta().busy;
+            let busy = idle_only.is_some() && (d.view().meta().busy || d.starting_turn());
             if let Some(flag) = idle_only {
                 flag.set(busy);
             }
@@ -1353,6 +1353,12 @@ impl AgentSession {
         self.note_busy(was_busy, d.view(), || "claude restarted".into());
         // The old process's turn ended without finishing: no "turn complete".
         *lock(&self.busy_since) = None;
+        // Nor will it answer a prompt it was given: a worker's wait is released.
+        let mut last = lock(&self.last_prompt);
+        if !matches!(*last, LastPrompt::None | LastPrompt::Failed) {
+            *last = LastPrompt::Failed;
+        }
+        drop(last);
         self.keepalive_turn.store(false, Ordering::SeqCst);
         self.touch(d.view());
         self.broadcast_snapshot(d.view());

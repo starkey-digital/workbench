@@ -76,6 +76,10 @@ impl Driver {
             Self::Claude(_) => Effects::default(),
         }
     }
+    /// A Codex `turn/start` is in flight: a turn is coming the transcript doesn't show yet.
+    pub fn starting_turn(&self) -> bool {
+        matches!(self, Self::Codex(c) if c.starting_turn())
+    }
     pub fn artifacts(&self, id: &str) -> Option<&[Value]> {
         match self {
             Self::Codex(c) => c.transcript().artifacts(id),
