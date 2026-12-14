@@ -16,9 +16,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: .github/scripts
+          fetch-depth: 0
 
+      # Sentry anchors "next release" to the newest release it knows, so a run that comes
+      # after this commit was tagged (a re-run) resolves in that tag's release instead.
       - name: Resolve named Sentry issues in the next release
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-        run: jq -r '.commits[].message' "$GITHUB_EVENT_PATH" | bash .github/scripts/sentry-resolve.sh '{"inNextRelease":true}' 'the next release'
+        run: |
+          tag=$(git tag --contains "$GITHUB_SHA" --list 'v*' --sort=v:refname | head -n1)
+          if [ -n "$tag" ]; then
+            details=$(jq -nc --arg r "workbench@${tag#v}" '{inRelease:$r}') label="workbench@${tag#v}"
+          else
+            details='{"inNextRelease":true}' label='the next release'
+          fi
+          jq -r '.commits[].message' "$GITHUB_EVENT_PATH" | bash .github/scripts/sentry-resolve.sh "$details" "$label"
