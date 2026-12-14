@@ -1,17 +1,35 @@
 <script lang="ts">
+	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { cn } from '@workbench/ui';
+	import { commentable, lineKey, rangeLabel, type DiffComments } from './diff-comments.svelte';
+	import DiffCommentBox from './DiffCommentBox.svelte';
+	import DiffNote from './DiffNote.svelte';
 	import { parseDiff, type DiffFile } from './diff-parse';
 
 	let {
 		text,
-		files: given
+		files: given,
+		comments
 	}: {
 		text: string;
 		/** Already parsed from `text`, to skip parsing it again. */
 		files?: DiffFile[];
+		/** Notes on lines: given, each code line can take one. The host lists notes this diff can't place. */
+		comments?: DiffComments;
 	} = $props();
 
 	const files = $derived(given ?? parseDiff(text));
+	const placed = $derived(comments?.place(files));
+	const open = $derived(comments?.selection);
+
+	function selected(path: string, i: number): boolean {
+		return !!open && open.path === path && i >= open.start && i <= open.end;
+	}
+
+	/** "line 12" / "lines 12–14" for the open box. */
+	function openLabel(file: DiffFile): string {
+		return open ? rangeLabel(file.lines.slice(open.start, open.end + 1)) : '';
+	}
 
 	/** Long diffs open folded, so the file list reads first. */
 	const folded = $derived(files.reduce((n, f) => n + f.lines.length, 0) > 400);
@@ -53,13 +71,29 @@
 						{#each file.lines as line, i (i)}
 							<div
 								class={cn(
-									'flex min-w-max',
+									'group flex min-w-max',
 									line.kind === 'add' && 'bg-wb-ok/10',
 									line.kind === 'del' && 'bg-wb-err/10',
 									(line.kind === 'hunk' || line.kind === 'note') &&
-										'bg-wb-panel2/60 text-wb-ink-soft'
+										'bg-wb-panel2/60 text-wb-ink-soft',
+									selected(file.path, i) && 'bg-wb-accent/15'
 								)}
 							>
+								{#if comments}
+									<span class="w-5 shrink-0">
+										{#if commentable(line)}
+											<button
+												type="button"
+												class="flex size-4 items-center justify-center rounded text-wb-ink-mute opacity-0 group-hover:opacity-100 hover:bg-wb-accent hover:text-wb-accent-ink focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none pointer-coarse:opacity-60"
+												aria-label="Add a note on line {line.new ?? line.old}"
+												title="Add a note (Shift+click to cover a range)"
+												onclick={(e) => comments.pick(file.path, i, e.shiftKey)}
+											>
+												<PlusIcon class="size-3" />
+											</button>
+										{/if}
+									</span>
+								{/if}
 								<span class="w-9 shrink-0 pr-1.5 text-right text-wb-ink-soft select-none"
 									>{line.old ?? ''}</span
 								>
@@ -75,6 +109,17 @@
 								>
 								<span class="pr-3 whitespace-pre text-wb-ink">{line.text}</span>
 							</div>
+							{#each placed?.at[lineKey(file.path, i)] ?? [] as c (c.id)}
+								<DiffNote comment={c} onResolve={() => comments?.resolve(c.id)} />
+							{/each}
+							{#if comments && open && open.path === file.path && open.end === i}
+								<DiffCommentBox
+									label={openLabel(file)}
+									bind:body={comments.draft}
+									onSave={() => comments.save(file)}
+									onCancel={() => comments.cancel()}
+								/>
+							{/if}
 						{/each}
 					</div>
 				{/if}

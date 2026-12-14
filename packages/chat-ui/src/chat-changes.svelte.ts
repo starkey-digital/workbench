@@ -1,3 +1,4 @@
+import { DiffComments } from './diff-comments.svelte';
 import { parseDiff } from './diff-parse';
 
 /** A turn's changes, everything uncommitted, or the whole branch. */
@@ -15,6 +16,8 @@ export class ChatChanges {
 	readonly files = $derived(this.text ? parseDiff(this.text) : []);
 	loading = $state(false);
 	error = $state<string | null>(null);
+	/** Notes on its lines, kept across scopes and refreshes. */
+	readonly comments = new DiffComments();
 	/** A late reply never replaces a newer pick's. */
 	private request = 0;
 
@@ -34,6 +37,8 @@ export class ChatChanges {
 
 	async refresh(): Promise<void> {
 		const request = ++this.request;
+		// The open note box is on lines of the diff being replaced.
+		this.comments.cancel();
 		this.text = null;
 		this.error = null;
 		if (this.scope === 'turn' && !this.messageId) {
@@ -56,6 +61,7 @@ export class ChatChanges {
 
 	close(): void {
 		this.request++;
+		this.comments.cancel();
 		this.open = false;
 		this.loading = false;
 	}
