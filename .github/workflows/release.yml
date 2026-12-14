@@ -457,9 +457,9 @@ jobs:
         run: echo "tag=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
 
       # The usual GitHub convention: issues close at merge (fixed in code), and the release
-      # says when they shipped. Every PR merged since the previous tag, and the issues it
-      # closed, gets a comment linking this release and the `released` label; one already
-      # labelled is left, so a re-run doesn't comment twice.
+      # says when they shipped. Every PR merged since the previous tag, and every issue
+      # those merges closed, gets a comment linking this release and the `released` label;
+      # one already labelled is left, so a re-run doesn't comment twice.
       - name: Mark PRs and issues released
         if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         env:
@@ -471,25 +471,23 @@ jobs:
           gh label create released --repo "$repo" --color 0e8a16 --description 'Shipped in a published release' --force
           range=${PREV:+"$PREV.."}"$GITHUB_REF_NAME"
           shas=$(git rev-list "$range")
-          prs=$(git log "$range" --format=%s | grep -oE '\(#[0-9]+\)$' | tr -d '(#)' | sort -un || true)
-          failed=0
-          # Candidate issues: each PR's links in this repo, and closing keywords in the
-          # squashed commits (GitHub closes those without linking the PR). Only one whose
-          # close GitHub ties to a commit in this release counts.
-          candidates=$(git log "$range" --format=%B \
-            | grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]+' | grep -oE '[0-9]+$' || true)
-          for pr in $prs; do
-            linked=$(gh pr view "$pr" --repo "$repo" --json closingIssuesReferences \
-              -q ".closingIssuesReferences[] | select(.url | startswith(\"https://github.com/${repo}/issues/\")) | .number") \
-              || { echo "::error::could not read the issues #${pr} closed"; failed=1; continue; }
-            candidates="$candidates $linked"
+          in_range() { [ -n "$1" ] && grep -qx "$1" <<<"$shas"; }
+          failed=0 prs="" issues=""
+          # A PR counts only if it merged into this range; the issues it closed (its links
+          # in this repo) count with it. GitHub records those closes without a commit.
+          for pr in $(git log "$range" --format=%s | grep -oE '\(#[0-9]+\)$' | tr -d '(#)' | sort -un || true); do
+            info=$(gh pr view "$pr" --repo "$repo" --json mergeCommit,closingIssuesReferences \
+              -q "(.mergeCommit.oid // \"-\"), (.closingIssuesReferences[] | select(.url | startswith(\"https://github.com/${repo}/issues/\")) | .number)") \
+              || { echo "::error::could not read PR #${pr}"; failed=1; continue; }
+            in_range "$(head -n1 <<<"$info")" || continue
+            prs="$prs $pr" issues="$issues $(tail -n +2 <<<"$info" | tr '\n' ' ')"
           done
-          issues=""
-          for n in $(printf '%s\n' $candidates | sort -un); do
-            closed=$(gh api --paginate "repos/${repo}/issues/${n}/events" --jq '.[] | select(.event == "closed") | .commit_id // ""') \
+          # Closing keywords in the squashed commits close issues without linking a PR: one
+          # counts if any of its close events names a commit in this range.
+          for n in $(git log "$range" --format=%B | grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]+' | grep -oE '[0-9]+$' | sort -un || true); do
+            closes=$(gh api --paginate "repos/${repo}/issues/${n}/events" --jq '.[] | select(.event == "closed") | .commit_id // empty') \
               || { echo "::error::could not read #${n}'s events"; failed=1; continue; }
-            sha=$(tail -n1 <<<"$closed")
-            if [ -n "$sha" ] && grep -qx "$sha" <<<"$shas"; then issues="$issues $n"; fi
+            for sha in $closes; do in_range "$sha" && { issues="$issues $n"; break; }; done
           done
           for n in $(printf '%s\n' $prs $issues | sort -un); do
             labels=$(gh api "repos/${repo}/issues/${n}" --jq '.labels[].name') \
