@@ -96,8 +96,10 @@ describe('DiffComments', () => {
 		note(comments, 'second', 4);
 		expect(comments.take()).toContain('second');
 		expect(comments.list.every((c) => c.sent)).toBe(true);
-		// Taken out of the draft before it was sent: every note again.
-		expect(comments.take(true)).toContain('first');
+		// Taken out of the draft before it was sent: that one note again.
+		const again = comments.take(comments.list[0]!.id);
+		expect(again).toContain('first');
+		expect(again).not.toContain('second');
 		expect(comments.take()).toBeNull();
 	});
 
@@ -136,6 +138,7 @@ ${body}`;
 				label: 'line 1',
 				quote: '+```js',
 				anchor: { side: 'new', number: 1, text: '```js', before: null, after: null },
+				span: [' ```js'],
 				body: 'b',
 				sent: false
 			}
@@ -155,6 +158,28 @@ ${body}`;
 		const rewritten = comments.place(parseDiff(DIFF.replace('+const b = 3;', '+const b = 5;')));
 		expect(rewritten.elsewhere.map((c) => c.body)).toEqual(['on the added line']);
 		expect(comments.place([]).elsewhere).toHaveLength(2);
+	});
+
+	it('sets a range note aside once any of its lines changes', () => {
+		const comments = new DiffComments();
+		note(comments, 'the replacement', 2, 4);
+		expect(comments.place(parseDiff(SHIFTED)).elsewhere).toEqual([]);
+		const edited = DIFF.replace('-const b = 2;', '-const b = 9;');
+		expect(comments.place(parseDiff(edited)).elsewhere).toHaveLength(1);
+		// The first, kept, line of a range now removed: same text, other side;
+		// its last line and that line's neighbours unchanged.
+		const kept = new DiffComments();
+		note(kept, 'from a through b', 1, 3);
+		const removed = DIFF.replace(' const a = 1;', '-const a = 1;');
+		expect(kept.place(parseDiff(DIFF)).elsewhere).toEqual([]);
+		expect(kept.place(parseDiff(removed)).elsewhere).toHaveLength(1);
+	});
+
+	it('sets a range note aside when a hunk break opens inside it', () => {
+		const comments = new DiffComments();
+		note(comments, 'a to c', 1, 4);
+		const split = DIFF.replace(' const a = 1;\n', ' const a = 1;\n@@ -9,3 +9,3 @@\n');
+		expect(comments.place(parseDiff(split)).elsewhere).toHaveLength(1);
 	});
 
 	it('resolves a note away', () => {

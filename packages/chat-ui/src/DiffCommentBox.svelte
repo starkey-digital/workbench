@@ -12,13 +12,17 @@
 		onCancel: () => void;
 	} = $props();
 
+	/** On every control in the box: Esc here closes the note, not the agent's turn. */
+	function escape(e: KeyboardEvent) {
+		if (e.key !== 'Escape') return;
+		e.preventDefault();
+		e.stopPropagation();
+		onCancel();
+	}
+
 	function keydown(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			// Esc here closes the note, not the agent's turn.
-			e.stopPropagation();
-			onCancel();
-		} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+		escape(e);
+		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 			e.preventDefault();
 			onSave();
 		}
@@ -41,12 +45,14 @@
 		<button
 			type="button"
 			class="rounded px-2 py-0.5 text-wb-ink-mute hover:text-wb-ink focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none"
+			onkeydown={escape}
 			onclick={onCancel}>Cancel</button
 		>
 		<button
 			type="button"
 			class="rounded bg-wb-accent px-2 py-0.5 font-semibold text-wb-accent-ink hover:brightness-110 focus-visible:ring-2 focus-visible:ring-wb-accent/50 focus-visible:outline-none disabled:opacity-50"
 			disabled={!body.trim()}
+			onkeydown={escape}
 			onclick={onSave}>Add note</button
 		>
 	</div>
