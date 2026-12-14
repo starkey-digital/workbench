@@ -1,12 +1,27 @@
 <script lang="ts">
 	import FileDiffIcon from '@lucide/svelte/icons/file-diff';
+	import MessageSquarePlusIcon from '@lucide/svelte/icons/message-square-plus';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { cn } from '@workbench/ui';
 	import type { ChangeScope, ChatChanges } from './chat-changes.svelte';
 	import DiffView from './DiffView.svelte';
 
-	let { changes }: { changes: ChatChanges } = $props();
+	let {
+		changes,
+		onNotes
+	}: {
+		changes: ChatChanges;
+		/** Takes the notes as one message for the composer; without it lines take no notes. */
+		onNotes?: (text: string) => void;
+	} = $props();
+
+	const unsent = $derived(changes.comments.unsent.length);
+
+	function addNotes() {
+		const text = changes.comments.take();
+		if (text) onNotes?.(text);
+	}
 
 	const SCOPES: { scope: ChangeScope; label: string; title: string }[] = [
 		{ scope: 'turn', label: 'Turn', title: 'What changed between this message and the next' },
@@ -60,6 +75,17 @@
 			</span>
 		{/if}
 		<span class="ml-auto flex items-center gap-0.5">
+			{#if onNotes && unsent > 0}
+				<button
+					type="button"
+					class="mr-1 flex items-center gap-1 rounded-md bg-wb-accent px-2 py-0.5 text-xs font-semibold text-wb-accent-ink hover:brightness-110 focus-visible:ring-2 focus-visible:ring-wb-accent/50 focus-visible:outline-none"
+					title="Put your notes in the message box as one message"
+					onclick={addNotes}
+				>
+					<MessageSquarePlusIcon class="size-3.5" aria-hidden="true" />
+					{unsent === 1 ? 'Add 1 note to message' : `Add ${unsent} notes to message`}
+				</button>
+			{/if}
 			<button
 				type="button"
 				class={iconButton}
@@ -88,7 +114,11 @@
 		{:else if changes.text === ''}
 			<p class="text-xs text-wb-ink-mute">No changes.</p>
 		{:else}
-			<DiffView text={changes.text} files={changes.files} />
+			<DiffView
+				text={changes.text}
+				files={changes.files}
+				comments={onNotes ? changes.comments : undefined}
+			/>
 		{/if}
 	</div>
 </section>

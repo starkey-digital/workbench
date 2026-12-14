@@ -54,6 +54,13 @@
 		class?: string;
 	} = $props();
 
+	/** Diff notes join the draft, after anything already typed. */
+	function addNotes(text: string) {
+		const typed = chat.draft.text.trimEnd();
+		chat.draft.text = typed ? `${typed}\n\n${text}` : text;
+		document.getElementById(id)?.focus();
+	}
+
 	const RESUME: SlashCommand = {
 		name: 'resume',
 		description: 'Continue an earlier conversation from this folder'
@@ -180,7 +187,7 @@
 		/>
 	{/if}
 	{#if chat.changes?.open}
-		<ChatChanges changes={chat.changes} />
+		<ChatChanges changes={chat.changes} onNotes={addNotes} />
 	{/if}
 	{#if chat.meta?.mods?.length && chat.live}
 		<ChatMods mods={chat.meta.mods} {onShowTerminal} />
