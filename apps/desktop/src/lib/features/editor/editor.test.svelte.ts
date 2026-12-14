@@ -25,9 +25,11 @@ const ws = (activeTerminalTabId = 't1') => ({
 
 describe('EditorStore', () => {
 	let editor: EditorStore;
+	let picks: { tabPicks: Record<string, number> };
 	beforeEach(() => {
 		for (const k of Object.keys(store)) delete store[k];
-		editor = new EditorStore(async () => ({ baseUrl: 'http://x' }), 'test.editor');
+		picks = { tabPicks: {} };
+		editor = new EditorStore(async () => ({ baseUrl: 'http://x' }), 'test.editor', picks);
 	});
 
 	it('opens a file inside the folder over the terminal tab shown, and not one outside', () => {
@@ -45,6 +47,13 @@ describe('EditorStore', () => {
 		expect(editor.isShown(ws('t2'))).toBe(true);
 		editor.hide('w1');
 		expect(editor.isShown(ws('t2'))).toBe(false);
+	});
+
+	it('uncovers the tab under it when that tab is picked again (a session or notification jump)', () => {
+		editor.open(ws(), 'a.ts');
+		expect(editor.isShown(ws())).toBe(true);
+		picks.tabPicks.w1 = 1;
+		expect(editor.isShown(ws())).toBe(false);
 	});
 
 	it('asks before closing a file with unsaved edits', async () => {

@@ -260,12 +260,19 @@ export class WorkspaceStore {
 		return ws ? this.gitStore.statusByProject[effectivePath(ws)] : undefined;
 	});
 
+	/**
+	 * Per workspace, a count of tab activations, a repeat of the active tab
+	 * included: the editor covers a tab only until it is picked again.
+	 */
+	tabPicks = $state<Record<string, number>>({});
+
 	get activeTerminalTab(): TerminalTabState | null {
 		const ws = this.activeWorkspace;
 		return ws?.terminalTabs.find((t) => t.id === ws.activeTerminalTabId) ?? null;
 	}
 
 	setActiveTab(workspaceId: string, tabId: string): void {
+		this.tabPicks[workspaceId] = (this.tabPicks[workspaceId] ?? 0) + 1;
 		if (this.ui.activeTabs[workspaceId] === tabId) return;
 		this.setUi({ ...this.ui, activeTabs: { ...this.ui.activeTabs, [workspaceId]: tabId } });
 	}

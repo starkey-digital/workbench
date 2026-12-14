@@ -2,6 +2,7 @@ import { filesClient, OpenFiles, relativeTo, type FilesApi } from '@workbench/fi
 import type { ServerAddress } from '@workbench/transport';
 import type { FileTarget } from '$types/files';
 import { ConfirmAction } from '$lib/utils/confirm-action.svelte';
+import type { WorkspaceStore } from '$stores/workspaces.svelte';
 import type { ProjectWorkspace } from '$types/workbench';
 
 /** The workspace fields the editor needs: which folder, and which terminal tab shows. */
@@ -10,15 +11,18 @@ type EditorWorkspace = Pick<
 	'id' | 'projectPath' | 'worktreePath' | 'activeTerminalTabId'
 >;
 
+type TabPicks = Pick<WorkspaceStore, 'tabPicks'>;
+
 /**
  * Each workspace's open files on one server, and whether its editor shows.
  * Editor tabs are this device's, not the server's: they sit after the
  * workspace's terminal tabs, and the editor covers the terminals while one is
- * picked. A terminal tab becoming active (a click, a new session) uncovers them.
+ * picked. A terminal tab picked (a click, a session or notification jump, a new
+ * session) uncovers them.
  */
 export class EditorStore {
-	/** Per workspace: the terminal tab that was active when the editor was shown over it. */
-	private shownOver = $state<Record<string, string>>({});
+	/** Per workspace: the terminal tab the editor was shown over, and its pick count then. */
+	private shownOver = $state<Record<string, { tab: string; pick: number }>>({});
 	/** The workspace whose Go to file box is open. */
 	quickOpenFor = $state<string | null>(null);
 	/** Closing a file with unsaved edits asks first. */
@@ -27,10 +31,13 @@ export class EditorStore {
 	// Not reactive: each OpenFiles holds its own state, made once on first read.
 	private readonly files: Record<string, OpenFiles> = {};
 	private readonly storagePrefix: string;
+	private readonly picks: TabPicks;
 
-	constructor(address: () => Promise<ServerAddress>, storagePrefix: string) {
+	/** `picks`: the workspace store's `tabPicks`, so picking a terminal tab (any way) uncovers it. */
+	constructor(address: () => Promise<ServerAddress>, storagePrefix: string, picks: TabPicks) {
 		this.api = filesClient(address);
 		this.storagePrefix = storagePrefix;
+		this.picks = picks;
 	}
 
 	static target(ws: EditorWorkspace): FileTarget {
@@ -49,7 +56,12 @@ export class EditorStore {
 
 	/** Whether the editor covers this workspace's terminals now. */
 	isShown(ws: EditorWorkspace): boolean {
-		return this.shownOver[ws.id] === ws.activeTerminalTabId && !!this.filesFor(ws).active;
+		const over = this.shownOver[ws.id];
+		return (
+			over?.tab === ws.activeTerminalTabId &&
+			over.pick === (this.picks.tabPicks[ws.id] ?? 0) &&
+			!!this.filesFor(ws).active
+		);
 	}
 
 	/**
@@ -94,6 +106,9 @@ export class EditorStore {
 	}
 
 	private show(ws: EditorWorkspace): void {
-		this.shownOver[ws.id] = ws.activeTerminalTabId;
+		this.shownOver[ws.id] = {
+			tab: ws.activeTerminalTabId,
+			pick: this.picks.tabPicks[ws.id] ?? 0
+		};
 	}
 }

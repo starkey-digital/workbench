@@ -14,8 +14,14 @@
 	import type { ProjectConfig, ProjectWorkspace } from '$types/workbench';
 
 	/** The workspaces of the server in context, each with its tabs and panes. */
-	let { projectFor }: { projectFor: (ws: ProjectWorkspace) => ProjectConfig | undefined } =
-		$props();
+	let {
+		projectFor,
+		shown = true
+	}: {
+		projectFor: (ws: ProjectWorkspace) => ProjectConfig | undefined;
+		/** False while hidden behind another server's area: its shortcuts and dialogs are off. */
+		shown?: boolean;
+	} = $props();
 
 	const workspaceStore = getWorkspaceStore();
 	const server = getWorkbenchServer();
@@ -84,5 +90,7 @@
 			{/if}
 		</div>
 	{/each}
-	<EditorDialogs />
+	{#if shown}
+		<EditorDialogs />
+	{/if}
 {/if}

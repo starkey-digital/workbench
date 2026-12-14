@@ -98,7 +98,6 @@ export class RemoteSession {
 		this.control = control;
 		this.uiKey = `workbench.workspace-ui.${id}`;
 		this.server = { ...workbenchServer(id, async () => address, true), accounts: this };
-		this.editor = new EditorStore(this.server.address, `workbench.editor.${id}`);
 		// A worktree's git runs in it on the host only as one of its project's.
 		this.git = new GitStore(transport, {
 			projectOf: (path) =>
@@ -126,6 +125,7 @@ export class RemoteSession {
 			api: transport,
 			remote: true
 		});
+		this.editor = new EditorStore(this.server.address, `workbench.editor.${id}`, this.workspaces);
 		void this.workspaces.load();
 		void this.loadAccounts();
 	}

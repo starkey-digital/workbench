@@ -115,10 +115,7 @@
 						role="tab"
 						aria-selected={isActive}
 						title={tab.label}
-						onclick={() => {
-							editor.hide(workspace.id);
-							workspaceStore.setActiveTab(workspace.id, tab.id);
-						}}
+						onclick={() => workspaceStore.setActiveTab(workspace.id, tab.id)}
 					>
 						<!-- Index number -->
 						<span class="text-[10px] text-wb-ink-soft">{idx + 1}</span>

@@ -81,7 +81,7 @@
 	const sidebarStore = setSidebarStore(new SidebarStore());
 	const instancesStore = setInstancesStore(new InstancesStore());
 	setWorkbenchServer(loopbackWorkbench);
-	setEditorStore(new EditorStore(loopbackWorkbench.address, 'workbench.editor'));
+	setEditorStore(new EditorStore(loopbackWorkbench.address, 'workbench.editor', workspaceStore));
 	/** The remote server the main area shows, or none for this machine's. */
 	const remote = $derived(instancesStore.activeIsLocal ? undefined : instancesStore.activeRemote);
 	const showRightSidebar = $derived(!!remote || workspaceStore.workspaces.length > 0);
@@ -317,7 +317,10 @@
 						<main class="flex h-full min-w-0 flex-1 flex-col">
 							<!-- Hidden, not unmounted: local terminals stay attached while a remote is shown. -->
 							<div class={['flex min-h-0 flex-1 flex-col', { hidden: !!remote }]}>
-								<WorkspaceArea projectFor={(ws) => projectStore.getByPath(ws.projectPath)} />
+								<WorkspaceArea
+									projectFor={(ws) => projectStore.getByPath(ws.projectPath)}
+									shown={!remote}
+								/>
 							</div>
 							{#if remote}
 								{#key remote}
