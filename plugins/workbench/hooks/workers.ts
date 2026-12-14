@@ -20,7 +20,8 @@ export type WorkerTools = WorkbenchWorkerTools;
 
 const TOKEN_HEADER = 'x-workbench-mod-token';
 const KEY_HEADER = 'x-workbench-tools-key';
-const LIST_MS = 5_000;
+/** Inside the 5s the session start gives the claim, so a slow answer still lands in time. */
+const LIST_MS = 3_000;
 /** `wait_for_workers` may take the server's longest wait (540 s); fetch allows ten minutes. */
 const CALL_MS = 590_000;
 

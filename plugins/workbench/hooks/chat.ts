@@ -503,7 +503,6 @@ export const register: Register = (on) => {
 		// `claude` waits on this hook (a server that is down offers none).
 		workerLink = { url, token };
 		if (!workerKey) {
-			let gaveUp = false;
 			const claim = claimWorkerTools({
 				fetch,
 				link: workerLink,
@@ -511,15 +510,17 @@ export const register: Register = (on) => {
 				hidden,
 				kept: async () => (await $.state.get(WORKER_TOOLS)).value,
 				keep: async (claimed) => {
-					if (!gaveUp) await $.state.set(WORKER_TOOLS, claimed);
+					await $.state.set(WORKER_TOOLS, claimed);
 				}
 			});
 			const workers = await server.within(WORKER_TOOLS_MS, claim, after);
 			// Too slow: given up, so it isn't left for another process to claim,
-			// nor kept should the claim still land.
+			// and nothing is kept should the claim still land.
 			if (!workers && launchKey) {
-				gaveUp = true;
 				void giveUpWorkerTools(fetch, workerLink, launchKey);
+				void claim
+					.finally(() => $.state.set(WORKER_TOOLS, { key: '', tools: [] }))
+					.catch(() => undefined);
 			}
 			workerKey = workers?.key ?? '';
 			for (const spec of workers?.tools ?? []) {
