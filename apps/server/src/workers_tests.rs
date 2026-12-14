@@ -94,7 +94,7 @@ fn located(status: crate::workspace::Status) -> crate::workspace::Located {
         project_path: "/p".into(),
         worktree_path: None,
         status,
-        generation: 1,
+        spawned: Some(std::time::Instant::now()),
         error: None,
     }
 }

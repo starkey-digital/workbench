@@ -816,6 +816,7 @@ mod tests {
                 session_ids: Vec::new(),
                 sandboxed: false,
                 require_sandbox: false,
+                prompted: false,
                 tools_key: None,
             })
             .unwrap();

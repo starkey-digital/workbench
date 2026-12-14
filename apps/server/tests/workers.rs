@@ -218,6 +218,11 @@ async fn a_coordinator_drives_only_its_own_workers() {
             .await,
         "Sent."
     );
+    // One at a time, so each wait is on that prompt's own turn.
+    let busy = coordinator
+        .refused("message_worker", json!({ "id": id, "text": "and more" }))
+        .await;
+    assert!(busy.contains("still on its last prompt"), "{busy}");
     let waited = coordinator
         .ok(
             "wait_for_workers",

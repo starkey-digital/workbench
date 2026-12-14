@@ -561,15 +561,12 @@ impl AgentManager {
         Some(key)
     }
 
-    /// Whether the pane's live terminal runs its `claude` under the sandbox runtime.
-    pub fn pane_sandboxed(&self, pane_id: &str) -> bool {
-        lock(&self.mod_grants).values().any(|g| {
-            g.sandboxed
-                && g.pane_id.as_deref() == Some(pane_id)
-                && g.terminal_id
-                    .as_deref()
-                    .is_some_and(|t| self.terminal_alive(t))
-        })
+    /// How a Claude chat's own terminal launched: `(sandboxed, prompted)`.
+    /// `None` for a Codex chat, or one whose terminal is gone.
+    pub fn launch_of(&self, session: &AgentSession) -> Option<(bool, bool)> {
+        let grants = lock(&self.mod_grants);
+        let grant = grants.get(session.mod_token()?)?;
+        Some((grant.sandboxed, grant.prompted))
     }
 
     /// Withdraw a terminal's token: its plugin can no longer attach or post.
@@ -1411,6 +1408,7 @@ mod tests {
             session_ids: Vec::new(),
             sandboxed: false,
             require_sandbox: false,
+            prompted: false,
             tools_key: None,
         };
         let agents = AgentManager::default();
@@ -1455,6 +1453,7 @@ mod tests {
                 session_ids: Vec::new(),
                 sandboxed: false,
                 require_sandbox: false,
+                prompted: false,
                 tools_key: None,
             })
             .unwrap();

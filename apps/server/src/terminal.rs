@@ -722,6 +722,11 @@ fn create(
             sandboxed: body.claude_session.is_some()
                 && workbench_core::claude_launch::sandboxed(settings),
             require_sandbox: body.require_sandbox,
+            prompted: body
+                .claude_session
+                .as_ref()
+                .and_then(|s| s.prompt.as_deref())
+                .is_some_and(|p| !p.trim().is_empty()),
             tools_key: None,
         })?
         .unzip();

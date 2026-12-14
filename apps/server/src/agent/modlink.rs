@@ -45,6 +45,8 @@ pub struct ModGrant {
     pub sandboxed: bool,
     /// Its terminal had to run sandboxed, so a restart must too.
     pub require_sandbox: bool,
+    /// Its `claude` was launched with a prompt (on its command line).
+    pub prompted: bool,
     /// The worker tools' key, given out once (`AgentManager::claim_tools_key`).
     pub tools_key: Option<String>,
 }

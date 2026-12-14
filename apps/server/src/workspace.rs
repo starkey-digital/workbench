@@ -82,6 +82,9 @@ pub struct PaneRuntime {
     /// still report, so `fold` leaves the pane as its spawn sets it.
     #[serde(skip)]
     spawns: u32,
+    /// When its current spawn was queued.
+    #[serde(skip)]
+    spawned: Option<Instant>,
 }
 
 struct State {
@@ -121,8 +124,8 @@ pub struct Located {
     pub project_path: String,
     pub worktree_path: Option<String>,
     pub status: Status,
-    /// Bumped by each spawn of the pane.
-    pub generation: u64,
+    /// When its current spawn was queued.
+    pub spawned: Option<Instant>,
     /// Why its last spawn failed.
     pub error: Option<String>,
 }
@@ -325,7 +328,7 @@ impl WorkspaceService {
                     let runtime = state.runtime.get(&pane.id);
                     found.push(Located {
                         status: runtime.map(|r| r.status).unwrap_or_default(),
-                        generation: runtime.map_or(0, |r| r.generation),
+                        spawned: runtime.and_then(|r| r.spawned),
                         error: runtime.and_then(|r| r.error.clone()),
                         pane: pane.clone(),
                         label: tab.label.clone(),
@@ -456,6 +459,7 @@ impl WorkspaceService {
                         PaneRuntime {
                             generation: generation + 1,
                             spawns: spawns + 1,
+                            spawned: Some(Instant::now()),
                             ..PaneRuntime::default()
                         },
                     );

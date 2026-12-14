@@ -703,13 +703,14 @@ impl AgentSession {
         }
     }
 
-    /// A prompt has reached the transcript.
-    pub fn has_prompt(&self) -> bool {
-        let d = lock(&self.driver);
-        d.view()
-            .items()
-            .iter()
-            .any(|i| matches!(i, TranscriptItem::User { .. }))
+    /// A chat prompt was sent to it since it attached.
+    pub fn sent_prompt(&self) -> bool {
+        *lock(&self.last_prompt) != LastPrompt::None
+    }
+
+    /// The token of the terminal a Claude chat runs in (its grant's key).
+    pub fn mod_token(&self) -> Option<&str> {
+        self.link.as_ref().map(|l| l.token.as_str())
     }
 
     /// The newest `n` transcript items.
