@@ -780,6 +780,19 @@ async fn terminal_claude_session_is_built_by_the_server() {
     })
     .await
     .expect("the terminal runs claude");
+    // Its own settings file comes first: the worker tools' key for this
+    // `claude` alone, readable by this user only.
+    let (settings, args) = args
+        .strip_prefix("--settings\n")
+        .and_then(|rest| rest.split_once('\n'))
+        .expect("a launch settings file");
+    assert!(settings.contains("/claude-launch/"), "{settings}");
+    let held: Value = serde_json::from_str(&std::fs::read_to_string(settings).unwrap()).unwrap();
+    assert!(held["env"]["WORKBENCH_TOOLS_KEY"].is_string(), "{held}");
+    let mode = std::os::unix::fs::PermissionsExt::mode(
+        &std::fs::metadata(settings).unwrap().permissions(),
+    );
+    assert_eq!(mode & 0o777, 0o600);
     // A session with no transcript starts; `--` keeps
     // the prompt from ever being read as a flag.
     assert_eq!(

@@ -73,16 +73,19 @@ fn token(headers: &HeaderMap) -> ApiResult<&str> {
 
 const TOOLS_KEY_HEADER: &str = "x-workbench-tools-key";
 
+fn tools_key(headers: &HeaderMap) -> &str {
+    headers
+        .get(TOOLS_KEY_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+}
+
 /// The worker tools of the pane this terminal's token was issued to, for the
 /// holder of its key.
 fn coordinator(state: &AppState, headers: &HeaderMap) -> ApiResult<crate::workers::Tools> {
-    let key = headers
-        .get(TOOLS_KEY_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
     let (pane, sandboxed) = state
         .agents
-        .grant_pane(token(headers)?, key)
+        .grant_pane(token(headers)?, tools_key(headers))
         .ok_or_else(|| err(StatusCode::FORBIDDEN, "no worker tools for this terminal"))?;
     Ok(crate::workers::Tools {
         workspace: state.workspace.clone(),
@@ -92,16 +95,32 @@ fn coordinator(state: &AppState, headers: &HeaderMap) -> ApiResult<crate::worker
     })
 }
 
-/// `POST /mod/tools`: the worker tools and their key, for the plugin to
-/// register; answered once per terminal (`AgentManager::claim_tools_key`).
+/// `POST /mod/tools`: the worker tools, for the plugin to register, claimed
+/// with the key its `claude` was launched with; answered once per terminal
+/// (`AgentManager::claim_tools`).
 pub async fn tools(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    let key = state
+    if !state
         .agents
-        .claim_tools_key(token(&headers)?)
-        .ok_or_else(|| err(StatusCode::FORBIDDEN, "no worker tools for this terminal"))?;
-    Ok(Json(
-        json!({ "key": key, "tools": crate::workers::specs() }),
-    ))
+        .claim_tools(token(&headers)?, tools_key(&headers))
+    {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "no worker tools for this terminal",
+        ));
+    }
+    Ok(Json(json!({ "tools": crate::workers::specs() })))
+}
+
+/// `DELETE /mod/tools`: the plugin couldn't keep the key from the processes
+/// its `claude` starts, so nobody may use it.
+pub async fn drop_tools(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<StatusCode> {
+    state
+        .agents
+        .drop_tools(token(&headers)?, tools_key(&headers));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

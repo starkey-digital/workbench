@@ -195,11 +195,33 @@ fn terminal_alive(terminals: &Terminals, terminal_id: &str) -> bool {
 
 /// Drop the grants of terminals that are gone.
 fn prune_grants(grants: &Mutex<HashMap<String, ModGrant>>, terminals: &Terminals) {
+    let mut gone = Vec::new();
     lock(grants).retain(|_, g| {
-        g.terminal_id
+        let alive = g
+            .terminal_id
             .as_deref()
-            .is_none_or(|t| terminal_alive(terminals, t))
+            .is_none_or(|t| terminal_alive(terminals, t));
+        if !alive {
+            gone.push(g.launch_settings.take());
+        }
+        alive
     });
+    gone.into_iter().for_each(spend);
+}
+
+/// Whether `key` is the grant's worker tools' key (constant time).
+fn holds_key(grant: &ModGrant, key: &str) -> bool {
+    grant
+        .tools_key
+        .as_deref()
+        .is_some_and(|k| workbench_core::token::constant_time_eq(k.as_bytes(), key.as_bytes()))
+}
+
+/// Take the key out of a launch's settings file, if it still has one.
+fn spend(file: Option<(PathBuf, bool)>) {
+    if let Some((path, dev)) = file {
+        workbench_core::launch_settings::spend(&path, dev);
+    }
 }
 
 /// Env vars that hand a terminal's plugin its `/mod` link.
@@ -535,11 +557,8 @@ impl AgentManager {
     /// an unknown token, a dead terminal or a terminal opened outside a pane.
     pub fn grant_pane(&self, token: &str, key: &str) -> Option<(String, bool)> {
         let grant = lock(&self.mod_grants).get(token).cloned()?;
-        let held = grant
-            .tools_key
-            .as_deref()
-            .is_some_and(|k| workbench_core::token::constant_time_eq(k.as_bytes(), key.as_bytes()));
-        if !held
+        if !grant.tools_claimed
+            || !holds_key(&grant, key)
             || grant
                 .terminal_id
                 .as_deref()
@@ -550,19 +569,44 @@ impl AgentManager {
         Some((grant.pane_id?, grant.sandboxed))
     }
 
-    /// The worker tools' key for the terminal with this token: given once,
-    /// to its plugin as the session starts, and kept in that process. Every
-    /// process in the terminal has the token (its env), so only a call with
-    /// the key is one the plugin made after Claude's permission check.
-    pub fn claim_tools_key(&self, token: &str) -> Option<String> {
-        let mut grants = lock(&self.mod_grants);
-        let grant = grants.get_mut(token)?;
-        if grant.pane_id.is_none() || grant.tools_key.is_some() {
-            return None;
-        }
-        let key = workbench_core::token::generate().ok()?;
-        grant.tools_key = Some(key.clone());
-        Some(key)
+    /// The plugin claims its pane's worker tools with the key its `claude`
+    /// was launched with (`launch_settings`), once: every process in the
+    /// terminal has the token, and only that `claude` was handed the key, so a
+    /// call carrying it is one the plugin made after Claude's permission check.
+    /// A second claim means another process has the key too: it is withdrawn,
+    /// for both. A reloaded plugin keeps the key it claimed and claims no more.
+    pub fn claim_tools(&self, token: &str, key: &str) -> bool {
+        let (first, file) = {
+            let mut grants = lock(&self.mod_grants);
+            let Some(grant) = grants.get_mut(token) else {
+                return false;
+            };
+            if grant.pane_id.is_none() || !holds_key(grant, key) {
+                return false;
+            }
+            let first = !grant.tools_claimed;
+            grant.tools_claimed = true;
+            if !first {
+                tracing::warn!("the worker tools key was claimed twice: withdrawn");
+                grant.tools_key = None;
+            }
+            (first, grant.launch_settings.take())
+        };
+        spend(file);
+        first
+    }
+
+    /// The plugin couldn't hide the key from what its `claude` starts: nobody gets the tools.
+    pub fn drop_tools(&self, token: &str, key: &str) {
+        let file = {
+            let mut grants = lock(&self.mod_grants);
+            let Some(grant) = grants.get_mut(token).filter(|g| holds_key(g, key)) else {
+                return;
+            };
+            grant.tools_key = None;
+            grant.launch_settings.take()
+        };
+        spend(file);
     }
 
     /// How a Claude chat's own terminal launched: `(sandboxed, prompted)`.
@@ -575,7 +619,8 @@ impl AgentManager {
 
     /// Withdraw a terminal's token: its plugin can no longer attach or post.
     pub fn revoke_grant(&self, token: &str) {
-        lock(&self.mod_grants).remove(token);
+        let grant = lock(&self.mod_grants).remove(token);
+        spend(grant.and_then(|g| g.launch_settings));
     }
 
     fn terminal_alive(&self, terminal_id: &str) -> bool {
@@ -1399,6 +1444,41 @@ mod tests {
     }
 
     #[test]
+    fn worker_tools_need_the_launch_key_claimed_once_and_go_when_given_up() {
+        let agents = AgentManager::default();
+        let grant = || ModGrant {
+            pane_id: Some("pane".into()),
+            project_path: "/p".into(),
+            worktree_path: None,
+            claude_account_id: None,
+            cwd: "/p".into(),
+            resume_at: None,
+            permission_mode: None,
+            terminal_id: None,
+            session_ids: vec!["5e5e5e5e-0000-4000-8000-0000000000b1".into()],
+            sandboxed: false,
+            require_sandbox: false,
+            prompted: false,
+            tools_key: Some("launch-key".into()),
+            tools_claimed: false,
+            launch_settings: None,
+        };
+        let token = agents.grant_mod(grant()).unwrap();
+        assert!(
+            agents.grant_pane(&token, "launch-key").is_none(),
+            "unclaimed"
+        );
+        assert!(!agents.claim_tools(&token, "other"));
+        assert!(agents.claim_tools(&token, "launch-key"));
+        assert_eq!(agents.grant_pane(&token, "launch-key").unwrap().0, "pane");
+
+        let given_up = agents.grant_mod(grant()).unwrap();
+        agents.drop_tools(&given_up, "launch-key");
+        assert!(!agents.claim_tools(&given_up, "launch-key"));
+        assert!(agents.grant_pane(&given_up, "launch-key").is_none());
+    }
+
+    #[test]
     fn mod_env_hands_a_terminal_its_own_token_on_loopback() {
         let grant = || ModGrant {
             pane_id: Some("pane".into()),
@@ -1414,6 +1494,8 @@ mod tests {
             require_sandbox: false,
             prompted: false,
             tools_key: None,
+            tools_claimed: false,
+            launch_settings: None,
         };
         let agents = AgentManager::default();
         assert!(
@@ -1459,6 +1541,8 @@ mod tests {
                 require_sandbox: false,
                 prompted: false,
                 tools_key: None,
+                tools_claimed: false,
+                launch_settings: None,
             })
             .unwrap();
         let sid = "5e5e5e5e-0000-4000-8000-0000000000ad";

@@ -10,7 +10,13 @@ import * as server from './link';
 import { PendingAsks } from './asks';
 import { notifiedJobs, startJob, stoppedJobs } from './jobs';
 import { RUN_TOOL_SPEC, runInput, runResult } from './run';
-import { callWorkerTool, toolArguments, workerTools, type ServerLink } from './workers';
+import {
+	callWorkerTool,
+	claimWorkerTools,
+	giveUpWorkerTools,
+	toolArguments,
+	type ServerLink
+} from './workers';
 import { Titles, TITLE_SYSTEM } from './titles';
 import {
 	askLine,
@@ -189,8 +195,9 @@ let runTool: string | undefined;
 const workerToolNames = new Map<string, string>();
 const WORKER_TOOLS_MS = 5_000;
 let workerLink: ServerLink | undefined;
-// Their key: given once per terminal, so claimed and registered once per process.
+// Their key, claimed once per terminal and kept in `$.state` for a reload.
 let workerKey = '';
+const WORKER_TOOLS = { plugin: 'workbench', key: 'workerTools' } as const;
 const pendingAsks = new PendingAsks();
 // Approvals the terminal's own dialog asks (no chat was open): tool call id →
 // request id, and whether the main thread asked it (a background agent's
@@ -463,6 +470,12 @@ function commandsLine(commands: readonly { name: string; description: string }[]
 
 export const register: Register = (on) => {
 	on('session.start', async ($, e, next) => {
+		// Out of the environment before the session starts its hooks.
+		const launchKey = await $.env.get('WORKBENCH_TOOLS_KEY').catch(() => undefined);
+		const hidden = await $.env.set('WORKBENCH_TOOLS_KEY', undefined).then(
+			(r) => !r?.deny,
+			() => false
+		);
 		const result = await next(e);
 		// Not awaited: the chat's hello below mustn't wait on the bridge.
 		void forward($, { hook_event_name: 'SessionStart' });
@@ -490,7 +503,25 @@ export const register: Register = (on) => {
 		// `claude` waits on this hook (a server that is down offers none).
 		workerLink = { url, token };
 		if (!workerKey) {
-			const workers = await server.within(WORKER_TOOLS_MS, workerTools(fetch, workerLink), after);
+			const claim = claimWorkerTools({
+				fetch,
+				link: workerLink,
+				launchKey,
+				hidden,
+				kept: async () => (await $.state.get(WORKER_TOOLS)).value,
+				keep: async (claimed) => {
+					await $.state.set(WORKER_TOOLS, claimed);
+				}
+			});
+			const workers = await server.within(WORKER_TOOLS_MS, claim, after);
+			// Too slow: given up, so it isn't left for another process to claim,
+			// and nothing is kept should the claim still land.
+			if (!workers && launchKey) {
+				void giveUpWorkerTools(fetch, workerLink, launchKey);
+				void claim
+					.finally(() => $.state.set(WORKER_TOOLS, { key: '', tools: [] }))
+					.catch(() => undefined);
+			}
 			workerKey = workers?.key ?? '';
 			for (const spec of workers?.tools ?? []) {
 				const registered = await $.tool.register(spec).catch(() => undefined);
