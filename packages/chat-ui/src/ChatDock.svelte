@@ -5,7 +5,7 @@
 	import type { AgentChat } from './agent-chat.svelte';
 	import { accountChoices, agentName, limitNotice } from './chat-format';
 	import { promptSuggestions } from './artifacts';
-	import { NOTES_HEADING } from './diff-comments.svelte';
+	import { joinNotes } from './diff-comments.svelte';
 	import FileDiffIcon from '@lucide/svelte/icons/file-diff';
 	import ChatCacheHint from './ChatCacheHint.svelte';
 	import ChatChanges from './ChatChanges.svelte';
@@ -55,13 +55,12 @@
 		class?: string;
 	} = $props();
 
-	/** Diff notes join the draft, after anything already typed (once under their heading). */
+	/** The draft as the last notes left it, so more notes can join them under one heading. */
+	let notesDraft: string | null = null;
+
+	/** Diff notes join the draft, after anything already typed. */
 	function addNotes(text: string) {
-		const typed = chat.draft.text.trimEnd();
-		const heading = `${NOTES_HEADING}\n\n`;
-		if (typed.includes(NOTES_HEADING) && text.startsWith(heading))
-			text = text.slice(heading.length);
-		chat.draft.text = typed ? `${typed}\n\n${text}` : text;
+		chat.draft.text = notesDraft = joinNotes(chat.draft.text, text, notesDraft);
 		document.getElementById(id)?.focus();
 	}
 
