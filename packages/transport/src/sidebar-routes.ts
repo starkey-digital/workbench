@@ -1,3 +1,4 @@
+import { SLOW_TIMEOUT_MS } from './fetch-timeout.ts';
 import type { Req } from './http.ts';
 
 /** Fetch, pull, push and a commit's hooks reach the network or run for a while. */
@@ -78,7 +79,8 @@ export function sidebarRequest(name: string, a: Record<string, unknown>): Req | 
 		case 'get_package_info':
 			return { method: 'GET', path: '/projects/package-info', query: target(a) };
 		case 'github_is_available':
-			return { method: 'GET', path: '/github/available' };
+			// The host's `gh auth status` may take its full 15s.
+			return { method: 'GET', path: '/github/available', timeoutMs: SLOW_TIMEOUT_MS };
 		case 'github_project_status':
 			return {
 				method: 'GET',

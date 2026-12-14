@@ -215,7 +215,8 @@ export class GitHubStore {
 			this.ghAvailable = available;
 			return available;
 		} catch {
-			this.ghAvailable = false;
+			// A remote host may just be unreachable or slow: ask again on the next poll.
+			if (!this.remote) this.ghAvailable = false;
 			return false;
 		}
 	}

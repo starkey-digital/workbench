@@ -813,6 +813,21 @@ describe('GitHubStore', () => {
 			expect(remote.prsByProject['/project']?.[0].headRefName).toBe('feature');
 		});
 
+		it('asks for gh again after the host failed to answer', async () => {
+			api.mockInvoke('github_is_available', () => {
+				throw new Error('timed out');
+			});
+			await remote.refreshProject('/project');
+			expect(remote.ghAvailable).toBeNull();
+			expect(statusCalls).toBe(0);
+
+			api.mockInvoke('github_is_available', () => true);
+			await remote.refreshProject('/project');
+
+			expect(remote.ghAvailable).toBe(true);
+			expect(statusCalls).toBe(1);
+		});
+
 		it('keeps what it showed when the host cannot list PRs', async () => {
 			await remote.refreshProject('/project');
 			api.mockInvoke('github_project_status', () => {
