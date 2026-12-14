@@ -96,6 +96,14 @@ async fn a_chat_moves_to_another_account_and_resumes_there() {
         .expect("server should bind");
     let base = format!("http://{}", handle.addr());
     let (pane, _) = support::start_claude(&base, &project, SID).await;
+    // Listed before its shell has run `claude`: wait for that launch, or the
+    // switch below can replace it before it logs.
+    for _ in 0..100 {
+        if std::fs::read_to_string(&args).is_ok_and(|a| a.lines().count() >= 1) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 
     let ws_url = format!("ws://{}/agent/claude/{SID}/ws?token={TOKEN}", handle.addr());
     let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();

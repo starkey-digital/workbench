@@ -1,5 +1,6 @@
 //! The worker tools (`/mod/tools`): a coordinator's terminal token, with the
-//! tools key its plugin claimed, starts, reads, prompts, waits on and stops
+//! tools key its `claude` was launched with (its `--settings` file), claimed
+//! once by its plugin, starts, reads, prompts, waits on and stops
 //! workers, reaches no one else's, and a worker starts none of its own. Its own test binary because it sets
 //! process-global env.
 #![cfg(unix)]
@@ -16,14 +17,19 @@ const TOKEN: &str = "e2e-token-0123456789abcdef0123456789";
 const COORDINATOR: &str = "5e5e5e5e-0000-4000-8000-0000000003a1";
 const STRANGER: &str = "5e5e5e5e-0000-4000-8000-0000000003a2";
 
-/// Hands the test its mod link, then answers its launch prompt and each
+/// Hands the test its mod link and the key its settings file gave it (as
+/// Claude puts a settings file's `env` in its own), then answers its launch prompt and each
 /// prompt after with one turn, as the plugin reports a real one.
 const FAKE_CLAUDE: &str = r#"#!/usr/bin/env python3
 import json, os, sys, time
 args = sys.argv[1:]
 sid = next(args[i + 1] for i, a in enumerate(args) if a in ("--session-id", "--resume"))
+settings = args[args.index("--settings") + 1] if "--settings" in args else None
+key = json.load(open(settings)).get("env", {}).get("WORKBENCH_TOOLS_KEY", "") if settings else ""
+link = {"url": os.environ["WORKBENCH_MOD_URL"], "token": os.environ["WORKBENCH_MOD_TOKEN"],
+        "key": key, "settings": settings, "envKey": os.environ.get("WORKBENCH_TOOLS_KEY")}
 with open(os.path.join(os.environ["FAKE_CLAUDE_LINKS"], sid + ".json"), "w") as f:
-    json.dump({"url": os.environ["WORKBENCH_MOD_URL"], "token": os.environ["WORKBENCH_MOD_TOKEN"]}, f)
+    json.dump(link, f)
 n = 0
 def turn(text):
     global n
@@ -46,27 +52,26 @@ for line in sys.stdin:
         turn(content)
 "#;
 
-async fn link(dir: &Path, sid: &str) -> (String, String) {
+/// What a terminal's `claude` was handed: `url`, `token`, `key`, `settings`.
+async fn link(dir: &Path, sid: &str) -> Value {
     let file = dir.join(format!("{sid}.json"));
     for _ in 0..100 {
         if let Ok(read) =
             serde_json::from_str::<Value>(&std::fs::read_to_string(&file).unwrap_or_default())
         {
-            return (
-                read["url"].as_str().unwrap().into(),
-                read["token"].as_str().unwrap().into(),
-            );
+            return read;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("{sid}'s terminal never started");
 }
 
-/// `POST /mod/tools` with a terminal's token: its status and body.
-async fn claim(url: &str, token: &str) -> (u16, Value) {
+/// `POST /mod/tools` with a terminal's token and a key: its status and body.
+async fn claim(url: &str, token: &str, key: &str) -> (u16, Value) {
     let res = reqwest::Client::new()
         .post(format!("{url}/mod/tools"))
         .header("x-workbench-mod-token", token)
+        .header("x-workbench-tools-key", key)
         .send()
         .await
         .unwrap();
@@ -81,12 +86,20 @@ struct Agent {
 }
 
 impl Agent {
-    /// The terminal's agent, holding the tools key its plugin claims first.
-    async fn claimed(url: String, token: String) -> Self {
-        let (status, body) = claim(&url, &token).await;
+    /// The terminal's agent, its plugin having claimed the tools with its launch's key.
+    async fn claimed(link: Value) -> Self {
+        let field = |name: &str| link[name].as_str().unwrap().to_string();
+        let (url, token, key) = (field("url"), field("token"), field("key"));
+        assert!(!key.is_empty(), "the launch hands its claude a key: {link}");
+        assert!(link["envKey"].is_null(), "and its terminal's env has none");
+        let (status, body) = claim(&url, &token, &key).await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["tools"].as_array().unwrap().len(), 7);
-        let key = body["key"].as_str().unwrap().to_string();
+        let settings = std::fs::read_to_string(field("settings")).unwrap();
+        assert!(
+            !settings.contains(&key),
+            "claimed, the key leaves the file: {settings}"
+        );
         Self { url, token, key }
     }
 
@@ -157,18 +170,24 @@ async fn a_coordinator_drives_only_its_own_workers() {
     support::start_claude(&base, &project, STRANGER).await;
     let agent = |sid: &'static str| {
         let links = links.clone();
-        async move {
-            let (url, token) = link(&links, sid).await;
-            Agent::claimed(url, token).await
-        }
+        async move { Agent::claimed(link(&links, sid).await).await }
     };
     let coordinator = agent(COORDINATOR).await;
     let stranger = agent(STRANGER).await;
 
-    // The key goes out once: another process in the terminal, which has the
-    // token too, gets none and can't call without it.
-    assert_eq!(claim(&coordinator.url, &coordinator.token).await.0, 403);
-    assert_eq!(claim(&coordinator.url, "not-a-terminal-token").await.0, 403);
+    // Another process in the terminal has the token but not the key: it can
+    // claim nothing and call nothing.
+    assert_eq!(claim(&coordinator.url, &coordinator.token, "").await.0, 403);
+    assert_eq!(
+        claim(&coordinator.url, &coordinator.token, "guess").await.0,
+        403
+    );
+    assert_eq!(
+        claim(&coordinator.url, "not-a-terminal-token", &coordinator.key)
+            .await
+            .0,
+        403
+    );
     let keyless = coordinator
         .post_call("", "list_workers", json!({}))
         .await
@@ -247,7 +266,7 @@ async fn a_coordinator_drives_only_its_own_workers() {
 
     // The worker itself starts none of its own.
     let worker_sid = owned[0].pane.session_id.clone().unwrap();
-    let worker = Agent::claimed(coordinator.url.clone(), link(&links, &worker_sid).await.1).await;
+    let worker = Agent::claimed(link(&links, &worker_sid).await).await;
     let refused = worker
         .refused(
             "start_worker",
@@ -275,4 +294,14 @@ async fn a_coordinator_drives_only_its_own_workers() {
         .refused("wait_for_workers", json!({ "timeout_seconds": 1 }))
         .await;
     assert!(none.contains("no workers"), "{none}");
+
+    // A second claim means another process has the key: it's withdrawn.
+    assert_eq!(
+        claim(&stranger.url, &stranger.token, &stranger.key).await.0,
+        403
+    );
+    let withdrawn = stranger
+        .post_call(&stranger.key, "list_workers", json!({}))
+        .await;
+    assert_eq!(withdrawn.status(), 403);
 }

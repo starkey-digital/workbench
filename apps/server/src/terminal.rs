@@ -662,6 +662,24 @@ fn create(
         .codex_session
         .as_ref()
         .is_some_and(workbench_core::codex_launch::starts_turn);
+    // A Claude pane's worker tools key reaches its `claude` alone, in a
+    // settings file of this launch's: nothing the shell ran before it knows it.
+    let tools = match (&body.claude_session, &body.pane_id, agents.mod_port()) {
+        (Some(_), Some(_), Some(_)) => {
+            let dev = workbench_core::claude_plugin::turns_published_off(
+                claude_config_dir.as_deref(),
+                Some(std::path::Path::new(&cwd)),
+            );
+            workbench_core::token::generate()
+                .and_then(|key| {
+                    let file = workbench_core::launch_settings::write(dev, &key)?;
+                    Ok((key, (file, dev)))
+                })
+                .map_err(|e| tracing::warn!("no worker tools for this launch: {e:#}"))
+                .ok()
+        }
+        _ => None,
+    };
     let command = match body.codex_session.take() {
         Some(codex) => Some(workbench_core::codex_launch::terminal_command(
             &codex,
@@ -675,6 +693,7 @@ fn create(
             projects,
             claude_config_dir.as_deref(),
             Some(std::path::Path::new(&cwd)),
+            tools.as_ref().map(|(_, (file, _))| file.as_path()),
         )?,
     };
     // Decided from the settings this launch is built from, so no change in
@@ -727,7 +746,9 @@ fn create(
                 .claude_session
                 .as_ref()
                 .is_some_and(workbench_core::claude_launch::starts_turn),
-            tools_key: None,
+            tools_key: tools.as_ref().map(|(key, _)| key.clone()),
+            tools_claimed: false,
+            launch_settings: tools.map(|(_, file)| file),
         })?
         .unzip();
     let mut mod_env = mod_env.unwrap_or_default();

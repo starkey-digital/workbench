@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 import type { Fetch } from '../hooks/link';
-import { callWorkerTool, toolArguments, workerTools } from '../hooks/workers';
+import {
+	callWorkerTool,
+	claimWorkerTools,
+	toolArguments,
+	type Claim,
+	type WorkerTools,
+	workerTools
+} from '../hooks/workers';
 
 const link = { url: 'http://127.0.0.1:1', token: 'tok' };
 
@@ -13,13 +20,12 @@ function answering(status: number, text: string, seen: unknown[] = []): Fetch {
 
 const none = { key: '', tools: [] };
 
-test('the tools are what the server lists, malformed entries left out, with their key', async () => {
+test('the tools are what the server lists for the key, malformed entries left out', async () => {
 	const seen: unknown[] = [];
 	const offered = await workerTools(
 		answering(
 			200,
 			JSON.stringify({
-				key: 'k1',
 				tools: [
 					{ name: 'list_workers', description: 'List.', inputSchema: { type: 'object' } },
 					{ name: 'broken' }
@@ -27,25 +33,92 @@ test('the tools are what the server lists, malformed entries left out, with thei
 			}),
 			seen
 		),
-		link
+		link,
+		'k1'
 	);
 	expect(offered.key).toBe('k1');
 	expect(offered.tools.map((t) => t.name)).toEqual(['list_workers']);
 	expect(seen[0]).toMatchObject({
 		url: 'http://127.0.0.1:1/mod/tools',
-		init: { method: 'POST', headers: { 'x-workbench-mod-token': 'tok' } }
+		init: {
+			method: 'POST',
+			headers: { 'x-workbench-mod-token': 'tok', 'x-workbench-tools-key': 'k1' }
+		}
 	});
 });
 
-test('a server without the tools, one that gave the key out already, or one that is down offers none', async () => {
-	expect(await workerTools(answering(404, ''), link)).toEqual(none);
-	expect(await workerTools(answering(403, ''), link)).toEqual(none);
-	expect(await workerTools(answering(200, 'not json'), link)).toEqual(none);
-	expect(await workerTools(answering(200, '{"tools":[]}'), link)).toEqual(none);
+const listed = JSON.stringify({
+	tools: [{ name: 'list_workers', description: 'List.', inputSchema: { type: 'object' } }]
+});
+
+function claimWith(over: Partial<Claim>, seen: unknown[] = []) {
+	const kept: WorkerTools[] = [];
+	const claim: Claim = {
+		fetch: answering(200, listed, seen),
+		link,
+		launchKey: async () => 'launch-key',
+		hideKey: async () => true,
+		kept: async () => undefined,
+		keep: async (w) => {
+			kept.push(w);
+		},
+		...over
+	};
+	return { claim, kept };
+}
+
+test("the launch's key is hidden, claims the tools once and is kept for a reload", async () => {
+	const order: string[] = [];
+	const seen: unknown[] = [];
+	const { claim, kept } = claimWith(
+		{
+			hideKey: async () => {
+				order.push('hide');
+				return true;
+			}
+		},
+		seen
+	);
+	claim.fetch = (async (url: string, init?: unknown) => {
+		order.push('claim');
+		seen.push({ url, init });
+		return { status: 200, ok: true, headers: {}, text: listed };
+	}) as unknown as Fetch;
+	const claimed = await claimWorkerTools(claim);
+	expect(claimed.key).toBe('launch-key');
+	expect(order).toEqual(['hide', 'claim']);
+	expect(kept).toEqual([claimed]);
+
+	// A reload finds them kept and asks the server for nothing.
+	const reload = claimWith({ kept: async () => claimed, launchKey: async () => undefined });
+	const fetched: unknown[] = [];
+	reload.claim.fetch = answering(500, '', fetched);
+	expect(await claimWorkerTools(reload.claim)).toEqual(claimed);
+	expect(fetched).toEqual([]);
+});
+
+test('a key that stays in the environment is given up, and no launch key claims nothing', async () => {
+	const seen: { init: { method: string } }[] = [];
+	const { claim, kept } = claimWith({ hideKey: async () => false }, seen);
+	expect(await claimWorkerTools(claim)).toEqual(none);
+	expect(seen.map((s) => s.init.method)).toEqual(['DELETE']);
+	expect(kept).toEqual([]);
+
+	const fetched: unknown[] = [];
+	const bare = claimWith({ launchKey: async () => undefined }, fetched);
+	expect(await claimWorkerTools(bare.claim)).toEqual(none);
+	expect(fetched).toEqual([]);
+});
+
+test('a server without the tools, one that refuses the key, or one that is down offers none', async () => {
+	expect(await workerTools(answering(404, ''), link, 'k')).toEqual(none);
+	expect(await workerTools(answering(403, ''), link, 'k')).toEqual(none);
+	expect(await workerTools(answering(200, 'not json'), link, 'k')).toEqual(none);
+	expect(await workerTools(answering(200, '{"tools":[]}'), link, 'k')).toEqual(none);
 	const down = (async () => {
 		throw new Error('refused');
 	}) as unknown as Fetch;
-	expect(await workerTools(down, link)).toEqual(none);
+	expect(await workerTools(down, link, 'k')).toEqual(none);
 });
 
 test("a call forwards the tool's own arguments and returns the answer", async () => {

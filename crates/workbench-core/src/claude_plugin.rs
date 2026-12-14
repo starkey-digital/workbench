@@ -33,6 +33,10 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../../plugins/workbench/hooks/hooks.json"),
     ),
     (
+        "types/workbench.d.ts",
+        include_str!("../../../plugins/workbench/types/workbench.d.ts"),
+    ),
+    (
         "hooks/register.ts",
         include_str!("../../../plugins/workbench/hooks/register.ts"),
     ),
@@ -240,23 +244,30 @@ fn run_claude(
     }
 }
 
+/// The settings [`dev_launch_settings`] writes.
+pub static DEV_SETTINGS: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(
+    || serde_json::json!({"enabledPlugins": {"workbench@workbench": false}}),
+);
+
+/// From source, whether a launch in `cwd` must turn the published plugin off
+/// (the released Workbench on this machine installed it there).
+pub fn turns_published_off(account_dir: Option<&Path>, cwd: Option<&Path>) -> bool {
+    !uses_published_plugin() && published::is_installed(&published::dirs_for(account_dir).1, cwd)
+}
+
 /// From source, the `--settings` file that turns the published plugin off
 /// where it applies in `cwd` (the released Workbench on this machine put it
 /// there), so a launch runs the embedded copy alone. `None` when released, not
 /// installed, or the file couldn't be written. An organization's listing can't
 /// be turned off: there both run.
 pub fn dev_launch_settings(account_dir: Option<&Path>, cwd: Option<&Path>) -> Option<PathBuf> {
-    if uses_published_plugin() {
-        return None;
-    }
-    let (_, claude_dir) = published::dirs_for(account_dir);
-    if !published::is_installed(&claude_dir, cwd) {
+    if !turns_published_off(account_dir, cwd) {
         return None;
     }
     let file = paths::workbench_config_dir()
         .join("claude-plugin")
         .join("dev-settings.json");
-    paths::atomic_write(&file, r#"{"enabledPlugins":{"workbench@workbench":false}}"#)
+    paths::atomic_write(&file, &DEV_SETTINGS.to_string())
         .map_err(|e| log::warn!("[claude_plugin] Failed to write {}: {e}", file.display()))
         .ok()
         .map(|()| file)

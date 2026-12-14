@@ -47,8 +47,14 @@ pub struct ModGrant {
     pub require_sandbox: bool,
     /// Its `claude` was launched with a prompt (on its command line).
     pub prompted: bool,
-    /// The worker tools' key, given out once (`AgentManager::claim_tools_key`).
+    /// The worker tools' key, minted at launch and handed to its `claude`
+    /// alone (`workbench_core::launch_settings`); `None` once withdrawn.
     pub tools_key: Option<String>,
+    /// The plugin claimed the tools with the key (`AgentManager::claim_tools`).
+    pub tools_claimed: bool,
+    /// The launch's own settings file and whether it turns the published
+    /// plugin off: the key comes out of it once claimed or the grant ends.
+    pub launch_settings: Option<(std::path::PathBuf, bool)>,
 }
 
 pub struct ModLink {

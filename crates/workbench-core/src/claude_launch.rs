@@ -48,7 +48,9 @@ pub struct ClaudeSessionLaunch {
 
 /// What a new terminal types once its shell starts: `command`, or Claude on
 /// `session` under the host's saved settings and projects (never both), its
-/// account's config dir `account_dir` (`None`: the default), in `cwd`.
+/// account's config dir `account_dir` (`None`: the default), in `cwd`. A
+/// `launch_settings` file ([`crate::launch_settings::write`]) is this launch's
+/// own `--settings`; without one a build from source may still pass its shared one.
 pub fn startup_command(
     command: Option<String>,
     session: Option<&ClaudeSessionLaunch>,
@@ -56,6 +58,7 @@ pub fn startup_command(
     projects: &[ProjectConfig],
     account_dir: Option<&Path>,
     cwd: Option<&Path>,
+    launch_settings: Option<&Path>,
 ) -> Result<Option<String>> {
     match (command, session) {
         (Some(_), Some(_)) => bail!("send either command or claudeSession, not both"),
@@ -66,7 +69,10 @@ pub fn startup_command(
             } else {
                 crate::sandbox_runtime::settings_path()
             };
-            let extra = crate::claude_plugin::dev_launch_settings(account_dir, cwd);
+            let extra = match launch_settings {
+                Some(file) => Some(file.to_path_buf()),
+                None => crate::claude_plugin::dev_launch_settings(account_dir, cwd),
+            };
             terminal_command_with(session, settings, &sandbox, extra.as_deref()).map(Some)
         }
         (command, None) => Ok(command),
@@ -249,6 +255,24 @@ mod tests {
     }
 
     #[test]
+    fn a_launch_settings_file_is_its_settings() {
+        let file = Path::new("/w/claude-launch/abc.json");
+        let cmd = startup_command(
+            None,
+            Some(&launch(false)),
+            &settings("default", false),
+            &[],
+            None,
+            None,
+            Some(file),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(cmd.contains(" --settings "), "{cmd}");
+        assert!(cmd.contains("/w/claude-launch/abc.json"), "{cmd}");
+    }
+
+    #[test]
     fn a_picked_mode_overrides_the_setting_even_when_default() {
         let cmd = |mode: Option<&str>| {
             let session = ClaudeSessionLaunch {
@@ -293,15 +317,15 @@ mod tests {
         let s = settings("default", false);
         let shell = Some("ls".to_string());
         assert_eq!(
-            startup_command(shell.clone(), None, &s, &[], None, None).unwrap(),
+            startup_command(shell.clone(), None, &s, &[], None, None, None).unwrap(),
             shell
         );
-        assert!(startup_command(shell, Some(&launch(true)), &s, &[], None, None).is_err());
+        assert!(startup_command(shell, Some(&launch(true)), &s, &[], None, None, None).is_err());
         let bad = ClaudeSessionLaunch {
             id: "not-a-uuid".into(),
             ..launch(true)
         };
-        assert!(startup_command(None, Some(&bad), &s, &[], None, None).is_err());
+        assert!(startup_command(None, Some(&bad), &s, &[], None, None, None).is_err());
     }
 
     #[test]
@@ -478,6 +502,7 @@ mod tests {
             Some(&launch(true)),
             &settings("default", true),
             &projects,
+            None,
             None,
             None,
         )

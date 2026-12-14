@@ -818,6 +818,8 @@ mod tests {
                 require_sandbox: false,
                 prompted: false,
                 tools_key: None,
+                tools_claimed: false,
+                launch_settings: None,
             })
             .unwrap();
         let session = state
