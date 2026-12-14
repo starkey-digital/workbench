@@ -10,7 +10,13 @@ import * as server from './link';
 import { PendingAsks } from './asks';
 import { notifiedJobs, startJob, stoppedJobs } from './jobs';
 import { RUN_TOOL_SPEC, runInput, runResult } from './run';
-import { callWorkerTool, claimWorkerTools, toolArguments, type ServerLink } from './workers';
+import {
+	callWorkerTool,
+	claimWorkerTools,
+	giveUpWorkerTools,
+	toolArguments,
+	type ServerLink
+} from './workers';
 import { Titles, TITLE_SYSTEM } from './titles';
 import {
 	askLine,
@@ -464,6 +470,14 @@ function commandsLine(commands: readonly { name: string; description: string }[]
 
 export const register: Register = (on) => {
 	on('session.start', async ($, e, next) => {
+		// Out of the environment before the session starts its hooks.
+		const launchKey = await $.env.get('WORKBENCH_TOOLS_KEY').catch(() => undefined);
+		const hidden =
+			!!launchKey &&
+			(await $.env.set('WORKBENCH_TOOLS_KEY', undefined).then(
+				(r) => !r?.deny,
+				() => false
+			));
 		const result = await next(e);
 		// Not awaited: the chat's hello below mustn't wait on the bridge.
 		void forward($, { hook_event_name: 'SessionStart' });
@@ -494,15 +508,16 @@ export const register: Register = (on) => {
 			const claim = claimWorkerTools({
 				fetch,
 				link: workerLink,
-				launchKey: () => $.env.get('WORKBENCH_TOOLS_KEY'),
-				// Before the first prompt: no Bash or hook the session runs inherits it.
-				hideKey: async () => !(await $.env.set('WORKBENCH_TOOLS_KEY', undefined))?.deny,
+				launchKey,
+				hidden,
 				kept: async () => (await $.state.get(WORKER_TOOLS)).value,
 				keep: async (claimed) => {
 					await $.state.set(WORKER_TOOLS, claimed);
 				}
 			});
 			const workers = await server.within(WORKER_TOOLS_MS, claim, after);
+			// Too slow: given up, so it isn't left for another process to claim.
+			if (!workers && launchKey) void giveUpWorkerTools(fetch, workerLink, launchKey);
 			workerKey = workers?.key ?? '';
 			for (const spec of workers?.tools ?? []) {
 				const registered = await $.tool.register(spec).catch(() => undefined);

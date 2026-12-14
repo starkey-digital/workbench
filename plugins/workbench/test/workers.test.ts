@@ -56,8 +56,8 @@ function claimWith(over: Partial<Claim>, seen: unknown[] = []) {
 	const claim: Claim = {
 		fetch: answering(200, listed, seen),
 		link,
-		launchKey: async () => 'launch-key',
-		hideKey: async () => true,
+		launchKey: 'launch-key',
+		hidden: true,
 		kept: async () => undefined,
 		keep: async (w) => {
 			kept.push(w);
@@ -67,45 +67,38 @@ function claimWith(over: Partial<Claim>, seen: unknown[] = []) {
 	return { claim, kept };
 }
 
-test("the launch's key is hidden, claims the tools once and is kept for a reload", async () => {
-	const order: string[] = [];
-	const seen: unknown[] = [];
-	const { claim, kept } = claimWith(
-		{
-			hideKey: async () => {
-				order.push('hide');
-				return true;
-			}
-		},
-		seen
-	);
-	claim.fetch = (async (url: string, init?: unknown) => {
-		order.push('claim');
-		seen.push({ url, init });
-		return { status: 200, ok: true, headers: {}, text: listed };
-	}) as unknown as Fetch;
+test('the hidden launch key claims the tools once and is kept for a reload', async () => {
+	const seen: { init: { method: string } }[] = [];
+	const { claim, kept } = claimWith({}, seen);
 	const claimed = await claimWorkerTools(claim);
 	expect(claimed.key).toBe('launch-key');
-	expect(order).toEqual(['hide', 'claim']);
+	expect(seen.map((s) => s.init.method)).toEqual(['POST']);
 	expect(kept).toEqual([claimed]);
 
 	// A reload finds them kept and asks the server for nothing.
-	const reload = claimWith({ kept: async () => claimed, launchKey: async () => undefined });
+	const reload = claimWith({ kept: async () => claimed, launchKey: undefined });
 	const fetched: unknown[] = [];
 	reload.claim.fetch = answering(500, '', fetched);
 	expect(await claimWorkerTools(reload.claim)).toEqual(claimed);
 	expect(fetched).toEqual([]);
 });
 
-test('a key that stays in the environment is given up, and no launch key claims nothing', async () => {
+test('a key left in the environment or a failed claim is given up; no launch key claims nothing', async () => {
 	const seen: { init: { method: string } }[] = [];
-	const { claim, kept } = claimWith({ hideKey: async () => false }, seen);
+	const { claim, kept } = claimWith({ hidden: false }, seen);
 	expect(await claimWorkerTools(claim)).toEqual(none);
 	expect(seen.map((s) => s.init.method)).toEqual(['DELETE']);
 	expect(kept).toEqual([]);
 
+	const refused: { init: { method: string } }[] = [];
+	const failed = claimWith({}, refused);
+	failed.claim.fetch = answering(503, '', refused);
+	expect(await claimWorkerTools(failed.claim)).toEqual(none);
+	expect(refused.map((s) => s.init.method)).toEqual(['POST', 'DELETE']);
+	expect(failed.kept).toEqual([]);
+
 	const fetched: unknown[] = [];
-	const bare = claimWith({ launchKey: async () => undefined }, fetched);
+	const bare = claimWith({ launchKey: undefined }, fetched);
 	expect(await claimWorkerTools(bare.claim)).toEqual(none);
 	expect(fetched).toEqual([]);
 });

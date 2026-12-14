@@ -58,14 +58,23 @@ export async function workerTools(
 	}
 }
 
+/** Give `key` up: nobody may use it, the plugin included. */
+export async function giveUpWorkerTools(fetch: Fetch, link: ServerLink, key: string) {
+	await fetch(`${link.url}/mod/tools`, {
+		method: 'DELETE',
+		headers: { [TOKEN_HEADER]: link.token, [KEY_HEADER]: key },
+		timeoutMs: LIST_MS
+	}).catch(() => undefined);
+}
+
 /** What claiming needs from the host: the launch's key, and the session's keeping. */
 export type Claim = {
 	fetch: Fetch;
 	link: ServerLink;
-	/** The key the launch put in this process's environment. */
-	launchKey: () => Promise<string | undefined>;
-	/** Take it out of the environment; `false` when that was refused. */
-	hideKey: () => Promise<boolean>;
+	/** The key the launch put in this process's environment, if any. */
+	launchKey: string | undefined;
+	/** Whether it was taken out of the environment. */
+	hidden: boolean;
 	/** What an earlier load of this plugin claimed in this session. */
 	kept: () => Promise<WorkerTools | undefined>;
 	keep: (claimed: WorkerTools) => Promise<void>;
@@ -73,26 +82,20 @@ export type Claim = {
 
 /**
  * The tools and their key: kept from an earlier load, else claimed with the
- * launch's key. A key that can't be hidden from what `claude` starts is given
- * up, so no process can use it.
+ * launch's key. A key that stayed in the environment, or whose claim failed,
+ * is given up, so no process can use it.
  */
 export async function claimWorkerTools(c: Claim): Promise<WorkerTools> {
 	const kept = await c.kept().catch(() => undefined);
 	if (kept?.key && kept.tools.length) return kept;
-	const key = await c.launchKey().catch(() => undefined);
+	const key = c.launchKey;
 	if (!key) return none;
-	if (!(await c.hideKey().catch(() => false))) {
-		await c
-			.fetch(`${c.link.url}/mod/tools`, {
-				method: 'DELETE',
-				headers: { [TOKEN_HEADER]: c.link.token, [KEY_HEADER]: key },
-				timeoutMs: LIST_MS
-			})
-			.catch(() => undefined);
+	const claimed = c.hidden ? await workerTools(c.fetch, c.link, key) : none;
+	if (!claimed.key) {
+		await giveUpWorkerTools(c.fetch, c.link, key);
 		return none;
 	}
-	const claimed = await workerTools(c.fetch, c.link, key);
-	if (claimed.key) await c.keep(claimed).catch(() => undefined);
+	await c.keep(claimed).catch(() => undefined);
 	return claimed;
 }
 

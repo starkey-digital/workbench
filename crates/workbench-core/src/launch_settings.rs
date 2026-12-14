@@ -68,6 +68,29 @@ pub fn spend(path: &Path, dev: bool) {
     }
 }
 
+/// A launch's file until a grant holds it: a launch that fails first deletes
+/// it, so no key is left on disk with nothing to spend it.
+pub struct Unclaimed(Option<PathBuf>);
+
+impl Unclaimed {
+    pub fn new(path: Option<PathBuf>) -> Self {
+        Self(path)
+    }
+
+    /// A grant holds the file now, and spends it.
+    pub fn granted(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Unclaimed {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 /// Drop the files of launches long over.
 fn purge(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -137,5 +160,10 @@ mod tests {
             spent["enabledPlugins"]["workbench@workbench"], false,
             "the plugin stays off"
         );
+
+        Unclaimed::new(Some(path.clone())).granted();
+        assert!(path.exists(), "a granted file stays");
+        drop(Unclaimed::new(Some(path.clone())));
+        assert!(!path.exists(), "a launch that failed first leaves none");
     }
 }
