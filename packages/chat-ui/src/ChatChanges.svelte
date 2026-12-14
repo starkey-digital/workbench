@@ -87,6 +87,10 @@
 					type="button"
 					class="mr-1 flex items-center gap-1 rounded-md bg-wb-accent px-2 py-0.5 text-xs font-semibold text-wb-accent-ink hover:brightness-110 focus-visible:ring-2 focus-visible:ring-wb-accent/50 focus-visible:outline-none"
 					title="Put your notes in the message box as one message"
+					onkeydown={(e) => {
+						// Esc here does nothing, rather than reach the chat and stop the agent's turn.
+						if (e.key === 'Escape') e.stopPropagation();
+					}}
 					onclick={() => addNotes()}
 				>
 					<MessageSquarePlusIcon class="size-3.5" aria-hidden="true" />

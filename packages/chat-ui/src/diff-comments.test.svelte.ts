@@ -175,6 +175,13 @@ ${body}`;
 		expect(kept.place(parseDiff(removed)).elsewhere).toHaveLength(1);
 	});
 
+	it('sets a range note aside when a hunk break opens inside it', () => {
+		const comments = new DiffComments();
+		note(comments, 'a to c', 1, 4);
+		const split = DIFF.replace(' const a = 1;\n', ' const a = 1;\n@@ -9,3 +9,3 @@\n');
+		expect(comments.place(parseDiff(split)).elsewhere).toHaveLength(1);
+	});
+
 	it('resolves a note away', () => {
 		const comments = new DiffComments();
 		note(comments, 'a', 1);

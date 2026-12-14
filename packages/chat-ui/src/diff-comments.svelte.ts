@@ -20,7 +20,10 @@ export interface DiffComment {
 	quote: string;
 	/** Its last line, to find it again in a newer diff. */
 	anchor: Anchor;
-	/** Every line it covers, as `spanLine`: all must still be there, on the same side, for it to sit inline. */
+	/**
+	 * Every line it covers, as `spanLine`, with `@@` where a hunk break fell:
+	 * all must still be there, on the same side and with the same breaks, for it to sit inline.
+	 */
 	span: string[];
 	body: string;
 	/** Already added to the composer; resolving it removes it. */
@@ -93,7 +96,8 @@ function anchorAt(lines: DiffLine[], i: number): Anchor | null {
  * A line's side and text: `-` for a removed line, ` ` for a kept or added
  * one (a kept line can show as added in a wider diff, but a removed one is gone).
  */
-function spanLine(line: CodeLine): string {
+function spanLine(line: DiffLine): string {
+	if (line.kind === 'hunk') return '@@';
 	return (line.kind === 'del' ? '-' : ' ') + line.text;
 }
 
@@ -101,9 +105,10 @@ function spanLine(line: CodeLine): string {
 function spans(lines: DiffLine[], end: number, span: string[]): boolean {
 	let k = end;
 	for (let j = span.length - 1; j >= 0; j--) {
-		while (k >= 0 && !commentable(lines[k]!)) k--;
+		// A note line ("No newline…") isn't code; a hunk break must be one the note had.
+		while (k >= 0 && lines[k]!.kind === 'note') k--;
 		const line = lines[k];
-		if (!line || !commentable(line) || spanLine(line) !== span[j]) return false;
+		if (!line || spanLine(line) !== span[j]) return false;
 		k--;
 	}
 	return true;
@@ -184,7 +189,10 @@ export class DiffComments {
 			label: rangeLabel(lines),
 			quote: lines.map((l) => MARK[l.kind] + l.text).join('\n'),
 			anchor,
-			span: lines.map(spanLine),
+			span: file.lines
+				.slice(open.start, open.end + 1)
+				.filter((l) => commentable(l) || l.kind === 'hunk')
+				.map(spanLine),
 			body: text,
 			sent: false
 		});
