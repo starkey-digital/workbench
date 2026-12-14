@@ -67,6 +67,9 @@ pub enum Command {
         /// Codex only; defaults to the TUI.
         #[serde(default)]
         codex_mode: Option<CodexMode>,
+        /// The coordinator pane starting this one as its worker.
+        #[serde(default)]
+        owner: Option<String>,
     },
     /// Ends the pane's process everywhere; the tab goes with its last pane.
     ClosePane {

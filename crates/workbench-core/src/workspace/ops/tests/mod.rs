@@ -35,6 +35,7 @@ fn session(kind: PaneKind) -> Command {
         label: None,
         command: None,
         codex_mode: None,
+        owner: None,
     }
 }
 
@@ -48,6 +49,7 @@ fn in_ws(cmd: Command, ws: &str) -> Command {
             label,
             command,
             codex_mode,
+            owner,
             ..
         } => Command::NewSession {
             target: Target::Workspace {
@@ -60,6 +62,7 @@ fn in_ws(cmd: Command, ws: &str) -> Command {
             label,
             command,
             codex_mode,
+            owner,
         },
         c => c,
     }

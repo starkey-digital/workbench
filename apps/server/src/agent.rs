@@ -526,6 +526,21 @@ impl AgentManager {
         }
     }
 
+    /// The pane a live terminal's token was issued to: the coordinator the
+    /// worker tools act for. `None` for an unknown token, a dead terminal or a
+    /// terminal opened outside a pane.
+    pub fn grant_pane(&self, token: &str) -> Option<String> {
+        let grant = lock(&self.mod_grants).get(token).cloned()?;
+        if grant
+            .terminal_id
+            .as_deref()
+            .is_some_and(|t| !self.terminal_alive(t))
+        {
+            return None;
+        }
+        grant.pane_id
+    }
+
     /// Withdraw a terminal's token: its plugin can no longer attach or post.
     pub fn revoke_grant(&self, token: &str) {
         lock(&self.mod_grants).remove(token);
@@ -857,27 +872,28 @@ impl AgentManager {
         // `--resume` or not is the terminal create's call, from the account's dir.
         // `verified`: this account is the one checked above (the terminal
         // create still checks again if it resolves elsewhere).
-        let open = |account_id: Option<String>, verified: bool| crate::terminal::CreateTerminalBody {
-            project_path: req.project_path.clone(),
-            worktree_path: req.worktree_path.clone(),
-            name: None,
-            command: None,
-            claude_session: Some(crate::terminal::ClaudeSessionLaunch {
-                id: session_id.clone(),
-                resume: false,
-                resume_at: resume_at.clone(),
-                permission_mode: permission_mode.clone(),
-                prompt: None,
-            }),
-            cols: 120,
-            rows: 40,
-            pane_id: req.pane_id.clone(),
-            shell: None,
-            claude_account_id: account_id,
-            codex_session: None,
-            native: false,
-            plugin_checked: verified.then(|| checked.clone()),
-        };
+        let open =
+            |account_id: Option<String>, verified: bool| crate::terminal::CreateTerminalBody {
+                project_path: req.project_path.clone(),
+                worktree_path: req.worktree_path.clone(),
+                name: None,
+                command: None,
+                claude_session: Some(crate::terminal::ClaudeSessionLaunch {
+                    id: session_id.clone(),
+                    resume: false,
+                    resume_at: resume_at.clone(),
+                    permission_mode: permission_mode.clone(),
+                    prompt: None,
+                }),
+                cols: 120,
+                rows: 40,
+                pane_id: req.pane_id.clone(),
+                shell: None,
+                claude_account_id: account_id,
+                codex_session: None,
+                native: false,
+                plugin_checked: verified.then(|| checked.clone()),
+            };
         let Some((to_id, to_dir)) = to else {
             self.open_terminal(terminals, open(req.claude_account_id.clone(), true), |_| {})?;
             return Ok(());
@@ -908,7 +924,11 @@ impl AgentManager {
             tracing::warn!("moving {session_id} back after a failed account switch: {back}");
         }
         // The old account wasn't the one checked: the terminal create checks it.
-        self.open_terminal(terminals, open(req.claude_account_id.clone(), false), |_| {})?;
+        self.open_terminal(
+            terminals,
+            open(req.claude_account_id.clone(), false),
+            |_| {},
+        )?;
         Err(e.context("Couldn't switch the account; the chat carries on where it was"))
     }
 
@@ -959,8 +979,13 @@ impl AgentManager {
         }
         // Collected first: a fold holds the link's lock while it re-keys under
         // the registry's.
-        let held: Vec<_> = lock(&self.inner).values().filter(|s| owned(s)).cloned().collect();
-        held.into_iter().find(|s| s.mod_link().is_some_and(|l| l.is_worker(epoch)))
+        let held: Vec<_> = lock(&self.inner)
+            .values()
+            .filter(|s| owned(s))
+            .cloned()
+            .collect();
+        held.into_iter()
+            .find(|s| s.mod_link().is_some_and(|l| l.is_worker(epoch)))
     }
 
     /// Fold lines a terminal's plugin posted into its session; numbered from

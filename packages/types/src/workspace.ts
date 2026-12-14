@@ -20,6 +20,8 @@ export interface WorkspacePane {
 	prompt?: string;
 	command?: string;
 	codexMode?: CodexPaneMode;
+	/** A worker's coordinator: the pane whose agent started it (`workers.rs`). */
+	owner?: string;
 	terminalId: string | null;
 	status: PaneStatus;
 	title: string | null;

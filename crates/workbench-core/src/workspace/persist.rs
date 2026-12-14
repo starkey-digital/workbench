@@ -308,6 +308,7 @@ fn migrate_pane(p: V1Pane, tab_kind: PaneKind, local: &mut LocalState) -> Pane {
         prompt: None,
         command: None,
         codex_mode: None,
+        owner: None,
     };
     match pane_kind {
         PaneKind::Shell => pane.command = p.startup_command,

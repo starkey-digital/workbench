@@ -72,6 +72,10 @@ const FILES: &[(&str, &str)] = &[
         "hooks/mods.ts",
         include_str!("../../../plugins/workbench/hooks/mods.ts"),
     ),
+    (
+        "hooks/workers.ts",
+        include_str!("../../../plugins/workbench/hooks/workers.ts"),
+    ),
 ];
 
 fn ensure_in(dir: &Path) -> Result<()> {

@@ -10,7 +10,7 @@
   - Only a worktree workspace has a `branch`; a main checkout's branch is read from git when shown.
   - `transient` marks a workspace opened only to host a session started by path. It closes with its last tab, and an explicit `OpenWorkspace` clears the flag.
 - `Tab { id, label, kind, split, panes }`. Every pane in a tab has the tab's kind.
-- `Pane { id, kind: shell|claude|codex, sessionId?, previousIds, accountId?, prompt?, command?, codexMode?: tui|appServer }`. `prompt` is held only until the pane's first spawn.
+- `Pane { id, kind: shell|claude|codex, sessionId?, previousIds, accountId?, prompt?, command?, codexMode?: tui|appServer, owner? }`. `prompt` is held only until the pane's first spawn. `owner` is a worker's coordinator pane (`docs/CHAT.md` §Workers).
 
 Paths are compared with `same_path`: trailing separators are ignored, and on Windows so are case and `\` vs `/`.
 
@@ -20,22 +20,22 @@ Paths are compared with `same_path`: trailing separators are ignored, and on Win
 
 The wire shape is `{"type": "<camelCase name>", ...camelCase fields}`.
 
-| Command                                                                                                                  | Rule                                                                                                                   |
-| ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `openWorkspace{projectPath, projectName, worktreePath?, branch?, renderer}`                                              | Reuses the workspace with the same project and worktree. A worktree path equal to the project means the main checkout. |
-| `closeWorkspace{workspaceId}` / `closeProject{projectPath}`                                                              | Ends every pane.                                                                                                       |
-| `newSession{workspaceId \| projectPath+worktreePath?, kind, resume?, prompt?, accountId?, label?, command?, codexMode?}` | See below.                                                                                                             |
-| `closePane{paneId}` / `closeTab{tabId}`                                                                                  | Each closed pane is an End. A tab goes with its last pane, and a split holding it is dropped.                          |
-| `restart{tabId}`                                                                                                         | AI tabs only. Stop, then spawn on the same pane ids, session and account. A prompt already sent is never sent again.   |
-| `setCodexMode{paneId, mode}`                                                                                             | Stop, then spawn the other process on the same thread.                                                                 |
-| `rename{tabId, label}`                                                                                                   | Trimmed; an empty label is refused.                                                                                    |
-| `split{tabId, direction}`                                                                                                | See below.                                                                                                             |
-| `movePane{paneId, tabId}` / `moveTab{tabId, toTabId}` / `moveWorkspace{...}`                                             | Within one workspace, and into a tab of the pane's kind. A tab emptied by a move goes.                                 |
-| `trustFolder{paneId}`                                                                                                    | Claude panes only.                                                                                                     |
-| `updateProject{projectPath, newPath, projectName}`                                                                       | A project moved or was renamed: its workspaces follow (`same_path`); worktree paths stay.                              |
-| `accountMoved{paneId, accountId}`                                                                                        | Server fold-in: a Claude chat switched account (`""` the default login); later spawns use it.                          |
-| `sessionAttached{paneId, sessionId}`                                                                                     | Server fold-in: a Codex thread got its id, or `/resume` switched conversation (clears `previousIds`). See below.       |
-| `sessionRekeyed{sessionId, previousIds}`                                                                                 | Server fold-in for `/clear`: the pane on any of `previousIds` follows to the new id and keeps the old ones.            |
+| Command                                                                                                                          | Rule                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `openWorkspace{projectPath, projectName, worktreePath?, branch?, renderer}`                                                      | Reuses the workspace with the same project and worktree. A worktree path equal to the project means the main checkout. |
+| `closeWorkspace{workspaceId}` / `closeProject{projectPath}`                                                                      | Ends every pane.                                                                                                       |
+| `newSession{workspaceId \| projectPath+worktreePath?, kind, resume?, prompt?, accountId?, label?, command?, codexMode?, owner?}` | See below.                                                                                                             |
+| `closePane{paneId}` / `closeTab{tabId}`                                                                                          | Each closed pane is an End. A tab goes with its last pane, and a split holding it is dropped.                          |
+| `restart{tabId}`                                                                                                                 | AI tabs only. Stop, then spawn on the same pane ids, session and account. A prompt already sent is never sent again.   |
+| `setCodexMode{paneId, mode}`                                                                                                     | Stop, then spawn the other process on the same thread.                                                                 |
+| `rename{tabId, label}`                                                                                                           | Trimmed; an empty label is refused.                                                                                    |
+| `split{tabId, direction}`                                                                                                        | See below.                                                                                                             |
+| `movePane{paneId, tabId}` / `moveTab{tabId, toTabId}` / `moveWorkspace{...}`                                                     | Within one workspace, and into a tab of the pane's kind. A tab emptied by a move goes.                                 |
+| `trustFolder{paneId}`                                                                                                            | Claude panes only.                                                                                                     |
+| `updateProject{projectPath, newPath, projectName}`                                                                               | A project moved or was renamed: its workspaces follow (`same_path`); worktree paths stay.                              |
+| `accountMoved{paneId, accountId}`                                                                                                | Server fold-in: a Claude chat switched account (`""` the default login); later spawns use it.                          |
+| `sessionAttached{paneId, sessionId}`                                                                                             | Server fold-in: a Codex thread got its id, or `/resume` switched conversation (clears `previousIds`). See below.       |
+| `sessionRekeyed{sessionId, previousIds}`                                                                                         | Server fold-in for `/clear`: the pane on any of `previousIds` follows to the new id and keeps the old ones.            |
 
 **`newSession`:**
 

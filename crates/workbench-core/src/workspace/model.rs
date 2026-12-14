@@ -76,6 +76,10 @@ pub struct Pane {
     /// Codex panes only: it picks the process, so it is shared state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_mode: Option<CodexMode>,
+    /// A worker's coordinator: the pane whose agent started it through the
+    /// Workbench tools, and the only one whose agent may read, prompt or stop it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

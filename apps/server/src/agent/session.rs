@@ -80,6 +80,9 @@ pub struct AgentSession {
     turn_ended_at: Mutex<Option<u64>>,
     /// The running (or next) turn is a cache keep-alive, so its end isn't recorded.
     keepalive_turn: AtomicBool,
+    /// Unix ms of the last prompt sent through [`Self::prompt`] (0: none), so a
+    /// worker's coordinator can tell a turn that answered it from an older one.
+    prompted_at: AtomicU64,
     frames: Frames,
     /// Held by whatever changes the driver (lines, client messages) across
     /// work done outside the driver lock, so readers (the session list, an
@@ -337,6 +340,7 @@ impl AgentSession {
             busy_since: Mutex::new(None),
             updated_at: AtomicU64::new(now_ms()),
             turn_ended_at: Mutex::new(None),
+            prompted_at: AtomicU64::new(0),
             keepalive_turn: AtomicBool::new(false),
             frames: Frames::new(),
             writer: Mutex::new(()),
@@ -604,6 +608,18 @@ impl AgentSession {
         self.link.as_ref()?.terminal_waiting()
     }
 
+    /// See `prompted_at`.
+    pub fn prompted_at(&self) -> u64 {
+        self.prompted_at.load(Ordering::SeqCst)
+    }
+
+    /// The newest `n` transcript items.
+    pub fn recent_items(&self, n: usize) -> Vec<TranscriptItem> {
+        let d = lock(&self.driver);
+        let items = d.view().items();
+        items[items.len().saturating_sub(n)..].to_vec()
+    }
+
     pub fn summary(&self) -> AgentSummary {
         let d = lock(&self.driver);
         self.summary_with_view(d.view())
@@ -768,6 +784,9 @@ impl AgentSession {
         let Ok(_gate) = self.prompt_gate.try_read() else {
             bail!("Wait for the rewind to finish.");
         };
+        if text != KEEPALIVE_PROMPT {
+            self.prompted_at.store(now_ms(), Ordering::SeqCst);
+        }
         // Before the CLI has the prompt, so none of its turn is in it.
         let snapshot = (text != KEEPALIVE_PROMPT)
             .then(|| self.snapshot_now())

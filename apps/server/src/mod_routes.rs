@@ -71,6 +71,46 @@ fn token(headers: &HeaderMap) -> ApiResult<&str> {
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "missing terminal token"))
 }
 
+/// The worker tools of the pane this terminal's token was issued to.
+fn coordinator(state: &AppState, headers: &HeaderMap) -> ApiResult<crate::workers::Tools> {
+    let pane = state
+        .agents
+        .grant_pane(token(headers)?)
+        .ok_or_else(|| err(StatusCode::FORBIDDEN, "this terminal has no Workbench pane"))?;
+    Ok(crate::workers::Tools {
+        workspace: state.workspace.clone(),
+        agents: state.agents.clone(),
+        coordinator: pane,
+    })
+}
+
+/// `GET /mod/tools`: the worker tools, for the plugin to register.
+pub async fn tools(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    coordinator(&state, &headers)?;
+    Ok(Json(crate::workers::specs()))
+}
+
+#[derive(Deserialize)]
+pub struct ToolCall {
+    name: String,
+    #[serde(default)]
+    arguments: Value,
+}
+
+/// `POST /mod/tools/call`: one tool's answer, `{text}`, or `{text, isError}`
+/// for a refusal the model should read.
+pub async fn tool_call(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ToolCall>,
+) -> ApiResult<Json<Value>> {
+    let tools = coordinator(&state, &headers)?;
+    Ok(Json(match tools.call(&body.name, body.arguments).await {
+        Ok(text) => json!({ "text": text }),
+        Err(e) => json!({ "text": format!("{e:#}"), "isError": true }),
+    }))
+}
+
 fn session(
     state: &AppState,
     headers: &HeaderMap,
@@ -103,7 +143,10 @@ pub async fn hello(
     let token = token(&headers)?.to_string();
     // Still attached (the plugin's worker restarted, or an earlier hello's
     // reply was lost): nothing is loaded again.
-    let loaded = state.agents.mod_session(&token, &body.session_id, None).is_none();
+    let loaded = state
+        .agents
+        .mod_session(&token, &body.session_id, None)
+        .is_none();
     let agents = state.agents.clone();
     let session_id = body.session_id.clone();
     // `hello_from` waits for a batch `/mod/out` is folding, which may read the

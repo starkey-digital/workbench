@@ -17,7 +17,7 @@ use serde_json::Value;
 use tokio::sync::{watch, Notify};
 use workbench_core::claude_transcript::{RunningSummary, RunningTasks, WaitingSummary};
 use workbench_core::workspace::persist::{self, LocalState, WorkspacesFile};
-use workbench_core::workspace::{ops, Command, Effect, Model, PaneKind};
+use workbench_core::workspace::{ops, Command, Effect, Model, Pane, PaneKind};
 
 use crate::agent::AgentManager;
 use crate::keep_awake::KeepAwake;
@@ -111,6 +111,15 @@ pub struct Applied {
     pub workspace_id: Option<String>,
     pub tab_id: Option<String>,
     pub pane_id: Option<String>,
+}
+
+/// A pane, its tab's label and where it runs.
+#[derive(Debug, Clone)]
+pub struct Located {
+    pub pane: Pane,
+    pub label: String,
+    pub project_path: String,
+    pub worktree_path: Option<String>,
 }
 
 struct Ctx {
@@ -301,6 +310,25 @@ impl WorkspaceService {
         Ok(applied)
     }
 
+    /// Every pane `keep` picks, with where it runs (the worker tools' view).
+    pub fn panes(&self, keep: impl Fn(&Pane) -> bool) -> Vec<Located> {
+        let state = lock(&self.0.state);
+        let mut found = Vec::new();
+        for ws in &state.model.workspaces {
+            for tab in &ws.tabs {
+                for pane in tab.panes.iter().filter(|p| keep(p)) {
+                    found.push(Located {
+                        pane: pane.clone(),
+                        label: tab.label.clone(),
+                        project_path: ws.project_path.clone(),
+                        worktree_path: ws.worktree_path.clone(),
+                    });
+                }
+            }
+        }
+        found
+    }
+
     /// Apply a change the server saw a process make. `Err`: the model refused
     /// it (another pane holds that session).
     fn fold_in(&self, cmd: Command) -> Result<()> {
@@ -351,6 +379,7 @@ impl WorkspaceService {
             label,
             command,
             codex_mode,
+            owner,
         } = cmd
         else {
             return Ok(cmd);
@@ -381,6 +410,7 @@ impl WorkspaceService {
             label,
             command,
             codex_mode,
+            owner,
         })
     }
 

@@ -20,6 +20,7 @@ pub(super) struct NewPane {
     pub label: Option<String>,
     pub command: Option<String>,
     pub codex_mode: Option<CodexMode>,
+    pub owner: Option<String>,
 }
 
 /// The workspace's index, and the effects of opening it.
@@ -198,6 +199,7 @@ pub(super) fn new_session(model: &mut Model, target: Target, new: NewPane) -> Re
             .map(str::to_string),
         command: new.command,
         codex_mode: (new.kind == PaneKind::Codex).then(|| new.codex_mode.unwrap_or_default()),
+        owner: new.owner,
     };
     let (spawned, _) = spawn(ws.cwd(), ws.renderer, &mut pane, new.resume.is_some());
     let tab_id = new_id();
