@@ -55,12 +55,10 @@
 		class?: string;
 	} = $props();
 
-	/** The draft as the last notes left it, so more notes can join them under one heading. */
-	let notesDraft: string | null = null;
-
 	/** Diff notes join the draft, after anything already typed. */
 	function addNotes(text: string) {
-		chat.draft.text = notesDraft = joinNotes(chat.draft.text, text, notesDraft);
+		const draft = chat.draft;
+		draft.text = draft.notesJoined = joinNotes(draft.text, text, draft.notesJoined);
 		document.getElementById(id)?.focus();
 	}
 
