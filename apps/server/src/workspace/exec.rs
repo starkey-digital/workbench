@@ -26,11 +26,13 @@ pub(super) struct PaneCtx {
     worktree_path: Option<String>,
     label: Option<String>,
     pub(super) terminal_id: Option<String>,
+    /// See `Pane::sandboxed`.
+    sandboxed: bool,
 }
 
 impl PaneCtx {
     pub(super) fn of(model: &Model, pane_id: &str) -> Self {
-        let Some((w, t, _)) = model.pane_at(pane_id) else {
+        let Some((w, t, p)) = model.pane_at(pane_id) else {
             return Self::default();
         };
         let ws = &model.workspaces[w];
@@ -39,6 +41,7 @@ impl PaneCtx {
             worktree_path: ws.worktree_path.clone(),
             label: Some(ws.tabs[t].label.clone()),
             terminal_id: None,
+            sandboxed: ws.tabs[t].panes[p].sandboxed,
         }
     }
 }
@@ -191,7 +194,12 @@ fn run(service: &WorkspaceService, effect: Effect, pane: PaneCtx) {
             // Waits for codex to open its thread; a stop queued meanwhile waits too.
             let starting = session_id.as_deref().map(|id| agents.start_lock(id));
             let _starting = starting.as_deref().map(super::lock);
-            if let Err(e) = start_codex_chat(service, &pane_id, &pane, session_id, prompt) {
+            let started = if pane.sandboxed {
+                Err(anyhow::anyhow!(crate::terminal::SANDBOX_REQUIRED))
+            } else {
+                start_codex_chat(service, &pane_id, &pane, session_id, prompt)
+            };
+            if let Err(e) = started {
                 service.update(&pane_id, |rt| failed(rt, &e));
             }
         }
@@ -249,6 +257,7 @@ fn terminal_body(
         claude_account_id: account_id,
         native: renderer == Renderer::Native,
         plugin_checked: None,
+        require_sandbox: pane.sandboxed,
     }
 }
 
@@ -348,6 +357,7 @@ fn start_codex_chat(
             thread_id: session_id.filter(|id| workbench_core::codex_launch::thread_exists(id)),
             mode: None,
             options,
+            prompted: prompt.is_some(),
         },
     })?;
     service.fold_in(Command::SessionAttached {

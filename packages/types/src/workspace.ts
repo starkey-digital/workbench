@@ -20,6 +20,10 @@ export interface WorkspacePane {
 	prompt?: string;
 	command?: string;
 	codexMode?: CodexPaneMode;
+	/** A worker's coordinator: the pane whose agent started it (`workers.rs`). */
+	owner?: string;
+	/** Spawns only under the sandbox runtime: a sandboxed coordinator's worker. */
+	sandboxed?: boolean;
 	terminalId: string | null;
 	status: PaneStatus;
 	title: string | null;

@@ -566,7 +566,13 @@ pub struct CreateTerminalBody {
     /// stopped the running `claude`); it counts only if this launch resolves to
     /// the same config dir and folder.
     pub plugin_checked: Option<PluginChecked>,
+    /// Start only a Claude session under the sandbox runtime, or nothing (a
+    /// sandboxed coordinator's worker, `workers.rs`).
+    pub require_sandbox: bool,
 }
+
+/// Why a terminal that must run sandboxed didn't start.
+pub const SANDBOX_REQUIRED: &str = "This worker runs only in Workbench's sandbox, which is turned off now (or can't wrap it): its coordinator runs in the sandbox.";
 
 /// Where a plugin check ran: a Claude config dir (`None`: the default) and a folder.
 #[derive(Debug, Clone, PartialEq)]
@@ -671,6 +677,13 @@ fn create(
             Some(std::path::Path::new(&cwd)),
         )?,
     };
+    // Decided from the settings this launch is built from, so no change in
+    // between can let it start unwrapped.
+    if body.require_sandbox
+        && !(body.claude_session.is_some() && workbench_core::claude_launch::sandboxed(settings))
+    {
+        anyhow::bail!(SANDBOX_REQUIRED);
+    }
     let command = under_account(
         command,
         body.claude_session.is_some() || body.claude_account_id.is_some(),
@@ -706,6 +719,15 @@ fn create(
                 .and_then(|s| s.permission_mode.clone()),
             terminal_id: None,
             session_ids: body.claude_session.iter().map(|s| s.id.clone()).collect(),
+            sandboxed: body.claude_session.is_some()
+                && workbench_core::claude_launch::sandboxed(settings),
+            require_sandbox: body.require_sandbox,
+            // What its command carries: a resume or a dropped prompt has none.
+            prompted: body
+                .claude_session
+                .as_ref()
+                .is_some_and(workbench_core::claude_launch::starts_turn),
+            tools_key: None,
         })?
         .unzip();
     let mut mod_env = mod_env.unwrap_or_default();

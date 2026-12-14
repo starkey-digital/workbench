@@ -50,6 +50,8 @@ pub fn apply(model: &mut Model, cmd: Command) -> Result<Vec<Effect>> {
             label,
             command,
             codex_mode,
+            owner,
+            sandboxed,
         } => lifecycle::new_session(
             model,
             target,
@@ -61,6 +63,8 @@ pub fn apply(model: &mut Model, cmd: Command) -> Result<Vec<Effect>> {
                 label,
                 command,
                 codex_mode,
+                owner,
+                sandboxed,
             },
         ),
         Command::ClosePane { pane_id } => lifecycle::close_pane(model, &pane_id),

@@ -44,6 +44,8 @@ pub(super) struct Effects {
     pub ready: Option<Result<String, String>>,
     /// A cache keep-alive's turn began: its end is nobody's "turn complete".
     pub keepalive: bool,
+    /// The CLI refused to start a turn for the last prompt (Codex `turn/start`).
+    pub prompt_rejected: bool,
 }
 
 /// A process to spawn, the driver for it, and its opening lines.
@@ -73,6 +75,10 @@ impl Driver {
             Self::Codex(c) => c.tick(),
             Self::Claude(_) => Effects::default(),
         }
+    }
+    /// A Codex `turn/start` is in flight: a turn is coming the transcript doesn't show yet.
+    pub fn starting_turn(&self) -> bool {
+        matches!(self, Self::Codex(c) if c.starting_turn())
     }
     pub fn artifacts(&self, id: &str) -> Option<&[Value]> {
         match self {

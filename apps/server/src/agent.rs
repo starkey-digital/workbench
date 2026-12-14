@@ -29,7 +29,7 @@ pub use attachment::{PromptFile, PromptImage, MAX_FILES, MAX_IMAGES};
 pub use cache::CachePolicy;
 pub use frames::Frame;
 pub use modlink::{ModGrant, ModLink, OtherWorker};
-pub use session::{short_id, AgentSession};
+pub use session::{short_id, AgentSession, LastPrompt};
 
 const DEFAULT_MAX_AGENTS: usize = 16;
 /// How long a start waits for codex to open (or resume) its thread.
@@ -87,6 +87,9 @@ pub enum Launch {
         /// A `CodexMode`; `None` leaves `~/.codex/config.toml` in charge.
         mode: Option<String>,
         options: workbench_core::codex_controls::LaunchOptions,
+        /// A first prompt is sent as a chat prompt right after it starts
+        /// (`AgentSession::launch_prompted`); never on a relaunch.
+        prompted: bool,
     },
 }
 
@@ -327,6 +330,7 @@ impl AgentManager {
             thread_id,
             mode,
             options,
+            ..
         } = &req.launch
         else {
             bail!("Claude chats start in a terminal");
@@ -524,6 +528,49 @@ impl AgentManager {
         if let Some(grant) = lock(&self.mod_grants).get_mut(token) {
             grant.terminal_id = Some(terminal_id.to_string());
         }
+    }
+
+    /// The pane a live terminal's token was issued to (the coordinator the
+    /// worker tools act for) and whether its `claude` is sandboxed. `None` for
+    /// an unknown token, a dead terminal or a terminal opened outside a pane.
+    pub fn grant_pane(&self, token: &str, key: &str) -> Option<(String, bool)> {
+        let grant = lock(&self.mod_grants).get(token).cloned()?;
+        let held = grant
+            .tools_key
+            .as_deref()
+            .is_some_and(|k| workbench_core::token::constant_time_eq(k.as_bytes(), key.as_bytes()));
+        if !held
+            || grant
+                .terminal_id
+                .as_deref()
+                .is_some_and(|t| !self.terminal_alive(t))
+        {
+            return None;
+        }
+        Some((grant.pane_id?, grant.sandboxed))
+    }
+
+    /// The worker tools' key for the terminal with this token: given once,
+    /// to its plugin as the session starts, and kept in that process. Every
+    /// process in the terminal has the token (its env), so only a call with
+    /// the key is one the plugin made after Claude's permission check.
+    pub fn claim_tools_key(&self, token: &str) -> Option<String> {
+        let mut grants = lock(&self.mod_grants);
+        let grant = grants.get_mut(token)?;
+        if grant.pane_id.is_none() || grant.tools_key.is_some() {
+            return None;
+        }
+        let key = workbench_core::token::generate().ok()?;
+        grant.tools_key = Some(key.clone());
+        Some(key)
+    }
+
+    /// How a Claude chat's own terminal launched: `(sandboxed, prompted)`.
+    /// `None` for a Codex chat, or one whose terminal is gone.
+    pub fn launch_of(&self, session: &AgentSession) -> Option<(bool, bool)> {
+        let grants = lock(&self.mod_grants);
+        let grant = grants.get(session.mod_token()?)?;
+        Some((grant.sandboxed, grant.prompted))
     }
 
     /// Withdraw a terminal's token: its plugin can no longer attach or post.
@@ -849,6 +896,9 @@ impl AgentManager {
         // Outside the lock: its end waits on its driver lock. The start lock
         // keeps a re-attach from slipping in meanwhile.
         session.replace();
+        let require_sandbox = lock(&self.mod_grants)
+            .get(&link.token)
+            .is_some_and(|g| g.require_sandbox);
         self.revoke_grant(&link.token);
         // One `claude` per session file: the old one goes before the new one starts.
         if let Some(old) = &link.terminal_id {
@@ -857,27 +907,29 @@ impl AgentManager {
         // `--resume` or not is the terminal create's call, from the account's dir.
         // `verified`: this account is the one checked above (the terminal
         // create still checks again if it resolves elsewhere).
-        let open = |account_id: Option<String>, verified: bool| crate::terminal::CreateTerminalBody {
-            project_path: req.project_path.clone(),
-            worktree_path: req.worktree_path.clone(),
-            name: None,
-            command: None,
-            claude_session: Some(crate::terminal::ClaudeSessionLaunch {
-                id: session_id.clone(),
-                resume: false,
-                resume_at: resume_at.clone(),
-                permission_mode: permission_mode.clone(),
-                prompt: None,
-            }),
-            cols: 120,
-            rows: 40,
-            pane_id: req.pane_id.clone(),
-            shell: None,
-            claude_account_id: account_id,
-            codex_session: None,
-            native: false,
-            plugin_checked: verified.then(|| checked.clone()),
-        };
+        let open =
+            |account_id: Option<String>, verified: bool| crate::terminal::CreateTerminalBody {
+                project_path: req.project_path.clone(),
+                worktree_path: req.worktree_path.clone(),
+                name: None,
+                command: None,
+                claude_session: Some(crate::terminal::ClaudeSessionLaunch {
+                    id: session_id.clone(),
+                    resume: false,
+                    resume_at: resume_at.clone(),
+                    permission_mode: permission_mode.clone(),
+                    prompt: None,
+                }),
+                cols: 120,
+                rows: 40,
+                pane_id: req.pane_id.clone(),
+                shell: None,
+                claude_account_id: account_id,
+                codex_session: None,
+                native: false,
+                plugin_checked: verified.then(|| checked.clone()),
+                require_sandbox,
+            };
         let Some((to_id, to_dir)) = to else {
             self.open_terminal(terminals, open(req.claude_account_id.clone(), true), |_| {})?;
             return Ok(());
@@ -908,7 +960,11 @@ impl AgentManager {
             tracing::warn!("moving {session_id} back after a failed account switch: {back}");
         }
         // The old account wasn't the one checked: the terminal create checks it.
-        self.open_terminal(terminals, open(req.claude_account_id.clone(), false), |_| {})?;
+        self.open_terminal(
+            terminals,
+            open(req.claude_account_id.clone(), false),
+            |_| {},
+        )?;
         Err(e.context("Couldn't switch the account; the chat carries on where it was"))
     }
 
@@ -959,8 +1015,13 @@ impl AgentManager {
         }
         // Collected first: a fold holds the link's lock while it re-keys under
         // the registry's.
-        let held: Vec<_> = lock(&self.inner).values().filter(|s| owned(s)).cloned().collect();
-        held.into_iter().find(|s| s.mod_link().is_some_and(|l| l.is_worker(epoch)))
+        let held: Vec<_> = lock(&self.inner)
+            .values()
+            .filter(|s| owned(s))
+            .cloned()
+            .collect();
+        held.into_iter()
+            .find(|s| s.mod_link().is_some_and(|l| l.is_worker(epoch)))
     }
 
     /// Fold lines a terminal's plugin posted into its session; numbered from
@@ -1349,6 +1410,10 @@ mod tests {
             permission_mode: None,
             terminal_id: None,
             session_ids: Vec::new(),
+            sandboxed: false,
+            require_sandbox: false,
+            prompted: false,
+            tools_key: None,
         };
         let agents = AgentManager::default();
         assert!(
@@ -1390,6 +1455,10 @@ mod tests {
                 permission_mode: None,
                 terminal_id: None,
                 session_ids: Vec::new(),
+                sandboxed: false,
+                require_sandbox: false,
+                prompted: false,
+                tools_key: None,
             })
             .unwrap();
         let sid = "5e5e5e5e-0000-4000-8000-0000000000ad";

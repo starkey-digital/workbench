@@ -2,7 +2,6 @@
 //! embedded inside the desktop app ("server mode").
 
 mod accept;
-mod keep_awake;
 pub mod agent;
 pub mod agent_routes;
 pub mod attention;
@@ -10,6 +9,7 @@ pub mod attention_feed;
 pub mod auth;
 pub mod changes;
 pub mod cli;
+mod keep_awake;
 pub use workbench_core::cwd;
 pub mod error;
 pub mod hook_bridge;
@@ -21,6 +21,7 @@ pub mod terminal;
 pub mod transfer_routes;
 pub mod usage;
 pub mod watchdog;
+pub mod workers;
 pub mod workspace;
 
 use anyhow::Context;
