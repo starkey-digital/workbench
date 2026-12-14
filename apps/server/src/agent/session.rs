@@ -737,11 +737,16 @@ impl AgentSession {
         *lock(&self.last_prompt) != LastPrompt::None
     }
 
-    /// A turn is running, or a Codex `turn/start` is in flight (one the
-    /// transcript doesn't show yet): both read under one lock.
+    /// A turn is running, a Codex `turn/start` is in flight (one the
+    /// transcript doesn't show yet), or a Claude subagent will wake it for
+    /// another: all read under one lock.
     pub fn in_turn(&self) -> bool {
         let d = lock(&self.driver);
-        d.view().meta().busy || d.starting_turn()
+        let meta = d.view().meta();
+        let wakes = self.kind == AgentKind::Claude
+            && !self.has_exited()
+            && meta.tasks.iter().any(TaskInfo::wakes_parent);
+        meta.busy || wakes || d.starting_turn()
     }
 
     /// See `launch_prompted`.

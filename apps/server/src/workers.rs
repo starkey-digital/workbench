@@ -528,7 +528,7 @@ fn status(w: Located, live: Option<&Live>) -> Worker {
             let (status, settled) = phase(Phase {
                 exited: s.exited,
                 waiting: waiting_on.is_some(),
-                working: s.awaiting_wake || session.in_turn(),
+                working: session.in_turn(),
                 answered: session.answered(),
             });
             (status, settled, s.title.clone(), waiting_on)
