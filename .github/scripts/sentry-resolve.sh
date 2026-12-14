@@ -44,12 +44,13 @@ for line in sys.stdin:
         print(line.strip())
 PY
 
-# Every release Sentry knows for the project (workbench@ and workbench-mobile@), all pages.
+# Every release Sentry knows for the project (workbench@ and workbench-mobile@), all pages;
+# an empty `status` includes archived ones, so archiving a newer build can't hide it.
 all_releases() {
   local cursor="" headers page next
   headers=$(mktemp)
   while :; do
-    page=$(curl -fsS -D "$headers" -H "$auth" "$api/organizations/starkey-digital/releases/?project=20&per_page=100&cursor=$cursor") || return 1
+    page=$(curl -fsS -D "$headers" -H "$auth" "$api/organizations/starkey-digital/releases/?project=20&status=&per_page=100&cursor=$cursor") || return 1
     jq -r '.[].version' <<<"$page"
     next=$(grep -i '^link:' "$headers" | grep -oE 'rel="next"; results="true"; cursor="[^"]*"' | sed -E 's/.*cursor="([^"]*)"/\1/')
     [ -n "$next" ] || return 0
