@@ -1353,6 +1353,14 @@ impl AgentSession {
         self.note_busy(was_busy, d.view(), || "claude restarted".into());
         // The old process's turn ended without finishing: no "turn complete".
         *lock(&self.busy_since) = None;
+        // A launch prompt was on the old process's command line, which a resume
+        // doesn't repeat: nothing will answer it now. One sent through the link
+        // stays pending, as the link may still hand it to the new process.
+        let mut last = lock(&self.last_prompt);
+        if *last == LastPrompt::None {
+            *last = LastPrompt::Failed;
+        }
+        drop(last);
         self.keepalive_turn.store(false, Ordering::SeqCst);
         self.touch(d.view());
         self.broadcast_snapshot(d.view());
