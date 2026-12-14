@@ -681,7 +681,7 @@ fn create(
         _ => None,
     };
     let unclaimed = workbench_core::launch_settings::Unclaimed::new(
-        tools.as_ref().map(|(_, (file, _))| file.clone()),
+        tools.as_ref().map(|(_, file)| file.clone()),
     );
     let command = match body.codex_session.take() {
         Some(codex) => Some(workbench_core::codex_launch::terminal_command(

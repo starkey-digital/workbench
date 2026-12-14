@@ -472,12 +472,10 @@ export const register: Register = (on) => {
 	on('session.start', async ($, e, next) => {
 		// Out of the environment before the session starts its hooks.
 		const launchKey = await $.env.get('WORKBENCH_TOOLS_KEY').catch(() => undefined);
-		const hidden =
-			!!launchKey &&
-			(await $.env.set('WORKBENCH_TOOLS_KEY', undefined).then(
-				(r) => !r?.deny,
-				() => false
-			));
+		const hidden = await $.env.set('WORKBENCH_TOOLS_KEY', undefined).then(
+			(r) => !r?.deny,
+			() => false
+		);
 		const result = await next(e);
 		// Not awaited: the chat's hello below mustn't wait on the bridge.
 		void forward($, { hook_event_name: 'SessionStart' });
@@ -505,6 +503,7 @@ export const register: Register = (on) => {
 		// `claude` waits on this hook (a server that is down offers none).
 		workerLink = { url, token };
 		if (!workerKey) {
+			let gaveUp = false;
 			const claim = claimWorkerTools({
 				fetch,
 				link: workerLink,
@@ -512,12 +511,16 @@ export const register: Register = (on) => {
 				hidden,
 				kept: async () => (await $.state.get(WORKER_TOOLS)).value,
 				keep: async (claimed) => {
-					await $.state.set(WORKER_TOOLS, claimed);
+					if (!gaveUp) await $.state.set(WORKER_TOOLS, claimed);
 				}
 			});
 			const workers = await server.within(WORKER_TOOLS_MS, claim, after);
-			// Too slow: given up, so it isn't left for another process to claim.
-			if (!workers && launchKey) void giveUpWorkerTools(fetch, workerLink, launchKey);
+			// Too slow: given up, so it isn't left for another process to claim,
+			// nor kept should the claim still land.
+			if (!workers && launchKey) {
+				gaveUp = true;
+				void giveUpWorkerTools(fetch, workerLink, launchKey);
+			}
 			workerKey = workers?.key ?? '';
 			for (const spec of workers?.tools ?? []) {
 				const registered = await $.tool.register(spec).catch(() => undefined);

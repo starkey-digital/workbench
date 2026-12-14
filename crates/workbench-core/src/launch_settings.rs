@@ -68,13 +68,14 @@ pub fn spend(path: &Path, dev: bool) {
     }
 }
 
-/// A launch's file until a grant holds it: a launch that fails first deletes
-/// it, so no key is left on disk with nothing to spend it.
-pub struct Unclaimed(Option<PathBuf>);
+/// A launch's file until a grant holds it: a launch that fails first spends
+/// it, so no key is left on disk with nothing to spend it (and a `claude` that
+/// still starts finds its file).
+pub struct Unclaimed(Option<(PathBuf, bool)>);
 
 impl Unclaimed {
-    pub fn new(path: Option<PathBuf>) -> Self {
-        Self(path)
+    pub fn new(file: Option<(PathBuf, bool)>) -> Self {
+        Self(file)
     }
 
     /// A grant holds the file now, and spends it.
@@ -85,8 +86,8 @@ impl Unclaimed {
 
 impl Drop for Unclaimed {
     fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = fs::remove_file(path);
+        if let Some((path, dev)) = self.0.take() {
+            spend(&path, dev);
         }
     }
 }
@@ -161,9 +162,17 @@ mod tests {
             "the plugin stays off"
         );
 
-        Unclaimed::new(Some(path.clone())).granted();
-        assert!(path.exists(), "a granted file stays");
-        drop(Unclaimed::new(Some(path.clone())));
-        assert!(!path.exists(), "a launch that failed first leaves none");
+        let granted = write(false, "k3y").unwrap();
+        Unclaimed::new(Some((granted.clone(), false))).granted();
+        assert_eq!(
+            read(&granted)["env"][TOOLS_KEY_ENV],
+            "k3y",
+            "its grant spends it"
+        );
+        drop(Unclaimed::new(Some((granted.clone(), false))));
+        assert!(
+            read(&granted).get("env").is_none(),
+            "a launch that failed first"
+        );
     }
 }
