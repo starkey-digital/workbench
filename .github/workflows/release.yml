@@ -471,10 +471,21 @@ jobs:
           gh label create released --repo "$repo" --color 0e8a16 --description 'Shipped in a published release' --force
           prs=$(git log ${PREV:+"$PREV.."}"$GITHUB_REF_NAME" --format=%s | grep -oE '\(#[0-9]+\)$' | tr -d '(#)' | sort -un || true)
           [ -n "$prs" ] || { echo "No PRs since ${PREV:-the first commit}"; exit 0; }
-          issues=$(for pr in $prs; do gh pr view "$pr" --repo "$repo" --json closingIssuesReferences -q '.closingIssuesReferences[].number'; done)
           failed=0
+          # Issues each PR closed, from its links and from closing keywords in the squashed
+          # commits (GitHub closes those without linking the PR); this repo's only.
+          issues=$(git log ${PREV:+"$PREV.."}"$GITHUB_REF_NAME" --format=%B \
+            | grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]+' | grep -oE '[0-9]+$' || true)
+          for pr in $prs; do
+            linked=$(gh pr view "$pr" --repo "$repo" --json closingIssuesReferences \
+              -q ".closingIssuesReferences[] | select(.url | startswith(\"https://github.com/${repo}/issues/\")) | .number") \
+              || { echo "::error::could not read the issues #${pr} closed"; failed=1; continue; }
+            issues="$issues $linked"
+          done
           for n in $(printf '%s\n' $prs $issues | sort -un); do
-            if gh api "repos/${repo}/issues/${n}" --jq '.labels[].name' | grep -qx released; then continue; fi
+            labels=$(gh api "repos/${repo}/issues/${n}" --jq '.labels[].name') \
+              || { echo "::error::could not read #${n}"; failed=1; continue; }
+            if grep -qx released <<<"$labels"; then continue; fi
             gh api "repos/${repo}/issues/${n}/comments" -f body="Released in [${GITHUB_REF_NAME}](${url})." >/dev/null \
               && gh api "repos/${repo}/issues/${n}/labels" -f 'labels[]=released' >/dev/null \
               && echo "Marked #${n} released" \
@@ -483,11 +494,11 @@ jobs:
           exit $failed
 
       # A PR that fixes a Sentry issue starts a line of its body with `Fixes WORKBENCH-X`,
-      # which Kodiak's squash puts in the commit. The merge marked it resolved in the next
-      # release (sentry-fixed.yml); once the release is out, resolve every issue named since
-      # the previous tag *in this release*, so events from older builds still in use don't
-      # reopen it; one from this release or later is a regression. The release is already
-      # published, so a failure here only fails this step.
+      # which Kodiak's squash puts in the commit. The merge already resolved it in the next
+      # release (sentry-fixed.yml). One an event reopened since then is resolved here *in
+      # this release*, so only an event from this release or later is a regression; the rest
+      # are left as they are. The release is already published, so a failure here only
+      # fails this step.
       - name: Resolve fixed Sentry issues
         if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         env:
