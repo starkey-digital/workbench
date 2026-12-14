@@ -35,7 +35,7 @@ An agent can start other agents and coordinate them (`apps/server/src/workers.rs
   - If that turn ends first, it is `Next`, and the next turn takes it.
   - One the plugin refused before any turn (`promptFailed`, a `wbmod-failed-` line) is `Failed`, which counts as answered.
   - `answered()` is true once a turn ends after it was taken. A launch prompt isn't tracked, so the first turn's end settles it.
-  - `message_worker` sends one prompt at a time: the worker's last one, or its launch prompt, must be answered first, so each wait is on a turn of its own. A Claude worker launched without a prompt (`ModGrant.prompted`, e.g. a restart after its first spawn failed) takes one straight away.
+  - `message_worker` sends one prompt at a time, checking and sending under one gate (`AgentSession::prompt_if`): the worker's last one, or its launch prompt, must be answered first, so each wait is on a turn of its own. A Claude worker launched without a prompt (`ModGrant.prompted`, e.g. a restart after its first spawn failed) takes one straight away. A Codex worker sends its launch prompt as a chat prompt, so one with none (a resumed thread after a restart) takes one once its history is in.
 - **Reading.** `read_worker` renders the newest items as lines: prompts, replies (4,000 characters each) and tool calls (300).
 
 ## Chat view

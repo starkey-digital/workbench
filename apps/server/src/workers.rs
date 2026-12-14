@@ -420,14 +420,23 @@ impl Tools {
             bail!("this worker runs outside the sandbox this chat runs in, so it can't be sent prompts from here");
         }
         // One prompt at a time, so each wait is on a turn of its own: its
-        // last one (or its launch prompt) answered first. A Codex worker always
-        // has a launch prompt.
-        let prompted = launch.is_none_or(|(_, prompted)| prompted);
-        let ready = session.answered() || (!prompted && !session.sent_prompt());
-        if !ready {
+        // last one, or its launch prompt, answered first.
+        let sent = session.prompt_if(text, |s| {
+            if s.sent_prompt() {
+                return s.answered();
+            }
+            match launch {
+                // A Claude launch prompt (on its command line) is no chat prompt.
+                Some((_, true)) => s.answered(),
+                Some((_, false)) => true,
+                // Codex sends its launch prompt as a chat prompt; a resumed
+                // thread (a restart) has its history and none.
+                None => s.has_prompts(),
+            }
+        })?;
+        if !sent {
             bail!("the worker is still on its last prompt: wait_for_workers, then send this");
         }
-        session.prompt(text, &[], &[], false)?;
         Ok("Sent.".into())
     }
 

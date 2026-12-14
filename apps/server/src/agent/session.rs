@@ -138,6 +138,8 @@ pub struct AgentSession {
     last_prompt: Mutex<LastPrompt>,
     /// Turns ended (keep-alives aside), counted with `turn_ended_at`.
     turns_ended: AtomicU64,
+    /// Held across `prompt_if`'s check and send.
+    worker_gate: Mutex<()>,
     frames: Frames,
     /// Held by whatever changes the driver (lines, client messages) across
     /// work done outside the driver lock, so readers (the session list, an
@@ -397,6 +399,7 @@ impl AgentSession {
             turn_ended_at: Mutex::new(None),
             last_prompt: Mutex::new(LastPrompt::None),
             turns_ended: AtomicU64::new(0),
+            worker_gate: Mutex::new(()),
             keepalive_turn: AtomicBool::new(false),
             frames: Frames::new(),
             writer: Mutex::new(()),
@@ -703,9 +706,29 @@ impl AgentSession {
         }
     }
 
+    /// Send `text` only if `ready` still holds, both under one gate, so two
+    /// callers can't both find it ready (`workers.rs`). `false`: not sent.
+    pub fn prompt_if(&self, text: &str, ready: impl FnOnce(&Self) -> bool) -> Result<bool> {
+        let _gate = lock(&self.worker_gate);
+        if !ready(self) {
+            return Ok(false);
+        }
+        self.prompt(text, &[], &[], false)?;
+        Ok(true)
+    }
+
     /// A chat prompt was sent to it since it attached.
     pub fn sent_prompt(&self) -> bool {
         *lock(&self.last_prompt) != LastPrompt::None
+    }
+
+    /// Its transcript holds a prompt (sent now, or in a resumed history).
+    pub fn has_prompts(&self) -> bool {
+        let d = lock(&self.driver);
+        d.view()
+            .items()
+            .iter()
+            .any(|i| matches!(i, TranscriptItem::User { .. }))
     }
 
     /// The token of the terminal a Claude chat runs in (its grant's key).
