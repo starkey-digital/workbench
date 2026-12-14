@@ -22,12 +22,13 @@ for id in $ids; do
   if [ "$(jq -r .group.status <<<"$issue")" = resolved ]; then echo "$id is already resolved"; continue; fi
   group=$(jq -r .groupId <<<"$issue")
   if [ -n "$release" ]; then
-    seen=$(curl -fsS -H "Authorization: Bearer $SENTRY_AUTH_TOKEN" "$api/organizations/starkey-digital/issues/$group/tags/release/values/?sort=-last_seen&per_page=100" \
-      | jq -r '.[].value | select(startswith("workbench@")) | ltrimstr("workbench@")') \
-      || { echo "::error::could not read the releases $id was seen in"; failed=1; continue; }
-    newest=$(printf '%s\n' "${release#workbench@}" $seen | sort -V | tail -n1)
-    if [ "$newest" != "${release#workbench@}" ] || grep -qxF "${release#workbench@}" <<<"$seen"; then
-      echo "::warning::$id was seen in $newest, so it regressed in or after $release; leaving it open"; continue
+    # Semver-aware across both apps' releases (workbench@, workbench-mobile@).
+    seen=$(curl -fsS -G -H "Authorization: Bearer $SENTRY_AUTH_TOKEN" "$api/organizations/starkey-digital/events/" \
+      --data-urlencode "query=issue:$id release.version:>=${release#*@}" \
+      -d dataset=errors -d field=release -d statsPeriod=90d -d per_page=1 | jq -er '.data[0].release // ""') \
+      || { echo "::error::could not check $id for events from ${release#*@} or later"; failed=1; continue; }
+    if [ -n "$seen" ]; then
+      echo "::warning::$id was seen in $seen, so it regressed in or after $release; leaving it open"; continue
     fi
   fi
   curl -fsS -o /dev/null -X PUT -H "Authorization: Bearer $SENTRY_AUTH_TOKEN" \
