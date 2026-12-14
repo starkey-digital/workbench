@@ -146,8 +146,8 @@ pub struct AgentSession {
     turns_ended: AtomicU64,
     /// Held across `prompt_if`'s check and send.
     worker_gate: Mutex<()>,
-    /// A subagent that wakes it is running.
-    waking: AtomicBool,
+    /// The subagents running that will wake it, as of the last `touch`.
+    waking: Mutex<Vec<String>>,
     /// Unix ms such a subagent finished while it was idle: the turn that
     /// handles its result is due (`in_turn`). Cleared when a turn starts.
     wake_due: Mutex<Option<u64>>,
@@ -417,7 +417,7 @@ impl AgentSession {
             last_prompt: Mutex::new(LastPrompt::None),
             turns_ended: AtomicU64::new(0),
             worker_gate: Mutex::new(()),
-            waking: AtomicBool::new(false),
+            waking: Mutex::new(Vec::new()),
             wake_due: Mutex::new(None),
             launch_prompted: matches!(req.launch, super::Launch::Codex { prompted: true, .. }),
             keepalive_turn: AtomicBool::new(false),
@@ -1393,7 +1393,7 @@ impl AgentSession {
         self.keepalive_turn.store(false, Ordering::SeqCst);
         self.touch(d.view());
         // The old process's subagents died with it: none will wake this one.
-        self.waking.store(false, Ordering::SeqCst);
+        lock(&self.waking).clear();
         *lock(&self.wake_due) = None;
         self.broadcast_snapshot(d.view());
     }
@@ -1461,19 +1461,22 @@ impl AgentSession {
         drop(since);
         // Only Claude starts a turn for a finished subagent, and only for one
         // that completed or failed (a stopped one wakes nothing).
-        let claude = self.kind == AgentKind::Claude;
         let tasks = &t.meta().tasks;
-        let wakes = claude && tasks.iter().any(TaskInfo::wakes_parent);
-        let was_waking = self.waking.swap(wakes, Ordering::SeqCst);
+        let waking: Vec<String> = tasks
+            .iter()
+            .filter(|task| self.kind == AgentKind::Claude && task.wakes_parent())
+            .map(|task| task.id.clone())
+            .collect();
+        let was_waking = std::mem::replace(&mut *lock(&self.waking), waking.clone());
+        // One of those that woke it just finished.
         let finished = tasks.iter().any(|task| {
-            task.background
-                && task.kind == "agent"
-                && matches!(task.status.as_str(), "completed" | "failed")
+            was_waking.contains(&task.id) && matches!(task.status.as_str(), "completed" | "failed")
         });
         let mut due = lock(&self.wake_due);
-        if busy || wakes {
+        // Only a turn starting answers it; others still running keep their own.
+        if busy {
             *due = None;
-        } else if was_waking && finished {
+        } else if finished {
             *due = Some(now);
         }
         drop(due);
