@@ -138,7 +138,7 @@ ${body}`;
 				label: 'line 1',
 				quote: '+```js',
 				anchor: { side: 'new', number: 1, text: '```js', before: null, after: null },
-				span: ['```js'],
+				span: [' ```js'],
 				body: 'b',
 				sent: false
 			}
@@ -166,6 +166,13 @@ ${body}`;
 		expect(comments.place(parseDiff(SHIFTED)).elsewhere).toEqual([]);
 		const edited = DIFF.replace('-const b = 2;', '-const b = 9;');
 		expect(comments.place(parseDiff(edited)).elsewhere).toHaveLength(1);
+		// The first, kept, line of a range now removed: same text, other side;
+		// its last line and that line's neighbours unchanged.
+		const kept = new DiffComments();
+		note(kept, 'from a through b', 1, 3);
+		const removed = DIFF.replace(' const a = 1;', '-const a = 1;');
+		expect(kept.place(parseDiff(DIFF)).elsewhere).toEqual([]);
+		expect(kept.place(parseDiff(removed)).elsewhere).toHaveLength(1);
 	});
 
 	it('resolves a note away', () => {

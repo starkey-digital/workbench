@@ -20,7 +20,7 @@ export interface DiffComment {
 	quote: string;
 	/** Its last line, to find it again in a newer diff. */
 	anchor: Anchor;
-	/** The text of every line it covers, all of which must still be there for it to sit inline. */
+	/** Every line it covers, as `spanLine`: all must still be there, on the same side, for it to sit inline. */
 	span: string[];
 	body: string;
 	/** Already added to the composer; resolving it removes it. */
@@ -89,12 +89,21 @@ function anchorAt(lines: DiffLine[], i: number): Anchor | null {
 	};
 }
 
+/**
+ * A line's side and text: `-` for a removed line, ` ` for a kept or added
+ * one (a kept line can show as added in a wider diff, but a removed one is gone).
+ */
+function spanLine(line: CodeLine): string {
+	return (line.kind === 'del' ? '-' : ' ') + line.text;
+}
+
 /** The code lines ending at `end` are `span`'s lines, so a range note's whole quote still holds. */
 function spans(lines: DiffLine[], end: number, span: string[]): boolean {
 	let k = end;
 	for (let j = span.length - 1; j >= 0; j--) {
 		while (k >= 0 && !commentable(lines[k]!)) k--;
-		if (k < 0 || lines[k]!.text !== span[j]) return false;
+		const line = lines[k];
+		if (!line || !commentable(line) || spanLine(line) !== span[j]) return false;
 		k--;
 	}
 	return true;
@@ -175,7 +184,7 @@ export class DiffComments {
 			label: rangeLabel(lines),
 			quote: lines.map((l) => MARK[l.kind] + l.text).join('\n'),
 			anchor,
-			span: lines.map((l) => l.text),
+			span: lines.map(spanLine),
 			body: text,
 			sent: false
 		});
