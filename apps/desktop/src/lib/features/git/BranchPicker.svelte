@@ -2,10 +2,9 @@
 	import GitForkIcon from '@lucide/svelte/icons/git-fork';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import SearchIcon from '@lucide/svelte/icons/search';
-	import { invoke } from '@tauri-apps/api/core';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { getGitStore, getWorktreeManager } from '$stores/context';
+	import { getGitStore, getWorkbenchServer, getWorktreeManager } from '$stores/context';
 	import type { BranchInfo } from '$types/workbench';
 	import { branchOptions, type BranchOption } from './git-view';
 
@@ -18,6 +17,8 @@
 
 	const gitStore = getGitStore();
 	const worktreeManager = getWorktreeManager();
+	/** The worktree dialog creates on this machine only. */
+	const remote = getWorkbenchServer().remote;
 
 	type Entry = { kind: 'branch'; option: BranchOption } | { kind: 'create'; name: string };
 
@@ -42,7 +43,7 @@
 
 	onMount(async () => {
 		try {
-			branches = await invoke<BranchInfo[]>('list_branches', { path });
+			branches = await gitStore.inFolder<BranchInfo[]>('list_branches', path);
 		} catch (e) {
 			toast.error(`Failed to list branches: ${e}`);
 		}
@@ -165,14 +166,16 @@
 				</span>
 			</button>
 		{/if}
-		<button
-			type="button"
-			class="flex h-8 items-center gap-2 rounded-[5px] px-2 text-left text-xs text-wb-ink-mute hover:bg-wb-hair hover:text-wb-ink"
-			onclick={newWorktree}
-		>
-			<GitForkIcon class="size-3 shrink-0" />
-			New worktree…
-		</button>
+		{#if !remote}
+			<button
+				type="button"
+				class="flex h-8 items-center gap-2 rounded-[5px] px-2 text-left text-xs text-wb-ink-mute hover:bg-wb-hair hover:text-wb-ink"
+				onclick={newWorktree}
+			>
+				<GitForkIcon class="size-3 shrink-0" />
+				New worktree…
+			</button>
+		{/if}
 	</div>
 
 	<div class="flex gap-3 border-t border-wb-hair px-2.5 py-1.5 text-[11px] text-wb-ink-soft">

@@ -5,9 +5,13 @@
 	import { ScrollArea } from '@workbench/ui/scroll-area';
 	import SidebarSection from '$features/sidebar/SidebarSection.svelte';
 	import { primaryButton } from '$features/sidebar/styles';
-	import { getGitHubStore, getGitStore, getWorktreeManager } from '$stores/context';
+	import {
+		getGitHubStore,
+		getGitStore,
+		getWorkbenchServer,
+		getWorktreeManager
+	} from '$stores/context';
 	import { openUrl } from '$lib/utils/open-url';
-	import { invoke } from '@tauri-apps/api/core';
 	import { onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { watch } from 'runed';
@@ -20,6 +24,8 @@
 	const githubStore = getGitHubStore();
 	const gitStore = getGitStore();
 	const worktreeManager = getWorktreeManager();
+	/** The worktree dialog creates on this machine only. */
+	const remote = getWorkbenchServer().remote;
 
 	let projectPath = $derived(githubStore.sidebarTarget?.projectPath ?? null);
 	let branch = $derived(githubStore.sidebarTarget?.branch ?? null);
@@ -37,7 +43,7 @@
 
 	async function checkoutPr() {
 		if (!projectPath || !pr) return;
-		await invoke('github_checkout_pr', { projectPath, prNumber: pr.number });
+		await githubStore.prAction('github_checkout_pr', projectPath, pr.number);
 		await gitStore.refreshGitState(projectPath);
 		await githubStore.refreshProject(projectPath);
 	}
@@ -45,9 +51,7 @@
 	async function openPrAsWorktree() {
 		if (!projectPath || !pr) return;
 		try {
-			await invoke('github_fetch_pr_branch', {
-				projectPath,
-				prNumber: pr.number,
+			await githubStore.prAction('github_fetch_pr_branch', projectPath, pr.number, {
 				branch: pr.headRefName
 			});
 		} catch (e) {
@@ -102,7 +106,7 @@
 					<PRHeader
 						{pr}
 						onCheckout={pr.state === 'OPEN' ? checkoutPr : undefined}
-						onOpenAsWorktree={pr.state === 'OPEN' ? openPrAsWorktree : undefined}
+						onOpenAsWorktree={pr.state === 'OPEN' && !remote ? openPrAsWorktree : undefined}
 					/>
 					{#if pr.state === 'OPEN'}
 						<!-- Keyed so merge options (e.g. admin bypass) never carry over to another PR -->

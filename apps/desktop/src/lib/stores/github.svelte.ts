@@ -7,13 +7,16 @@ import type {
 	GitHubProjectStatus,
 	GitHubProjectStatusEvent,
 	ProjectRefreshRequestedEvent,
-	GitHubRemote
+	GitHubRemote,
+	ProjectConfig
 } from '$types/workbench';
+import type { ControlPlaneTransport } from '@workbench/transport';
 import { getClaudeSessionStore, getGitStore, getProjectStore, getWorkspaceStore } from './context';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-import { load } from '@tauri-apps/plugin-store';
+import type { ClaudeSessionStore } from './claudeSessions.svelte';
+import type { GitStore } from './git.svelte';
+import type { WorkspaceStore } from './workspaces.svelte';
 import { log } from '$lib/log';
+import { transport } from '$lib/transport';
 import { serial } from '$lib/utils/serial';
 
 type CheckNotification = {
@@ -37,12 +40,44 @@ const EDIT_ONLY_TRIGGERS = new Set([
 const HOOK_REFRESH_THROTTLE_MS = 60_000;
 const TRACKED_RETRY_MS = 15_000;
 const TRACKED_RETRY_MAX_MS = 10 * 60_000;
+/** A remote host's shown project is re-fetched this often, as the desktop's poller does. */
+const REMOTE_POLL_MS = 90_000;
+const REMOTE_PENDING_POLL_MS = 15_000;
+
+export type PrCommand =
+	| 'github_checkout_pr'
+	| 'github_fetch_pr_branch'
+	| 'github_update_pr_branch'
+	| 'github_mark_pr_ready'
+	| 'github_merge_pr';
+
+export interface GitHubStoreDeps {
+	workspaces: Pick<WorkspaceStore, 'activeWorkspace' | 'activeWorkspaceId' | 'resolvedBranch'>;
+	git: Pick<GitStore, 'branchByProject' | 'worktreesByProject'>;
+	sessions: Pick<ClaudeSessionStore, 'activeSessionsByProject'>;
+	projects: { readonly projects: ProjectConfig[] };
+	api?: Pick<ControlPlaneTransport, 'invoke' | 'subscribe'>;
+	/** A remote host: it has no poller or events, so status is fetched and applied here. */
+	remote?: boolean;
+}
+
+/** This machine's stores, from context: call during component init. */
+function contextDeps(): GitHubStoreDeps {
+	return {
+		workspaces: getWorkspaceStore(),
+		git: getGitStore(),
+		sessions: getClaudeSessionStore(),
+		projects: getProjectStore()
+	};
+}
 
 export class GitHubStore {
-	private workspaces = getWorkspaceStore();
-	private git = getGitStore();
-	private sessions = getClaudeSessionStore();
-	private projects = getProjectStore();
+	private readonly workspaces: GitHubStoreDeps['workspaces'];
+	private readonly git: GitHubStoreDeps['git'];
+	private readonly sessions: GitHubStoreDeps['sessions'];
+	private readonly projects: GitHubStoreDeps['projects'];
+	private readonly api: NonNullable<GitHubStoreDeps['api']>;
+	private readonly remote: boolean;
 
 	ghAvailable: boolean | null = $state(null);
 	remoteByProject: Record<string, GitHubRemote | null> = $state({});
@@ -50,7 +85,6 @@ export class GitHubStore {
 	branchRunsByProject: Record<string, Record<string, GitHubBranchRuns>> = $state({});
 
 	// Sidebar state
-	sidebarOpen: boolean = $state(false);
 	private _overrideTarget: { projectPath: string; branch: string } | null = $state(null);
 	private _overrideForWorkspaceId: string | null = $state(null);
 	checksByPr: Record<string, GitHubCheckDetail[]> = $state({});
@@ -65,8 +99,9 @@ export class GitHubStore {
 	});
 
 	/** True while the sidebar shows a branch picked by the user (valid only for current workspace) */
-	readonly sidebarOverridden = $derived(
-		this._overrideTarget !== null &&
+	readonly sidebarOverridden = $derived.by(
+		() =>
+			this._overrideTarget !== null &&
 			this._overrideForWorkspaceId === this.workspaces.activeWorkspaceId
 	);
 
@@ -148,21 +183,27 @@ export class GitHubStore {
 	private lastHookRefreshAt: Record<string, number> = {};
 	private pendingHookRefresh: Record<string, ReturnType<typeof setTimeout>> = {};
 
-	constructor() {
-		listen<ProjectRefreshRequestedEvent>('project:refresh-requested', (event) => {
-			this.handleRefreshRequest(event.payload);
+	constructor(deps: GitHubStoreDeps = contextDeps()) {
+		this.workspaces = deps.workspaces;
+		this.git = deps.git;
+		this.sessions = deps.sessions;
+		this.projects = deps.projects;
+		this.api = deps.api ?? transport();
+		this.remote = deps.remote ?? false;
+		void this.api.subscribe('project:refresh-requested', (event: ProjectRefreshRequestedEvent) => {
+			this.handleRefreshRequest(event);
 		});
-		listen<GitHubProjectStatusEvent>('github:project-status', (event) => {
-			this.applyProjectStatus(event.payload.projectPath, event.payload.status);
+		void this.api.subscribe('github:project-status', (event: GitHubProjectStatusEvent) => {
+			this.applyProjectStatus(event.projectPath, event.status);
 		});
-		listen<GitHubCheckTransitionEvent>('github:check-transition', (event) => {
+		void this.api.subscribe('github:check-transition', (event: GitHubCheckTransitionEvent) => {
 			const callback = this.onCheckCompleteCallback;
 			if (!callback) return;
 			callback({
-				name: event.payload.name,
-				bucket: event.payload.bucket,
-				projectPath: event.payload.projectPath,
-				prNumber: event.payload.prNumber
+				name: event.name,
+				bucket: event.bucket,
+				projectPath: event.projectPath,
+				prNumber: event.prNumber
 			});
 		});
 	}
@@ -170,11 +211,12 @@ export class GitHubStore {
 	async checkGhAvailable(): Promise<boolean> {
 		if (this.ghAvailable !== null) return this.ghAvailable;
 		try {
-			const available = await invoke<boolean>('github_is_available');
+			const available = await this.api.invoke('github_is_available', undefined);
 			this.ghAvailable = available;
 			return available;
 		} catch {
-			this.ghAvailable = false;
+			// A remote host may just be unreachable or slow: ask again on the next poll.
+			if (!this.remote) this.ghAvailable = false;
 			return false;
 		}
 	}
@@ -223,20 +265,36 @@ export class GitHubStore {
 	}
 
 	async refreshProject(projectPath: string): Promise<void> {
-		if (this.ghAvailable !== true) return;
+		// A remote host is asked first: its sidebar may show before anything probes it.
+		if (this.remote ? !(await this.checkGhAvailable()) : this.ghAvailable !== true) return;
 		try {
-			await invoke('github_refresh_project', { projectPath });
+			if (this.remote) {
+				const status = await this.api.invoke('github_project_status', { projectPath });
+				this.applyProjectStatus(projectPath, status);
+			} else {
+				await this.api.invoke('github_refresh_project', { projectPath });
+			}
 			this.lastRefreshedAt[projectPath] = Date.now();
 		} catch (e) {
 			log.warn('GitHubStore', 'Failed to request project refresh:', e);
 		}
 	}
 
+	/** One change to a PR (or its branch); throws with `gh`'s message. */
+	async prAction(
+		command: PrCommand,
+		projectPath: string,
+		prNumber: number,
+		extra: Record<string, unknown> = {}
+	): Promise<void> {
+		await this.api.invoke(command, { projectPath, prNumber, ...extra } as never);
+	}
+
 	/** Re-run workflow runs, then refresh the project once for the whole batch. */
 	async rerunWorkflows(projectPath: string, runIds: number[]): Promise<void> {
 		try {
 			await Promise.all(
-				runIds.map((runId) => invoke('github_rerun_workflow', { projectPath, runId }))
+				runIds.map((runId) => this.api.invoke('github_rerun_workflow', { projectPath, runId }))
 			);
 		} finally {
 			await this.refreshProject(projectPath);
@@ -280,12 +338,12 @@ export class GitHubStore {
 	}
 
 	private async sendTrackedProjects(): Promise<void> {
-		if (this.ghAvailable !== true) return;
+		if (this.ghAvailable !== true || this.remote) return;
 		const projectPaths = this.trackedProjectPaths.slice().sort();
 		const fingerprint = projectPaths.join('\n');
 		if (fingerprint === this.trackedProjectsFingerprint) return;
 		try {
-			await invoke('github_set_tracked_projects', { projectPaths });
+			await this.api.invoke('github_set_tracked_projects', { projectPaths });
 			this.trackedProjectsFingerprint = fingerprint;
 			clearTimeout(this.trackedRetry);
 			this.trackedRetryMs = TRACKED_RETRY_MS;
@@ -324,31 +382,15 @@ export class GitHubStore {
 		this._overrideForWorkspaceId = null;
 	}
 
-	async toggleSidebar(): Promise<void> {
-		this.sidebarOpen = !this.sidebarOpen;
-		await this.persistSidebarState();
-	}
-
-	async initSidebarState(): Promise<void> {
-		try {
-			const store = await load('ui-state.json');
-			const open = await store.get<boolean>('githubSidebarOpen');
-			if (typeof open === 'boolean') {
-				this.sidebarOpen = open;
-			}
-		} catch {
-			// Ignore — first run, no persisted state
-		}
-	}
-
-	private async persistSidebarState(): Promise<void> {
-		try {
-			const store = await load('ui-state.json');
-			await store.set('githubSidebarOpen', this.sidebarOpen);
-			await store.save();
-		} catch {
-			// Non-critical
-		}
+	/**
+	 * A remote host's stand-in for the desktop's poller: the shown project, every
+	 * 90s, every 15s while its checks run. Call it on a timer while the sidebar shows.
+	 */
+	async pollShown(): Promise<void> {
+		const path = this.sidebarTarget?.projectPath;
+		if (!path || !(await this.checkGhAvailable())) return;
+		const every = this.sidebarChecksOverall === 'pending' ? REMOTE_PENDING_POLL_MS : REMOTE_POLL_MS;
+		if (Date.now() - (this.lastRefreshedAt[path] ?? 0) >= every) await this.refreshProject(path);
 	}
 
 	/** Call after projects load — checks gh availability, then fetches status per project */

@@ -5,6 +5,7 @@ import type {
 	Unsubscribe
 } from './transport.ts';
 import { DEFAULT_TIMEOUT_MS, SLOW_TIMEOUT_MS, withTimeout } from './fetch-timeout.ts';
+import { sidebarRequest } from './sidebar-routes.ts';
 import { workspaceMethods, type OpenEventSource } from './workspace.ts';
 
 export interface HttpTransportOptions {
@@ -16,7 +17,7 @@ export interface HttpTransportOptions {
 	openEventSource?: OpenEventSource;
 }
 
-type Req = {
+export type Req = {
 	method: string;
 	path: string;
 	query?: Record<string, string>;
@@ -143,8 +144,11 @@ function toRequest<K extends keyof ControlPlaneCommands>(
 				...(a.version ? { body: { version: a.version } } : {}),
 				timeoutMs: SLOW_TIMEOUT_MS
 			};
-		default:
+		default: {
+			const sidebar = sidebarRequest(String(name), a);
+			if (sidebar) return sidebar;
 			throw new Error(`HttpTransport: command "${String(name)}" is not supported by the server`);
+		}
 	}
 }
 
