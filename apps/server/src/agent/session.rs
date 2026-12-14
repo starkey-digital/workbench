@@ -114,8 +114,10 @@ pub fn follow_prompt(
 }
 
 /// How long a finished subagent's wake keeps an idle Claude chat counted as
-/// in a turn, waiting for the turn that handles its result.
-const WAKE_GRACE_MS: u64 = 30_000;
+/// in a turn, waiting for the turn that handles its result: long, as that
+/// turn shows busy only at its first reply, after any API retries. A fallback
+/// for a wake that never comes; the turn starting clears it.
+const WAKE_GRACE_MS: u64 = 5 * 60_000;
 
 pub struct AgentSession {
     pub kind: AgentKind,
@@ -1390,6 +1392,9 @@ impl AgentSession {
         drop(last);
         self.keepalive_turn.store(false, Ordering::SeqCst);
         self.touch(d.view());
+        // The old process's subagents died with it: none will wake this one.
+        self.waking.store(false, Ordering::SeqCst);
+        *lock(&self.wake_due) = None;
         self.broadcast_snapshot(d.view());
     }
 
@@ -1454,12 +1459,21 @@ impl AgentSession {
         }
         *since = busy.then(|| since.unwrap_or(now));
         drop(since);
-        let wakes = t.meta().tasks.iter().any(TaskInfo::wakes_parent);
+        // Only Claude starts a turn for a finished subagent, and only for one
+        // that completed or failed (a stopped one wakes nothing).
+        let claude = self.kind == AgentKind::Claude;
+        let tasks = &t.meta().tasks;
+        let wakes = claude && tasks.iter().any(TaskInfo::wakes_parent);
         let was_waking = self.waking.swap(wakes, Ordering::SeqCst);
+        let finished = tasks.iter().any(|task| {
+            task.background
+                && task.kind == "agent"
+                && matches!(task.status.as_str(), "completed" | "failed")
+        });
         let mut due = lock(&self.wake_due);
         if busy || wakes {
             *due = None;
-        } else if was_waking {
+        } else if was_waking && finished {
             *due = Some(now);
         }
         drop(due);
