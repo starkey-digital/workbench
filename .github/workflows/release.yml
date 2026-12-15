@@ -59,9 +59,18 @@ jobs:
         with:
           targets: ${{ matrix.rust-targets }}
 
+      # Restores what release-cache.yml saved on main: a tag can't read another tag's
+      # caches, so saving here would only spend the repo's cache quota.
       - uses: swatinem/rust-cache@v2
         with:
           shared-key: ${{ matrix.cache-key }}
+          save-if: false
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-install-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-install-${{ runner.os }}-
 
       # The bundler downloads NSIS from GitHub on every clean runner; v0.28.0 failed on
       # a 504 from that one request. Reuse the copy it keeps in %LOCALAPPDATA%\tauri.
@@ -300,9 +309,26 @@ jobs:
         with:
           targets: aarch64-linux-android
 
+      # Restores release-cache.yml's caches from main (see `build`). The Gradle one also
+      # spares Maven Central: v0.75.0's first try failed on its 429.
       - uses: swatinem/rust-cache@v2
         with:
           shared-key: release-android-aarch64
+          save-if: false
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('apps/mobile/src-tauri/gen/android/**/*.gradle*', 'apps/mobile/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-install-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-install-${{ runner.os }}-
 
       - name: Install frontend dependencies
         run: bun install
