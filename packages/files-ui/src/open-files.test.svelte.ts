@@ -149,6 +149,16 @@ describe('OpenFiles', () => {
 		});
 	});
 
+	it('keeps a line jump pending until the editor goes there, once per ask', () => {
+		const { api } = fakeHost();
+		const doc = new OpenFiles(api, target).open('README.md', 42);
+		expect(doc.jumpPending).toBe(true);
+		doc.jumped = doc.jump!.seq;
+		expect(doc.jumpPending).toBe(false);
+		doc.goTo(42);
+		expect(doc.jumpPending).toBe(true);
+	});
+
 	it('opens tabs once, reveals a line, and shows a neighbour on close', () => {
 		const { api } = fakeHost();
 		const files = new OpenFiles(api, target);

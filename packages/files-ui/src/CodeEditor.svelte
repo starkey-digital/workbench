@@ -70,13 +70,11 @@
 		if (d && view) d.editorState = { state: view.state, revision: shownRevision } satisfies Kept;
 	}
 
-	/** The jump each doc last went to: a newer `seq` is a new ask. */
-	const jumped = new WeakMap<FileDoc, number>();
-
+	/** Go to the doc's asked-for line once; the doc keeps the mark, so a remount doesn't go again. */
 	function reveal(v: EditorView, d: FileDoc): void {
 		const jump = d.jump;
-		if (!jump || jumped.get(d) === jump.seq) return;
-		jumped.set(d, jump.seq);
+		if (!jump || !d.jumpPending) return;
+		d.jumped = jump.seq;
 		const at = v.state.doc.line(Math.min(Math.max(jump.line, 1), v.state.doc.lines));
 		v.dispatch({
 			selection: { anchor: at.from },

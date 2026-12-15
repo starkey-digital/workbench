@@ -137,7 +137,7 @@
 					onclick={(e) => openLink(e, href)}>{@render inline(link.tokens, true)}</a
 				>
 			{:else}
-				{@render inline(link.tokens, inLink)}
+				{@render inline(link.tokens, true)}
 			{/if}
 		{:else if token.type === 'image'}
 			{@const image = token as Tokens.Image}

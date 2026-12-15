@@ -23,10 +23,10 @@
 
 	const markdown = $derived(isMarkdown(doc.path));
 	/**
-	 * Markdown opens rendered; Edit lasts until another file shows. Opened at a
-	 * line (a search hit, a `#L12` link), it opens in Edit, where the line is.
+	 * Markdown opens rendered; Edit lasts until another file shows. Asked for at
+	 * a line (a search hit, a `#L12` link), it switches to Edit, where the line is.
 	 */
-	let preview = $derived(isMarkdown(doc.path) && !doc.jump);
+	let preview = $derived(isMarkdown(doc.path) && !doc.jumpPending);
 
 	// The host opens files in its editor. A Markdown link is relative to the file it's in; a path in code, to the folder.
 	const host = getChatPlatform();

@@ -62,6 +62,8 @@ export class FileDoc {
 	revision = $state(0);
 	/** The last line asked for (1-based); `seq` tells a repeat ask from the one shown. */
 	jump = $state.raw<{ line: number; seq: number } | null>(null);
+	/** The `seq` the editor last went to; not reactive, so going there changes no view. */
+	jumped = 0;
 	readonly dirty = $derived(this.state === 'ready' && this.text !== this.saved);
 	/** The editor's own state (undo history, selection) while another file shows. */
 	editorState: unknown = undefined;
@@ -94,6 +96,11 @@ export class FileDoc {
 			this.error = message(e);
 			if (this.state !== 'ready') this.state = 'error';
 		}
+	}
+
+	/** A line was asked for that the editor hasn't gone to yet. */
+	get jumpPending(): boolean {
+		return !!this.jump && this.jump.seq !== this.jumped;
 	}
 
 	/** Show it at `line` (the editor goes there once it has the text). */
