@@ -1,0 +1,104 @@
+<script lang="ts">
+	import { AgentIcon } from '@workbench/ui/agent-icon';
+	import { Badge } from '@workbench/ui/badge';
+	import * as DropdownMenu from '@workbench/ui/dropdown-menu';
+	import { Input } from '@workbench/ui/input';
+	import { getClaudeSessionStore, getWorkbenchSettingsStore } from '$stores/context';
+	import type { AgentAction, ProjectWorkspace } from '$types/workbench';
+
+	/** The searchable agent actions, for inside a menu's content; its search clears with the menu. */
+	let { workspace }: { workspace: ProjectWorkspace } = $props();
+
+	const claudeSessionStore = getClaudeSessionStore();
+	const workbenchSettingsStore = getWorkbenchSettingsStore();
+
+	let search = $state('');
+
+	let runnableActions = $derived.by(() =>
+		workbenchSettingsStore.runnableActions.map((action) => {
+			const preview =
+				action.prompt.split('\n').find((line) => line.trim().length > 0) ?? action.prompt;
+			return {
+				...action,
+				preview,
+				category: action.category.trim(),
+				tags: action.tags.map((tag) => tag.trim()).filter((tag) => tag.length > 0)
+			};
+		})
+	);
+
+	let filteredActions = $derived.by(() => {
+		const query = search.trim().toLowerCase();
+		if (!query) return runnableActions;
+
+		return runnableActions.filter((action) => {
+			const haystack = [
+				action.name,
+				action.prompt,
+				action.preview,
+				action.category,
+				...action.tags
+			].join(' ');
+			return haystack.toLowerCase().includes(query);
+		});
+	});
+
+	function runAction(action: AgentAction, type: 'claude' | 'codex') {
+		claudeSessionStore.startAgentActionInWorkspace(workspace, action, type);
+	}
+</script>
+
+<DropdownMenu.Label>Agent Actions</DropdownMenu.Label>
+<DropdownMenu.Separator />
+<div class="px-2 py-1.5">
+	<Input
+		class="h-7 text-xs"
+		placeholder="Search by name, category, prompt, or tag"
+		bind:value={search}
+	/>
+</div>
+<DropdownMenu.Separator />
+{#if runnableActions.length === 0}
+	<div class="px-2 py-3 text-center text-xs text-muted-foreground">
+		No actions configured. Add actions in Settings -> Workbench.
+	</div>
+{:else if filteredActions.length === 0}
+	<div class="px-2 py-3 text-center text-xs text-muted-foreground">No matching actions.</div>
+{:else}
+	{#each filteredActions as action (action.id)}
+		<DropdownMenu.Sub>
+			<DropdownMenu.SubTrigger>
+				<div class="flex min-w-0 flex-col">
+					<span class="truncate text-xs font-medium">{action.name}</span>
+					<span class="line-clamp-1 text-[10px] text-muted-foreground">{action.preview}</span>
+					<div class="mt-1 flex flex-wrap gap-1">
+						{#if action.category}
+							<Badge variant="outline" class="h-4 rounded-sm px-1 text-[9px]">
+								{action.category}
+							</Badge>
+						{/if}
+						{#each action.tags.slice(0, 2) as tag, i (`${i}:${tag}`)}
+							<Badge variant="secondary" class="h-4 rounded-sm px-1 text-[9px]">
+								#{tag}
+							</Badge>
+						{/each}
+					</div>
+				</div>
+			</DropdownMenu.SubTrigger>
+			<DropdownMenu.SubContent class="w-52">
+				{#if action.target !== 'codex'}
+					<DropdownMenu.Item onclick={() => runAction(action, 'claude')}>
+						<AgentIcon agent="claude" class="size-3.5" />
+						Start in Claude
+					</DropdownMenu.Item>
+				{/if}
+				{#if action.target !== 'claude'}
+					<DropdownMenu.Item onclick={() => runAction(action, 'codex')}>
+						<AgentIcon agent="codex" class="size-3.5" />
+						Start in Codex
+					</DropdownMenu.Item>
+				{/if}
+			</DropdownMenu.SubContent>
+		</DropdownMenu.Sub>
+	{/each}
+{/if}

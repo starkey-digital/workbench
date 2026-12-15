@@ -58,24 +58,35 @@
 
 {#snippet checksDot()}
 	{#if ciTone}
-		<span class={['size-1.5 rounded-full', TONE_BG[ciTone]]} title={TONE_TITLES[ciTone]}></span>
+		<span
+			class={['size-1.5 rounded-full', TONE_BG[ciTone], ciTone === 'warn' && 'wb-pulse']}
+			title={TONE_TITLES[ciTone]}
+		></span>
 	{/if}
 {/snippet}
 
 {#snippet tabButton(tab: SidebarTab, label: string, Icon: typeof GitBranchIcon, badge?: Snippet)}
+	{@const active = activeTab === tab}
+	<!-- Icons only, so every tab fits; the picked one names itself. -->
 	<Button
 		variant="ghost"
 		size="sm"
 		class={[
-			'h-7 gap-1.5 text-xs',
-			activeTab === tab
-				? 'bg-wb-panel2 text-wb-ink'
-				: 'text-wb-ink-mute hover:bg-wb-panel2 hover:text-wb-ink'
+			'h-7 gap-1.5 px-2 text-xs transition-[color,background-color,transform] duration-100 ease-wb-out active:scale-[0.97] motion-reduce:transition-none',
+			active ? 'bg-wb-panel2 text-wb-ink' : 'text-wb-ink-mute hover:bg-wb-panel2 hover:text-wb-ink'
 		]}
+		aria-label={label}
+		aria-pressed={active}
+		title={label}
 		onclick={() => (sidebarStore.activeTab = tab)}
 	>
 		<Icon class="size-3.5" />
-		{label}
+		{#if active}
+			<span
+				class="transition-opacity duration-150 ease-wb-out motion-reduce:transition-none starting:opacity-0"
+				>{label}</span
+			>
+		{/if}
 		{@render badge?.()}
 	</Button>
 {/snippet}

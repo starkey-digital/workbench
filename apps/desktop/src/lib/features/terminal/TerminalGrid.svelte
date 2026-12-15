@@ -1,14 +1,14 @@
 <script lang="ts">
 	import XIcon from '@lucide/svelte/icons/x';
-	import { SvelteMap } from 'svelte/reactivity';
 	import { toast } from 'svelte-sonner';
-	import { cn } from '@workbench/ui';
 	import { ViewBoundary } from '@workbench/ui/view-boundary';
 	import { captureViewError } from '@workbench/telemetry';
 	import SessionChat from '$features/chat/SessionChat.svelte';
 	import PaneState from '$features/terminal/PaneState.svelte';
 	import TerminalPane from '$features/terminal/TerminalPane.svelte';
 	import { attachable } from '$features/terminal/pane-status';
+	import ViewToggle from './ViewToggle.svelte';
+	import { chatAgent, switching, switchPaneView } from './pane-view.svelte';
 	import { getWorkspaceStore } from '$stores/context';
 	import {
 		isAISessionType,
@@ -37,18 +37,11 @@
 	const panes = $derived(tab.panes);
 	const split = $derived(tab.split);
 
-	/** Panes mid-switch, and where they're going. */
-	const switching = new SvelteMap<string, PaneView>();
-
 	async function switchView(paneId: string, view: PaneView) {
-		if (switching.has(paneId)) return;
-		switching.set(paneId, view);
 		try {
-			await workspaceStore.setPaneView(paneId, view);
+			await switchPaneView(workspaceStore, paneId, view);
 		} catch (e) {
 			toast.error(e instanceof Error ? e.message : String(e));
-		} finally {
-			switching.delete(paneId);
 		}
 	}
 </script>
@@ -57,7 +50,7 @@
 	{#each panes as pane, i (pane.id)}
 		{@const agent = isAISessionType(pane.type) ? pane.type : null}
 		{@const chatSessionId = agent ? pane.claudeSessionId || undefined : undefined}
-		{@const canChat = agent === 'codex' || Boolean(chatSessionId)}
+		{@const canChat = chatAgent(pane) !== null}
 		{@const inChat = canChat && pane.view === 'chat'}
 		{@const chatReady =
 			chatSessionId !== undefined && (pane.status === 'running' || pane.status === 'exited')}
@@ -108,32 +101,10 @@
 					</div>
 				</div>
 			{/if}
-			<!-- A Codex pane can chat before it has a thread: chat starts one. -->
-			{#if canChat}
-				<div
-					class="absolute top-1.5 right-10 z-20 flex overflow-hidden rounded-md border border-wb-hair bg-wb-panel/90 text-[11px] backdrop-blur-sm"
-					role="group"
-					aria-label="Session view"
-				>
-					{#each ['terminal', 'chat'] as const as view (view)}
-						{@const selected = (pane.view ?? 'terminal') === view}
-						<button
-							type="button"
-							class={cn(
-								'px-2 py-0.5 capitalize focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none focus-visible:ring-inset',
-								!selected && 'text-wb-ink-mute hover:text-wb-ink',
-								selected &&
-									(agent === 'codex'
-										? 'bg-wb-codex/20 text-wb-codex'
-										: 'bg-wb-accent-soft text-wb-ink')
-							)}
-							aria-pressed={selected}
-							disabled={Boolean(target)}
-							onclick={() => switchView(pane.id, view)}
-						>
-							{view}
-						</button>
-					{/each}
+			<!-- A one-pane tab has its switch on the tab; a many-pane tab, one per pane. -->
+			{#if canChat && panes.length > 1}
+				<div class="absolute top-1.5 right-10 z-20">
+					<ViewToggle {pane} />
 				</div>
 			{/if}
 			{#if panes.length > 1}

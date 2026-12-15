@@ -126,9 +126,9 @@ Control-plane stores call `invoke`/`listen` imported from **`$lib/transport`** (
 
 - `projects/` — Sidebar, project dialog, project manager
 - `workspaces/` — Workspace tabs, landing page
-- `terminal/` — Terminal tabs, grid layout, terminal pane (xterm.js, attach-only), `PaneState` (starting / trust / exited + Restart)
+- `terminal/` — Terminal tabs, grid layout, terminal pane (xterm.js, attach-only), `PaneState` (starting / trust / exited + Restart); the tab bar's right end is Go to file + `NewMenu` (New = a terminal; its chevron: Claude/Codex/agent action, resume, split)
 - `claude/` — Session resume menu
-- `chat/` — Chat view of a Claude or Codex pane (`SessionChat` hosting `@workbench/chat-ui`; Terminal | Chat toggle in `TerminalGrid`). `AgentChat` only attaches by id; starting and ending are workspace commands. Assistant text renders as plain text, never `{@html}`. Details (reconnect, drift diagnostics, attachments, rewind, tasks, artifacts): `docs/CHAT.md` §Chat view.
+- `chat/` — Chat view of a Claude or Codex pane (`SessionChat` hosting `@workbench/chat-ui`; Terminal | Chat `ViewToggle` on the tab, or on each pane of a many-pane tab). `AgentChat` only attaches by id; starting and ending are workspace commands. Assistant text renders as plain text, never `{@html}`. Details (reconnect, drift diagnostics, attachments, rewind, tasks, artifacts): `docs/CHAT.md` §Chat view.
 - `worktrees/` — Worktree creation dialog, worktree manager
 - `instances/` — Local/remote instance switcher (see Gotchas)
 - `projects/` sidebar layout: project row → branch tree (main checkout first, then worktrees), sessions nested under the branch they run on; row actions show on hover. Settings and collapse live only in the `ActivityRail`.
