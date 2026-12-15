@@ -5,7 +5,12 @@
 	import { AgentIcon } from '@workbench/ui/agent-icon';
 	import XIcon from '@lucide/svelte/icons/x';
 	import FileTabs from '$features/editor/FileTabs.svelte';
-	import { getClaudeSessionStore, getEditorStore, getWorkspaceStore } from '$stores/context';
+	import {
+		getClaudeSessionStore,
+		getEditorStore,
+		getWorkbenchServer,
+		getWorkspaceStore
+	} from '$stores/context';
 	import { overlayScrollbars } from '$lib/utils/overlay-scrollbars';
 	import { IS_MAC } from '$lib/utils/platform';
 	import { TabReorder } from '$lib/utils/tab-reorder.svelte';
@@ -17,6 +22,7 @@
 	const workspaceStore = getWorkspaceStore();
 	const claudeSessionStore = getClaudeSessionStore();
 	const editor = getEditorStore();
+	const server = getWorkbenchServer();
 
 	let {
 		workspace
@@ -28,6 +34,8 @@
 	// A file tab picked covers the terminals: no terminal tab shows as active then.
 	let activeTabId = $derived(editor.isShown(workspace) ? null : workspace.activeTerminalTabId);
 	let split = $derived(visibleSplit(workspace));
+	// Drawn by NativeTerminalGrid (as WorkspaceArea picks it), which has no chat view.
+	let nativeGrid = $derived(workspace.renderer === 'native' && !server.remote);
 
 	const reorder = new TabReorder(
 		() => tabs.map((t) => t.id),
@@ -123,7 +131,7 @@
 						{/if}
 					</button>
 					<!-- A shown one-pane session switches view on its tab; a many-pane tab, on each pane. -->
-					{#if (isActive || inSplit) && tab.panes.length === 1}
+					{#if (isActive || inSplit) && tab.panes.length === 1 && !nativeGrid}
 						<div
 							class="flex items-center pr-1 transition-opacity duration-150 ease-wb-out motion-reduce:transition-none starting:opacity-0"
 						>
