@@ -25,6 +25,21 @@ export function relativeTo(target: FileTarget, path: string): string | null {
 	return rel && !rel.split('/').includes('..') ? rel : null;
 }
 
+/**
+ * A link written in the file `from` (both relative to the folder), as a path
+ * relative to the folder; absolute links as they are, `null` above the folder.
+ */
+export function linkedPath(from: string, link: string): string | null {
+	if (link.startsWith('/') || /^[A-Za-z]:[\\/]/.test(link)) return link;
+	const parts = from.split('/').slice(0, -1);
+	for (const part of link.split('/')) {
+		if (part === '..') {
+			if (parts.pop() === undefined) return null;
+		} else if (part && part !== '.') parts.push(part);
+	}
+	return parts.join('/') || null;
+}
+
 /** `path:12` or `path:12:3` (a chat's way of naming a place in a file). */
 export function splitLine(ref: string): { path: string; line?: number } {
 	const m = /^(.*?):(\d+)(?::\d+)?$/.exec(ref);
@@ -47,6 +62,8 @@ export class FileDoc {
 	revision = $state(0);
 	/** The last line asked for (1-based); `seq` tells a repeat ask from the one shown. */
 	jump = $state.raw<{ line: number; seq: number } | null>(null);
+	/** The `seq` the editor last went to; not reactive, so going there changes no view. */
+	jumped = 0;
 	readonly dirty = $derived(this.state === 'ready' && this.text !== this.saved);
 	/** The editor's own state (undo history, selection) while another file shows. */
 	editorState: unknown = undefined;
@@ -79,6 +96,11 @@ export class FileDoc {
 			this.error = message(e);
 			if (this.state !== 'ready') this.state = 'error';
 		}
+	}
+
+	/** A line was asked for that the editor hasn't gone to yet. */
+	get jumpPending(): boolean {
+		return !!this.jump && this.jump.seq !== this.jumped;
 	}
 
 	/** Show it at `line` (the editor goes there once it has the text). */

@@ -173,6 +173,7 @@
         "@codemirror/view": "^6.44.3",
         "@lezer/highlight": "^1.2.5",
         "@lucide/svelte": "catalog:",
+        "@workbench/chat-ui": "workspace:*",
         "@workbench/transport": "workspace:*",
         "@workbench/types": "workspace:*",
         "@workbench/ui": "workspace:*",

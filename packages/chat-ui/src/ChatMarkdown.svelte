@@ -50,10 +50,10 @@
 	const runCommand = getRunCommand();
 	const run = $derived(runnable ? runCommand : undefined);
 
-	function openFileRef(event: MouseEvent, ref: FileRef) {
+	function openFileRef(event: MouseEvent, ref: FileRef, link = false) {
 		event.preventDefault();
 		event.stopPropagation();
-		platform.openFile?.(ref.path, ref.line);
+		platform.openFile?.(ref.path, ref.line, link);
 	}
 
 	function openLink(event: MouseEvent, href: string) {
@@ -88,20 +88,21 @@
 	</button>
 {/snippet}
 
-{#snippet inline(list: Token[] | undefined)}
+<!-- `inLink`: inside a link, whose target wins: no file or Run buttons of its own. -->
+{#snippet inline(list: Token[] | undefined, inLink = false)}
 	{#each list ?? [] as token, i (i)}
 		{#if token.type === 'strong'}
 			<strong class="font-semibold text-wb-ink"
-				>{@render inline((token as Tokens.Strong).tokens)}</strong
+				>{@render inline((token as Tokens.Strong).tokens, inLink)}</strong
 			>
 		{:else if token.type === 'em'}
-			<em>{@render inline((token as Tokens.Em).tokens)}</em>
+			<em>{@render inline((token as Tokens.Em).tokens, inLink)}</em>
 		{:else if token.type === 'del'}
-			<del class="text-wb-ink-mute">{@render inline((token as Tokens.Del).tokens)}</del>
+			<del class="text-wb-ink-mute">{@render inline((token as Tokens.Del).tokens, inLink)}</del>
 		{:else if token.type === 'codespan'}
 			{@const code = (token as Tokens.Codespan).text}
-			{@const command = run && bangCommand(code)}
-			{@const ref = platform.openFile && !command ? fileRef(code) : null}
+			{@const command = !inLink && run && bangCommand(code)}
+			{@const ref = platform.openFile && !inLink && !command ? fileRef(code) : null}
 			{#if ref}
 				<button
 					type="button"
@@ -124,7 +125,7 @@
 					type="button"
 					class="text-wb-accent underline decoration-wb-accent/40 underline-offset-2 hover:decoration-wb-accent"
 					title="Open in editor"
-					onclick={(e) => openFileRef(e, ref)}>{@render inline(link.tokens)}</button
+					onclick={(e) => openFileRef(e, ref, true)}>{@render inline(link.tokens, true)}</button
 				>
 			{:else if href}
 				<a
@@ -133,10 +134,10 @@
 					rel="noopener noreferrer"
 					title={link.title ?? href}
 					class="text-wb-accent underline decoration-wb-accent/40 underline-offset-2 hover:decoration-wb-accent"
-					onclick={(e) => openLink(e, href)}>{@render inline(link.tokens)}</a
+					onclick={(e) => openLink(e, href)}>{@render inline(link.tokens, true)}</a
 				>
 			{:else}
-				{@render inline(link.tokens)}
+				{@render inline(link.tokens, true)}
 			{/if}
 		{:else if token.type === 'image'}
 			{@const image = token as Tokens.Image}
@@ -156,7 +157,7 @@
 		{:else if token.type === 'br'}
 			<br />
 		{:else if token.type === 'text' && 'tokens' in token && token.tokens}
-			{@render inline(token.tokens)}
+			{@render inline(token.tokens, inLink)}
 		{:else if 'text' in token}
 			{token.text}
 		{/if}
