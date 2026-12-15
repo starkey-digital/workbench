@@ -17,7 +17,7 @@
 	{@const name = doc.path.slice(doc.path.lastIndexOf('/') + 1)}
 	<div
 		class={[
-			'group relative inline-flex items-stretch border-r border-wb-hair transition-colors',
+			'group relative inline-flex shrink-0 items-stretch border-r border-wb-hair transition-colors',
 			isActive ? 'bg-wb-bg' : 'bg-transparent hover:bg-wb-panel2/60'
 		]}
 	>
