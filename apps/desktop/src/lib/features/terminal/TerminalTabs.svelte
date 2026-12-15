@@ -1,6 +1,5 @@
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
-	import SearchIcon from '@lucide/svelte/icons/search';
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import { AgentIcon } from '@workbench/ui/agent-icon';
 	import XIcon from '@lucide/svelte/icons/x';
@@ -12,7 +11,6 @@
 		getWorkspaceStore
 	} from '$stores/context';
 	import { overlayScrollbars } from '$lib/utils/overlay-scrollbars';
-	import { IS_MAC } from '$lib/utils/platform';
 	import { TabReorder } from '$lib/utils/tab-reorder.svelte';
 	import NewMenu from './NewMenu.svelte';
 	import ViewToggle from './ViewToggle.svelte';
@@ -152,17 +150,7 @@
 		</div>
 	</div>
 
-	<div class="flex shrink-0 items-center gap-1.5 border-l border-wb-hair px-1.5">
-		<button
-			type="button"
-			class="flex h-6 items-center gap-1.5 rounded-md border border-wb-hair px-2 text-[12px] text-wb-ink-mute transition-[color,background-color,transform] duration-100 ease-wb-out hover:bg-wb-panel2 hover:text-wb-ink focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none active:scale-[0.97] motion-reduce:transition-none"
-			aria-label="Go to file"
-			onclick={() => (editor.quickOpenFor = workspace.id)}
-		>
-			<SearchIcon class="size-3.5" />
-			Go to file
-			<kbd class="font-sans text-[10px] text-wb-ink-soft">{IS_MAC ? '⌘P' : 'Ctrl+Shift+P'}</kbd>
-		</button>
+	<div class="flex shrink-0 items-center border-l border-wb-hair px-1.5">
 		<NewMenu {workspace} />
 	</div>
 </div>

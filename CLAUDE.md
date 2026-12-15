@@ -126,7 +126,7 @@ Control-plane stores call `invoke`/`listen` imported from **`$lib/transport`** (
 
 - `projects/` — Sidebar, project dialog, project manager
 - `workspaces/` — Workspace tabs, landing page
-- `terminal/` — Terminal tabs, grid layout, terminal pane (xterm.js, attach-only), `PaneState` (starting / trust / exited + Restart); the tab bar's right end is Go to file + `NewMenu` (New = a terminal; its chevron: Claude/Codex/agent action, resume, split)
+- `terminal/` — Terminal tabs, grid layout, terminal pane (xterm.js, attach-only), `PaneState` (starting / trust / exited + Restart); the tab bar's right end is `NewMenu` (New = a terminal; its chevron: Claude/Codex/agent action, resume, split)
 - `claude/` — Session resume menu
 - `chat/` — Chat view of a Claude or Codex pane (`SessionChat` hosting `@workbench/chat-ui`; Terminal | Chat `ViewToggle` on the tab, or on each pane of a many-pane tab). `AgentChat` only attaches by id; starting and ending are workspace commands. Assistant text renders as plain text, never `{@html}`. Details (reconnect, drift diagnostics, attachments, rewind, tasks, artifacts): `docs/CHAT.md` §Chat view.
 - `worktrees/` — Worktree creation dialog, worktree manager
