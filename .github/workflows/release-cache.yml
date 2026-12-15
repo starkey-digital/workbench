@@ -11,25 +11,31 @@ on:
     paths:
       - 'Cargo.lock'
       - '**/Cargo.toml'
+      - 'bun.lock'
       - 'apps/mobile/src-tauri/gen/android/**/*.gradle*'
       - 'apps/mobile/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties'
       - '.github/workflows/release-cache.yml'
-  # A new stable rustc changes every Rust cache key.
+  # A new stable rustc changes every Rust cache key. Daily, so a tag the day after a Rust
+  # release still starts warm; on an unchanged day every cache is an exact hit and only
+  # the workspace crates build.
   schedule:
-    - cron: '0 4 * * 1'
+    - cron: '0 4 * * *'
   workflow_dispatch:
 
+# Only main's caches reach tags: a run on another ref would only spend the quota.
 concurrency:
-  group: release-cache
+  group: release-cache-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  # Same matrix, toolchain and cache keys as release.yml's `build`. `--no-bundle` compiles
-  # exactly what the release compiles (the bundle and signing steps add no crates).
+  # Same matrix, toolchain and cache keys as release.yml's `build`. Windows bundles (unsigned)
+  # so the bundler's NSIS download lands in the cache release.yml restores; macOS needs
+  # no tools, so it only compiles.
   build:
+    if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -38,10 +44,14 @@ jobs:
             args: '--target universal-apple-darwin'
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
             cache-key: release-universal-apple-darwin
+            bundle: '--no-bundle'
           - os: windows-latest
             args: ''
             rust-targets: ''
             cache-key: release-windows
+            # Updater artifacts need the release's signing key; NSIS alone fetches the tools.
+            bundle: >-
+              --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -64,15 +74,24 @@ jobs:
           key: bun-install-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-install-${{ runner.os }}-
 
+      - name: Cache Tauri bundler tools
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/tauri
+          key: tauri-bundler-tools-${{ runner.os }}-v1
+
       - name: Install frontend dependencies
         run: bun install
 
       - name: Build
         working-directory: apps/desktop
-        run: bunx tauri build ${{ matrix.args }} --no-bundle
+        shell: bash
+        run: bunx tauri build ${{ matrix.args }} ${{ matrix.bundle }}
 
   # Same as release.yml's `android`, unsigned (Gradle builds without keystore.properties).
   android:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,7 +127,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('apps/mobile/src-tauri/gen/android/**/*.gradle*', 'apps/mobile/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties') }}
+          key: gradle-${{ hashFiles('Cargo.lock', 'apps/mobile/src-tauri/gen/android/**/*.gradle*', 'apps/mobile/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-
 
       - uses: actions/cache@v4
