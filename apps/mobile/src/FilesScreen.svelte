@@ -1,6 +1,8 @@
 <script lang="ts">
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
+	import { setChatPlatform } from '@workbench/chat-ui';
 	import { FileEditorPane, FilesPanel } from '@workbench/files-ui';
+	import { openExternal } from './open-external.ts';
 	import { useBack } from './back-navigation';
 	import type { MobileClient } from './client.svelte.ts';
 	import type { MobileFiles } from './mobile-files.svelte.ts';
@@ -9,6 +11,12 @@
 	let { client, screen }: { client: MobileClient; screen: MobileFiles } = $props();
 
 	const doc = $derived(screen.view === 'file' ? screen.files.active : null);
+
+	// A Markdown preview's links: web ones open outside, files on this screen.
+	setChatPlatform({
+		openLink: openExternal,
+		openFile: (path, line) => void screen.open(path, line)
+	});
 
 	function back() {
 		if (!screen.back()) client.closeFiles();

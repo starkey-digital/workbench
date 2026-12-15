@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FileContent } from '@workbench/types';
 import type { FilesApi } from './files-api';
-import { FileDoc, OpenFiles, relativeTo, splitLine } from './open-files.svelte';
+import { FileDoc, linkedPath, OpenFiles, relativeTo, splitLine } from './open-files.svelte';
 
 const target = { projectPath: '/repo' };
 
@@ -33,6 +33,14 @@ function fakeHost(initial = 'one\n') {
 }
 
 describe('paths', () => {
+	it("resolves a link in a file from that file's folder", () => {
+		expect(linkedPath('docs/CHAT.md', 'MOBILE.md')).toBe('docs/MOBILE.md');
+		expect(linkedPath('docs/CHAT.md', '../apps/server/CLAUDE.md')).toBe('apps/server/CLAUDE.md');
+		expect(linkedPath('README.md', './docs/a.md')).toBe('docs/a.md');
+		expect(linkedPath('README.md', '../outside.md')).toBeNull();
+		expect(linkedPath('docs/a.md', '/abs/b.md')).toBe('/abs/b.md');
+	});
+
 	it('makes chat paths relative to the folder', () => {
 		expect(relativeTo(target, 'src/a.ts')).toBe('src/a.ts');
 		expect(relativeTo(target, './src/a.ts')).toBe('src/a.ts');

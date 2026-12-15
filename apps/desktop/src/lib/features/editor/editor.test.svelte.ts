@@ -1,3 +1,4 @@
+import { flushSync } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorStore } from './editor.svelte';
 
@@ -38,6 +39,19 @@ describe('EditorStore', () => {
 		expect(editor.isShown(ws())).toBe(true);
 		expect(editor.open(ws(), '/elsewhere/b.ts')).toBe(false);
 		expect(editor.filesFor(ws()).docs).toHaveLength(1);
+	});
+
+	it('follows the picked file after the view that first read the workspace unmounts', () => {
+		// Stands in for the first FileTabs/EditorHost to render, gone on a re-render.
+		const unmount = $effect.root(() => {
+			const shown = $derived(editor.filesFor(ws()).active);
+			$effect(() => void shown);
+		});
+		flushSync();
+		unmount();
+		editor.open(ws(), 'AGENTS.md');
+		editor.open(ws(), 'build.rs');
+		expect(editor.filesFor(ws()).active?.path).toBe('build.rs');
 	});
 
 	it('uncovers the terminals when another tab becomes active or on hide', () => {

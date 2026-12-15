@@ -1,10 +1,16 @@
+<script lang="ts" module>
+	const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
+</script>
+
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import LoaderIcon from '@lucide/svelte/icons/loader';
 	import SaveIcon from '@lucide/svelte/icons/save';
+	import { ChatMarkdown, getChatPlatform, setChatPlatform } from '@workbench/chat-ui';
+	import { cn } from '@workbench/ui';
 	import { onMount } from 'svelte';
 	import CodeEditor from './CodeEditor.svelte';
-	import type { FileDoc } from './open-files.svelte';
+	import { linkedPath, type FileDoc } from './open-files.svelte';
 
 	/** How often a shown file is re-read: agents edit it underneath. */
 	const FOLLOW_MS = 4000;
@@ -14,6 +20,22 @@
 	 * changed on disk under unsaved edits (Reload drops them, Overwrite keeps them).
 	 */
 	let { doc }: { doc: FileDoc } = $props();
+
+	const markdown = $derived(isMarkdown(doc.path));
+	/** Markdown opens rendered; Edit lasts until another file shows (re-derived per `doc`). */
+	let preview = $derived(isMarkdown(doc.path));
+
+	// Links in a Markdown file are relative to its own folder; the host opens them in its editor.
+	const host = getChatPlatform();
+	setChatPlatform({
+		...host,
+		openFile:
+			host.openFile &&
+			((path, line) => {
+				const target = linkedPath(doc.path, path);
+				if (target) host.openFile?.(target, line);
+			})
+	});
 
 	function save() {
 		void doc.save();
@@ -32,11 +54,31 @@
 	});
 </script>
 
+{#snippet viewButton(label: string, value: boolean)}
+	<button
+		type="button"
+		class={cn(
+			'h-5 rounded px-2 text-[11px] transition-colors',
+			preview === value ? 'bg-wb-panel2 text-wb-ink' : 'text-wb-ink-mute hover:text-wb-ink'
+		)}
+		aria-pressed={preview === value}
+		onclick={() => (preview = value)}
+	>
+		{label}
+	</button>
+{/snippet}
+
 <div class="flex h-full min-h-0 flex-col bg-wb-bg">
 	<div class="flex h-8 shrink-0 items-center gap-2 border-b border-wb-hair bg-wb-panel px-3">
 		<span class="min-w-0 flex-1 truncate font-mono text-[12px] text-wb-ink-mute" title={doc.path}>
 			{doc.path}
 		</span>
+		{#if markdown}
+			<div class="flex rounded-md border border-wb-hair p-0.5" role="group" aria-label="View">
+				{@render viewButton('Edit', false)}
+				{@render viewButton('Preview', true)}
+			</div>
+		{/if}
 		{#if doc.saving}
 			<LoaderIcon class="size-3.5 animate-spin text-wb-ink-soft" />
 		{:else if doc.dirty}
@@ -83,7 +125,13 @@
 	{/if}
 
 	<div class="min-h-0 flex-1">
-		{#if doc.state === 'ready'}
+		{#if doc.state === 'ready' && markdown && preview}
+			<div class="scrollbar-thin h-full overflow-y-auto">
+				<article class="mx-auto max-w-3xl px-6 py-5 text-[14px] text-wb-ink">
+					<ChatMarkdown text={doc.text} />
+				</article>
+			</div>
+		{:else if doc.state === 'ready'}
 			<CodeEditor {doc} onSave={save} />
 		{:else if doc.state === 'binary' || doc.state === 'tooLarge'}
 			<p class="m-auto p-6 text-center text-[12px] text-wb-ink-soft">

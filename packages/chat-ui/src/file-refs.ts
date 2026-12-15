@@ -14,13 +14,13 @@ const KNOWN = new Set(
 );
 
 /**
- * `src/a.ts`, `./a.ts:12`, `/abs/a.rs:3:1`, `docs/x.md#L12`, `package.json`.
+ * `src/a.ts`, `./a.ts:12`, `/abs/a.rs:3:1`, `docs/x.md#L12`, `docs/x.md#heading`, `package.json`.
  * Not a URL, a folder, or a dotted name without a folder in it.
  */
 export function fileRef(text: string): FileRef | null {
 	const t = text.trim();
 	if (!t || /\s/.test(t) || /^[a-z][a-z0-9+.-]*:/i.test(t)) return null;
-	const m = /^(.+?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)?$/.exec(t);
+	const m = /^(.+?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?|#[\w-]+)?$/.exec(t);
 	if (!m) return null;
 	const path = m[1];
 	if (!/^[\w@./-]+$/.test(path) || path.endsWith('/')) return null;

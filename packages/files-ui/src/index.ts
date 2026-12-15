@@ -1,6 +1,7 @@
 export { filesClient, type FilesApi, type SearchOptions } from './files-api';
 export {
 	FileDoc,
+	linkedPath,
 	OpenFiles,
 	relativeTo,
 	rootOf,

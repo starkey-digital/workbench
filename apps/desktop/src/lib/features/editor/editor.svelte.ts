@@ -1,3 +1,4 @@
+import { owned } from '@workbench/chat-ui';
 import { filesClient, OpenFiles, relativeTo, type FilesApi } from '@workbench/files-ui';
 import type { ServerAddress } from '@workbench/transport';
 import type { FileTarget } from '$types/files';
@@ -46,12 +47,14 @@ export class EditorStore {
 			: { projectPath: ws.projectPath };
 	}
 
+	/**
+	 * Made under its own root: the first view to ask (tabs, editor) unmounts on a
+	 * re-render, and its deriveds (`active`, `dirty`) would stop updating with it.
+	 */
 	filesFor(ws: EditorWorkspace): OpenFiles {
-		return (this.files[ws.id] ??= new OpenFiles(
-			this.api,
-			EditorStore.target(ws),
-			`${this.storagePrefix}.${ws.id}`
-		));
+		return (this.files[ws.id] ??= owned(
+			() => new OpenFiles(this.api, EditorStore.target(ws), `${this.storagePrefix}.${ws.id}`)
+		)[0]);
 	}
 
 	/** Whether the editor covers this workspace's terminals now. */
