@@ -79,9 +79,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/AppData/Local/tauri
-          # The CLI in bun.lock decides which NSIS tools the bundler fetches.
+          # The CLI in bun.lock decides which NSIS tools the bundler fetches. No fallback:
+          # it skips the download when any NSIS is present, so a new key starts empty.
           key: tauri-bundler-tools-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: tauri-bundler-tools-${{ runner.os }}-
 
       - name: Install frontend dependencies
         run: bun install
