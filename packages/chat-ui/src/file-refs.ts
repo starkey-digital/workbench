@@ -8,7 +8,7 @@ export interface FileRef {
 
 /** Endings that make a bare name (no folder) a file, not `console.log` or `self.method`. */
 const KNOWN = new Set(
-	'ts tsx js jsx mjs cjs svelte vue rs go py rb java kt swift c h cc cpp hpp cs php sh zsh bash fish md mdx txt json jsonc toml yaml yml lock css scss html xml sql graphql proto env ini cfg conf gradle'.split(
+	'ts tsx js jsx mjs cjs svelte vue rs go py rb java kt swift c h cc cpp hpp cs php sh zsh bash fish md mdx markdown txt json jsonc toml yaml yml lock css scss html xml sql graphql proto env ini cfg conf gradle'.split(
 		' '
 	)
 );

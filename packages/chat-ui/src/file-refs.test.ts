@@ -9,6 +9,7 @@ describe('fileRef', () => {
 		expect(fileRef('/abs/a.rs:3:1')).toEqual({ path: '/abs/a.rs', line: 3 });
 		expect(fileRef('docs/x.md#L12-L20')).toEqual({ path: 'docs/x.md', line: 12 });
 		expect(fileRef('docs/CHAT.md#workers')).toEqual({ path: 'docs/CHAT.md' });
+		expect(fileRef('guide.markdown')).toEqual({ path: 'guide.markdown' });
 		expect(fileRef('package.json')).toEqual({ path: 'package.json' });
 		expect(fileRef('apps/server/src/lib.rs')).toEqual({ path: 'apps/server/src/lib.rs' });
 	});

@@ -22,17 +22,20 @@
 	let { doc }: { doc: FileDoc } = $props();
 
 	const markdown = $derived(isMarkdown(doc.path));
-	/** Markdown opens rendered; Edit lasts until another file shows (re-derived per `doc`). */
-	let preview = $derived(isMarkdown(doc.path));
+	/**
+	 * Markdown opens rendered; Edit lasts until another file shows. Opened at a
+	 * line (a search hit, a `#L12` link), it opens in Edit, where the line is.
+	 */
+	let preview = $derived(isMarkdown(doc.path) && !doc.jump);
 
-	// Links in a Markdown file are relative to its own folder; the host opens them in its editor.
+	// The host opens files in its editor. A Markdown link is relative to the file it's in; a path in code, to the folder.
 	const host = getChatPlatform();
 	setChatPlatform({
 		...host,
 		openFile:
 			host.openFile &&
-			((path, line) => {
-				const target = linkedPath(doc.path, path);
+			((path, line, link) => {
+				const target = link ? linkedPath(doc.path, path) : path;
 				if (target) host.openFile?.(target, line);
 			})
 	});
