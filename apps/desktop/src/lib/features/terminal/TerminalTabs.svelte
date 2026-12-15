@@ -74,7 +74,7 @@
 				{@const dropSide = reorder.dropSide(tab.id)}
 				<div
 					class={[
-						'group relative inline-flex items-stretch border-r border-wb-hair transition-colors',
+						'group relative inline-flex shrink-0 items-stretch border-r border-wb-hair transition-colors',
 						isActive
 							? 'bg-wb-bg'
 							: isAwaiting
