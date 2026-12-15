@@ -24,7 +24,7 @@ describe('Workbench smoke', () => {
 		await browser.waitUntil(
 			async () => {
 				if (await build.isDisplayed()) return true;
-				await $('button=Scripts').click();
+				await $('button[aria-label="Scripts"]').click();
 				return build.isDisplayed();
 			},
 			{ interval: 1_000, timeoutMsg: 'the Scripts tab never listed the build script' }

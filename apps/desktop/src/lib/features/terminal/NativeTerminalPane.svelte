@@ -45,10 +45,12 @@
 		};
 	}
 
-	// Detect open overlays (sheets, dialogs) that render in the webview
+	// Detect open overlays (sheets, dialogs, menus) that render in the webview
 	// and would appear behind the native terminal view.
 	function checkOverlayOpen(): boolean {
-		return document.querySelector('[data-state="open"][role="dialog"]') !== null;
+		return (
+			document.querySelector('[data-state="open"]:is([role="dialog"], [role="menu"])') !== null
+		);
 	}
 
 	function debouncedResize() {

@@ -112,7 +112,7 @@
 
 			<!-- Agent actions (keeps its own button/menu) -->
 			<div class="flex justify-start">
-				<AgentActionsMenu {workspace} showTextButton />
+				<AgentActionsMenu {workspace} />
 			</div>
 		</div>
 

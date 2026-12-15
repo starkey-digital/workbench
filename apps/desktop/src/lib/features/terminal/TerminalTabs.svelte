@@ -1,28 +1,28 @@
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
+	import SearchIcon from '@lucide/svelte/icons/search';
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import { AgentIcon } from '@workbench/ui/agent-icon';
-	import Columns2Icon from '@lucide/svelte/icons/columns-2';
-	import FileSearchIcon from '@lucide/svelte/icons/file-search';
-	import PlusIcon from '@lucide/svelte/icons/plus';
-	import Rows2Icon from '@lucide/svelte/icons/rows-2';
 	import XIcon from '@lucide/svelte/icons/x';
-	import { Button } from '@workbench/ui/button';
-	import { Separator } from '@workbench/ui/separator';
-	import * as Tooltip from '@workbench/ui/tooltip';
-	import AgentActionsMenu from '$features/agent-actions/AgentActionsMenu.svelte';
-	import ClaudeSessionMenu from '$features/claude/ClaudeSessionMenu.svelte';
 	import FileTabs from '$features/editor/FileTabs.svelte';
-	import { getClaudeSessionStore, getEditorStore, getWorkspaceStore } from '$stores/context';
+	import {
+		getClaudeSessionStore,
+		getEditorStore,
+		getWorkbenchServer,
+		getWorkspaceStore
+	} from '$stores/context';
 	import { overlayScrollbars } from '$lib/utils/overlay-scrollbars';
-	import { effectivePath } from '$lib/utils/path';
+	import { IS_MAC } from '$lib/utils/platform';
 	import { TabReorder } from '$lib/utils/tab-reorder.svelte';
+	import NewMenu from './NewMenu.svelte';
+	import ViewToggle from './ViewToggle.svelte';
 	import { visibleSplit } from './split-view';
-	import type { ProjectWorkspace, SplitDirection, TerminalTabState } from '$types/workbench';
+	import type { ProjectWorkspace, TerminalTabState } from '$types/workbench';
 
 	const workspaceStore = getWorkspaceStore();
 	const claudeSessionStore = getClaudeSessionStore();
 	const editor = getEditorStore();
+	const server = getWorkbenchServer();
 
 	let {
 		workspace
@@ -33,19 +33,14 @@
 	let tabs = $derived(workspace.terminalTabs);
 	// A file tab picked covers the terminals: no terminal tab shows as active then.
 	let activeTabId = $derived(editor.isShown(workspace) ? null : workspace.activeTerminalTabId);
-	let wsCwd = $derived(effectivePath(workspace));
 	let split = $derived(visibleSplit(workspace));
-	// Per workspace, like the grid App.svelte renders: native panes are OS views CSS can't split.
-	let nativeMode = $derived(workspace.renderer === 'native');
+	// Drawn by NativeTerminalGrid (as WorkspaceArea picks it), which has no chat view.
+	let nativeGrid = $derived(workspace.renderer === 'native' && !server.remote);
 
 	const reorder = new TabReorder(
 		() => tabs.map((t) => t.id),
 		(fromId, toId) => workspaceStore.reorderTerminalTab(workspace.id, fromId, toId)
 	);
-
-	function toggleSplit(direction: SplitDirection) {
-		void workspaceStore.splitTerminal(workspace.id, direction);
-	}
 
 	/** Map of tabId → session status for AI tabs */
 	let sessionsByTabId = $derived.by(() => {
@@ -135,6 +130,14 @@
 							<span class="sr-only">(needs your answer)</span>
 						{/if}
 					</button>
+					<!-- A shown one-pane session switches view on its tab; a many-pane tab, on each pane. -->
+					{#if (isActive || inSplit) && tab.panes.length === 1 && !nativeGrid}
+						<div
+							class="flex items-center pr-1 transition-opacity duration-150 ease-wb-out motion-reduce:transition-none starting:opacity-0"
+						>
+							<ViewToggle pane={tab.panes[0]} />
+						</div>
+					{/if}
 					<button
 						class="mr-0.5 flex size-4 shrink-0 items-center justify-center self-center rounded text-wb-ink-soft opacity-0 transition-opacity group-hover:opacity-100 hover:bg-wb-panel2 hover:text-wb-ink"
 						type="button"
@@ -149,151 +152,17 @@
 		</div>
 	</div>
 
-	<div class="flex shrink-0 items-center gap-0.5 border-l border-wb-hair px-1">
-		<Tooltip.Root>
-			<Tooltip.Trigger>
-				{#snippet child({ props })}
-					<Button
-						{...props}
-						variant="ghost"
-						size="icon-sm"
-						class="size-6 text-wb-ink-soft hover:bg-wb-panel2 hover:text-wb-ink"
-						type="button"
-						aria-label="Go to file"
-						onclick={() => (editor.quickOpenFor = workspace.id)}
-					>
-						<FileSearchIcon class="size-3.5" />
-					</Button>
-				{/snippet}
-			</Tooltip.Trigger>
-			<Tooltip.Content>Go to File</Tooltip.Content>
-		</Tooltip.Root>
-
-		<Tooltip.Root>
-			<Tooltip.Trigger>
-				{#snippet child({ props })}
-					<Button
-						{...props}
-						variant="ghost"
-						size="icon-sm"
-						class="size-6 text-wb-ink-soft hover:bg-wb-panel2 hover:text-wb-ink"
-						type="button"
-						aria-label="New terminal"
-						onclick={() => {
-							void workspaceStore.addTerminalTab(workspace.id);
-						}}
-					>
-						<PlusIcon class="size-3.5" />
-					</Button>
-				{/snippet}
-			</Tooltip.Trigger>
-			<Tooltip.Content>New Terminal</Tooltip.Content>
-		</Tooltip.Root>
-
-		<AgentActionsMenu {workspace} />
-
-		<Tooltip.Root>
-			<Tooltip.Trigger>
-				{#snippet child({ props })}
-					<Button
-						{...props}
-						variant="ghost"
-						size="icon-sm"
-						class="size-6 text-wb-claude hover:bg-wb-claude/10 hover:text-wb-claude"
-						type="button"
-						aria-label="New Claude session"
-						onclick={() => claudeSessionStore.startSession(workspace.id)}
-					>
-						<AgentIcon agent="claude" class="size-3.5" />
-					</Button>
-				{/snippet}
-			</Tooltip.Trigger>
-			<Tooltip.Content>New Claude Session</Tooltip.Content>
-		</Tooltip.Root>
-
-		<ClaudeSessionMenu
-			type="claude"
-			cwd={wsCwd}
-			onResume={(sessionId, label) =>
-				claudeSessionStore.resumeSession(workspace.id, sessionId, label)}
-		/>
-
-		<Tooltip.Root>
-			<Tooltip.Trigger>
-				{#snippet child({ props })}
-					<Button
-						{...props}
-						variant="ghost"
-						size="icon-sm"
-						class="size-6 text-wb-codex hover:bg-wb-codex/10 hover:text-wb-codex"
-						type="button"
-						aria-label="New Codex session"
-						onclick={() => claudeSessionStore.startSession(workspace.id, 'codex')}
-					>
-						<AgentIcon agent="codex" class="size-3.5" />
-					</Button>
-				{/snippet}
-			</Tooltip.Trigger>
-			<Tooltip.Content>New Codex Session</Tooltip.Content>
-		</Tooltip.Root>
-
-		<ClaudeSessionMenu
-			type="codex"
-			cwd={wsCwd}
-			onResume={(sessionId, label) =>
-				claudeSessionStore.resumeSession(workspace.id, sessionId, label, 'codex')}
-		/>
-
-		{#if !nativeMode}
-			<Separator orientation="vertical" class="!h-4" />
-
-			<Tooltip.Root>
-				<Tooltip.Trigger>
-					{#snippet child({ props })}
-						<Button
-							{...props}
-							variant="ghost"
-							size="icon-sm"
-							class={[
-								'size-6 hover:bg-wb-panel2 hover:text-wb-ink',
-								split?.direction === 'horizontal' ? 'bg-wb-panel2 text-wb-ink' : 'text-wb-ink-soft'
-							]}
-							type="button"
-							aria-pressed={split?.direction === 'horizontal'}
-							onclick={() => toggleSplit('horizontal')}
-						>
-							<Columns2Icon class="size-3.5" />
-						</Button>
-					{/snippet}
-				</Tooltip.Trigger>
-				<Tooltip.Content
-					>{split?.direction === 'horizontal' ? 'Unsplit' : 'Split Horizontal'}</Tooltip.Content
-				>
-			</Tooltip.Root>
-
-			<Tooltip.Root>
-				<Tooltip.Trigger>
-					{#snippet child({ props })}
-						<Button
-							{...props}
-							variant="ghost"
-							size="icon-sm"
-							class={[
-								'size-6 hover:bg-wb-panel2 hover:text-wb-ink',
-								split?.direction === 'vertical' ? 'bg-wb-panel2 text-wb-ink' : 'text-wb-ink-soft'
-							]}
-							type="button"
-							aria-pressed={split?.direction === 'vertical'}
-							onclick={() => toggleSplit('vertical')}
-						>
-							<Rows2Icon class="size-3.5" />
-						</Button>
-					{/snippet}
-				</Tooltip.Trigger>
-				<Tooltip.Content
-					>{split?.direction === 'vertical' ? 'Unsplit' : 'Split Vertical'}</Tooltip.Content
-				>
-			</Tooltip.Root>
-		{/if}
+	<div class="flex shrink-0 items-center gap-1.5 border-l border-wb-hair px-1.5">
+		<button
+			type="button"
+			class="flex h-6 items-center gap-1.5 rounded-md border border-wb-hair px-2 text-[12px] text-wb-ink-mute transition-[color,background-color,transform] duration-100 ease-wb-out hover:bg-wb-panel2 hover:text-wb-ink focus-visible:ring-1 focus-visible:ring-wb-accent focus-visible:outline-none active:scale-[0.97] motion-reduce:transition-none"
+			aria-label="Go to file"
+			onclick={() => (editor.quickOpenFor = workspace.id)}
+		>
+			<SearchIcon class="size-3.5" />
+			Go to file
+			<kbd class="font-sans text-[10px] text-wb-ink-soft">{IS_MAC ? '⌘P' : 'Ctrl+Shift+P'}</kbd>
+		</button>
+		<NewMenu {workspace} />
 	</div>
 </div>

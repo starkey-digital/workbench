@@ -31,8 +31,9 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-	/* Motion: strong ease-out for things entering or leaving; the drawer curve for sheets. */
+	/* Motion: strong ease-out for things entering or leaving, in-out for things moving on screen; the drawer curve for sheets. */
 	--wb-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+	--wb-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 	--wb-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
 	--background: oklch(0.97 0 0);
@@ -233,6 +234,7 @@
 	--color-wb-accent-soft: var(--wb-accent-soft);
 	--color-wb-accent-ink: var(--wb-accent-ink);
 	--ease-wb-out: var(--wb-ease-out);
+	--ease-wb-in-out: var(--wb-ease-in-out);
 }
 
 @layer base {
