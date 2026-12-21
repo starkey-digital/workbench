@@ -73,21 +73,18 @@ export class GitStore {
 		warnPrefix: string
 	): Promise<T | undefined> {
 		try {
-			const value = await this.inFolder<T>(command, path, args);
-			this.notRepos.delete(path);
-			return value;
+			return await this.inFolder<T>(command, path, args);
 		} catch (e) {
-			if (String(e).includes('not a git repository')) {
-				this.notRepos.add(path);
-				return undefined;
-			}
-			this.notRepos.delete(path);
 			log.warn('GitStore', warnPrefix, e);
 			return undefined;
 		}
 	}
 
-	/** `tryInvoke` for a project's state: undefined too when a newer request for it was sent meanwhile. */
+	/**
+	 * A project's state: undefined when it failed, or a newer request for it was
+	 * sent meanwhile. Only `git_info` says whether the folder is a repository
+	 * (`git_stash_list` succeeds in any folder).
+	 */
 	private async latest<T>(
 		command: Command,
 		path: string,
@@ -97,8 +94,19 @@ export class GitStore {
 		const key = `${command}\0${path}`;
 		const seq = (this.fetchSeq[key] ?? 0) + 1;
 		this.fetchSeq[key] = seq;
-		const value = await this.tryInvoke<T>(command, path, args, warnPrefix);
-		return this.fetchSeq[key] === seq ? value : undefined;
+		const result = await this.inFolder<T>(command, path, args).then(
+			(value) => ({ value }),
+			(error: unknown) => ({ error })
+		);
+		if (this.fetchSeq[key] !== seq) return undefined;
+		const noRepo = 'error' in result && String(result.error).includes('not a git repository');
+		if (command === 'git_info') {
+			if (noRepo) this.notRepos.add(path);
+			else this.notRepos.delete(path);
+		}
+		if ('value' in result) return result.value;
+		if (!noRepo) log.warn('GitStore', warnPrefix, result.error);
+		return undefined;
 	}
 
 	async fetchGitInfo(projectPath: string) {

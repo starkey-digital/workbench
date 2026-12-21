@@ -28,6 +28,7 @@ const toastId = (target: AttentionTarget) =>
 
 /** Set once the person was told macOS blocks notifications; cleared when one gets through. */
 const BLOCKED_NOTICE_KEY = 'workbench.notifications-blocked-notice';
+const BLOCKED_TOAST = 'notifications-blocked';
 
 export class NotificationStore {
 	/**
@@ -202,8 +203,10 @@ export class NotificationStore {
 					title,
 					body
 				});
-				if (delivered) localStorage.removeItem(BLOCKED_NOTICE_KEY);
-				else this.noticeBlocked();
+				if (delivered) {
+					localStorage.removeItem(BLOCKED_NOTICE_KEY);
+					toast.dismiss(BLOCKED_TOAST);
+				} else this.noticeBlocked();
 			} catch (e) {
 				log.warn('NotificationStore', 'Native notification failed:', e);
 			}
@@ -226,6 +229,7 @@ export class NotificationStore {
 		localStorage.setItem(BLOCKED_NOTICE_KEY, '1');
 		log.warn('NotificationStore', 'Notification not delivered (not authorized)');
 		toast.warning('macOS is blocking Workbench notifications', {
+			id: BLOCKED_TOAST,
 			description: 'Allow them in System Settings to hear when a session needs you.',
 			duration: Infinity,
 			action: {

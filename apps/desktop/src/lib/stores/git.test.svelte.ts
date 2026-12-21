@@ -170,14 +170,20 @@ describe('GitStore', () => {
 			vi.useFakeTimers();
 			const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 			const commands = ['git_info', 'list_worktrees', 'git_status', 'git_log', 'git_stash_list'];
-			for (const command of commands)
+			// The host answers a stash read outside a repository with an empty list.
+			mockInvoke('git_stash_list', async () => {
+				await new Promise((r) => setTimeout(r, 10));
+				return [];
+			});
+			for (const command of commands.filter((c) => c !== 'git_stash_list'))
 				mockInvoke(command, () => {
 					throw 'fatal: not a git repository (or any of the parent directories): .git';
 				});
 			const refresh = async () => {
 				invokeSpy.mockClear();
-				await store.refreshGitState('/plain');
-				await vi.advanceTimersByTimeAsync(500);
+				const done = store.refreshGitState('/plain');
+				await vi.advanceTimersByTimeAsync(600);
+				await done;
 				return invokeSpy.mock.calls.map(([command]) => command).sort();
 			};
 

@@ -76,7 +76,8 @@ pub fn is_available() -> bool {
 /// Posts a notification. `identifier` is the replace key: reusing one replaces the
 /// existing banner instead of stacking, and comes back via `notification:action`.
 ///
-/// False means not delivered — unbundled, or authorization not (yet) granted.
+/// False means unbundled, or the person has turned notifications off. Blocks for the
+/// system's answer: not for the main thread.
 pub fn send(identifier: &str, title: &str, body: &str) -> bool {
     let (Ok(id), Ok(title), Ok(body)) = (
         CString::new(identifier),

@@ -22,6 +22,7 @@ use refname::RefNames;
 
 /// Run `fast`, or `cli` when it declines (`Ok(None)`) or fails. A failure is logged once per
 /// `kind`, so a repository layout gix can't read costs one warning, never a broken sidebar.
+/// Outside any repository the error says "not a git repository" whatever git's language.
 pub(crate) fn with_fallback<T>(
     kind: &'static str,
     fast: impl FnOnce() -> Result<Option<T>>,
@@ -31,9 +32,12 @@ pub(crate) fn with_fallback<T>(
     match fast() {
         Ok(Some(value)) => return Ok(value),
         Ok(None) => {}
+        Err(err) if is_no_repository(&err) => {
+            return cli().map_err(|e| anyhow::anyhow!("not a git repository: {e:#}"));
+        }
         Err(err) => {
             let mut warned = WARNED.lock().unwrap_or_else(|e| e.into_inner());
-            if !is_no_repository(&err) && !warned.contains(&kind) {
+            if !warned.contains(&kind) {
                 warned.push(kind);
                 log::warn!("gix {kind} failed, using the git CLI: {err:#}");
             }

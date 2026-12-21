@@ -221,6 +221,7 @@ describe('NotificationStore', () => {
 
 			delivered = true;
 			await post();
+			expect(toast.dismiss).toHaveBeenCalledWith(options.id);
 			delivered = false;
 			await post();
 			expect(toast.warning).toHaveBeenCalledTimes(2);

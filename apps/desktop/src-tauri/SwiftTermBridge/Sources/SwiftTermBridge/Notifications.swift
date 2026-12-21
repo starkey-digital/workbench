@@ -44,23 +44,21 @@ private final class NotificationDelegate: NSObject, UNUserNotificationCenterDele
 private let delegate = NotificationDelegate()
 
 private final class Answer: @unchecked Sendable {
-    var authorized = true
+    var denied = false
 }
 
 /// Asked on every post, as the person can change it in System Settings at any time.
-/// Blocks for the system's answer, so never call it on the main thread. No answer in
-/// time counts as authorized: the post itself then decides.
-private func isAuthorized() -> Bool {
+/// Blocks for the system's answer, so never call it on the main thread. A launch
+/// prompt still unanswered isn't a denial, nor is no answer in time.
+private func isDenied() -> Bool {
     let answer = Answer()
     let answered = DispatchSemaphore(value: 0)
     UNUserNotificationCenter.current().getNotificationSettings { settings in
-        answer.authorized =
-            settings.authorizationStatus == .authorized
-            || settings.authorizationStatus == .provisional
+        answer.denied = settings.authorizationStatus == .denied
         answered.signal()
     }
-    guard answered.wait(timeout: .now() + 2) == .success else { return true }
-    return answer.authorized
+    guard answered.wait(timeout: .now() + 2) == .success else { return false }
+    return answer.denied
 }
 
 /// `UNUserNotificationCenter.current()` raises an uncatchable Objective-C exception when
@@ -100,14 +98,15 @@ public func wb_notifications_init(
 
 /// Posts a notification. `identifier` doubles as the replace key — reusing one replaces
 /// the existing banner rather than stacking, and comes back on click so the caller can
-/// route to the right pane. Blocks briefly (see `isAuthorized`): not for the main thread.
+/// route to the right pane. Blocks briefly (see `isDenied`): not for the main thread.
+/// False when unbundled, or the person has turned notifications off.
 @_cdecl("wb_notification_send")
 public func wb_notification_send(
     identifier: UnsafePointer<CChar>?,
     title: UnsafePointer<CChar>?,
     body: UnsafePointer<CChar>?
 ) -> Bool {
-    guard isBundled(), isAuthorized(),
+    guard isBundled(), !isDenied(),
           let identifier, let title, let body
     else { return false }
 

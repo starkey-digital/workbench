@@ -293,9 +293,13 @@ where
         if let Some(result) = slot.cached(max) {
             return result.map_err(anyhow::Error::msg);
         }
+        let started = SystemTime::now();
         match tokio::task::spawn_blocking(fetch).await? {
             Ok(value) => {
-                *lock(&slot.good) = Some((SystemTime::now(), value.clone()));
+                // Changed under the run: the result may be from before it.
+                let changed = (self.changed_at)().is_some_and(|at| at >= started);
+                let at = if changed { started } else { SystemTime::now() };
+                *lock(&slot.good) = Some((at, value.clone()));
                 *lock(&slot.failed) = None;
                 self.save();
                 Ok(value)
@@ -649,6 +653,21 @@ mod tests {
         assert_eq!(rx.await.unwrap(), limit(2), "refreshed within the TTL");
         let settled = cache.get_with(None, false, || unreachable!("cached")).await;
         assert_eq!(settled.unwrap(), limit(2));
+
+        // An update that lands during a run leaves that run's result stale.
+        let raced = cache
+            .get_with(Some("raced".into()), false, || {
+                std::thread::sleep(Duration::from_millis(20));
+                *lock(&CHANGED) = Some(SystemTime::now());
+                std::thread::sleep(Duration::from_millis(20));
+                Ok(limit(3))
+            })
+            .await;
+        assert_eq!(raced.unwrap(), limit(3));
+        let rerun = cache
+            .get_with(Some("raced".into()), false, || Ok(limit(4)))
+            .await;
+        assert_eq!(rerun.unwrap(), limit(4));
     }
 
     #[tokio::test]

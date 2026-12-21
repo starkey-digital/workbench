@@ -32,6 +32,8 @@ test('a status or view goes once per change, at most every 500ms, its latest las
 	expect(send('status\np', line('a'), false, 10_100)).toBe(true); // unchanged: nothing to send
 	expect(send('status\np', line('b'), false, 10_200)).toBe(false); // too soon: waits for the flush
 	expect(send('status\np', line('c'), false, 10_600)).toBe(true);
+	// Withdrawn, as a standing line outlives this file: `link` is one module for every test.
+	expect(send('status\np', line(''), true, 11_200)).toBe(true);
 });
 
 test('drawings are measured as the server measures requests: UTF-8 bytes', () => {
