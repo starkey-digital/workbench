@@ -23,6 +23,8 @@ export class ControlPlaneStore {
 	projects = $state<ProjectConfig[]>([]);
 	/** Worktrees per project path, loaded on demand. */
 	worktrees = $state<Record<string, WorktreeInfo[]>>({});
+	/** Why a project's worktrees couldn't be asked for (the host didn't answer), by path. */
+	worktreeErrors = $state<Record<string, string>>({});
 	/** GitHub web URL per project path (null when it has none), loaded on demand. */
 	githubUrls = $state<Record<string, string | null>>({});
 	loading = $state(false);
@@ -32,6 +34,8 @@ export class ControlPlaneStore {
 	private githubUrlsInFlight = new Set<string>();
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal bookkeeping only
 	private worktreesRequested = new Set<string>();
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal bookkeeping only
+	private worktreesInFlight = new Set<string>();
 	/** Calls started so far, and how many had started when `error` was set. */
 	private runs = 0;
 	private errorAt = 0;
@@ -59,7 +63,7 @@ export class ControlPlaneStore {
 		await Promise.all([
 			this.loadProjects(),
 			...Object.keys(this.githubUrls).map((path) => this.fetchGithubUrl(path)),
-			...Object.keys(this.worktrees).map((path) => this.fetchWorktrees(path))
+			...[...this.worktreesRequested].map((path) => this.fetchWorktrees(path))
 		]);
 		this.loading = false;
 	}
@@ -112,6 +116,7 @@ export class ControlPlaneStore {
 	}
 
 	async loadWorktrees(projectPath: string) {
+		this.worktreesRequested.add(projectPath);
 		const list = await this.run(() =>
 			this.transport.invoke('list_worktrees', { path: projectPath })
 		);
@@ -119,21 +124,29 @@ export class ControlPlaneStore {
 	}
 
 	/** Loads once per path, quietly: a folder that isn't a git repo has no worktrees, not an error.
-	 *  `refresh()` re-fetches the loaded ones. */
+	 *  A host that didn't answer leaves the path unset with its `worktreeErrors`, so another call
+	 *  tries again. `refresh()` re-fetches every path asked for. */
 	async ensureWorktrees(projectPath: string) {
-		if (this.worktreesRequested.has(projectPath)) return;
+		if (projectPath in this.worktrees || this.worktreesInFlight.has(projectPath)) return;
 		this.worktreesRequested.add(projectPath);
+		this.worktreesInFlight.add(projectPath);
 		await this.fetchWorktrees(projectPath);
+		this.worktreesInFlight.delete(projectPath);
 	}
 
 	private async fetchWorktrees(projectPath: string) {
-		let list: WorktreeInfo[];
+		let list = this.worktrees[projectPath];
+		let error: string | undefined;
 		try {
 			list = await this.transport.invoke('list_worktrees', { path: projectPath });
-		} catch {
-			list = this.worktrees[projectPath] ?? [];
+		} catch (e) {
+			// Only an answer has a status: git refused the folder.
+			if ((e as { status?: number }).status !== undefined) list ??= [];
+			else if (!list) error = e instanceof Error ? e.message : String(e);
 		}
-		this.worktrees = { ...this.worktrees, [projectPath]: list };
+		if (list) this.worktrees = { ...this.worktrees, [projectPath]: list };
+		const { [projectPath]: _, ...errors } = this.worktreeErrors;
+		this.worktreeErrors = error ? { ...errors, [projectPath]: error } : errors;
 	}
 
 	/** Loads once per path; `refresh()` re-fetches the loaded ones. */
@@ -161,14 +174,15 @@ export class ControlPlaneStore {
 		return this.run(() => this.addWorktree(projectPath, branch, true));
 	}
 
-	/** Checks out `branch` (made when `newBranch`) in a new worktree and answers its path.
+	/** Checks out `branch` (made when `newBranch`) in a new worktree and answers its path, spelled as
+	 *  the list has it: the host takes no other spelling (a project behind a symlink has two).
 	 *  Throws, so the form that asked can show why. The host picks the base and folder. */
 	async addWorktree(projectPath: string, branch: string, newBranch: boolean): Promise<string> {
 		const path = await this.transport.invoke('create_worktree', {
 			request: { repoPath: projectPath, branch, newBranch }
 		});
 		await this.loadWorktrees(projectPath);
-		return path;
+		return this.worktrees[projectPath]?.find((w) => w.branch === branch)?.path ?? path;
 	}
 
 	/** Removes a worktree's folder (and, asked, its branch: `git branch -d`, so unmerged work stays).

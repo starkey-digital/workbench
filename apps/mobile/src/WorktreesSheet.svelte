@@ -17,6 +17,7 @@
 		client,
 		projectPath,
 		worktrees,
+		own,
 		picked,
 		onPick,
 		onNew,
@@ -25,6 +26,8 @@
 		client: MobileClient;
 		projectPath: string;
 		worktrees: WorktreeInfo[];
+		/** The one that is the project's own folder. */
+		own: WorktreeInfo | undefined;
 		picked: WorktreeInfo | undefined;
 		onPick: (worktree: WorktreeInfo) => void;
 		onNew: () => void;
@@ -41,7 +44,7 @@
 		{#each worktrees as w (w.path)}
 			{@const open = panesIn(client.panes, {
 				projectPath,
-				worktreePath: w.isMain ? undefined : w.path
+				worktreePath: w === own ? undefined : w.path
 			}).length}
 			<MenuRow
 				icon={w.isMain ? FolderGitIcon : GitBranchIcon}

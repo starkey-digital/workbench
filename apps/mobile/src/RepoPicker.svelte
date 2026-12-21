@@ -9,7 +9,9 @@
 	 *  box. Picking one clears the typed one and typing clears the pick. */
 	let { flow }: { flow: NewProjectFlow } = $props();
 
-	let text = $state('');
+	// Seeded, so choosing where the clone goes and coming back keeps what was typed.
+	// svelte-ignore state_referenced_locally
+	let text = $state(flow.url);
 	const repos = $derived.by(() => {
 		const q = text.trim().toLowerCase();
 		return q

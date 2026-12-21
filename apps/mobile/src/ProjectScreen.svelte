@@ -5,6 +5,7 @@
 	import FolderTreeIcon from '@lucide/svelte/icons/folder-tree';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import HistoryIcon from '@lucide/svelte/icons/history';
+	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import StarIcon from '@lucide/svelte/icons/star';
@@ -13,6 +14,7 @@
 	import { onMount } from 'svelte';
 	import type { ProjectConfig, WorktreeInfo } from '@workbench/types';
 	import { useBack } from './back-navigation';
+	import { ownCheckout } from './checkouts.ts';
 	import type { MobileClient } from './client.svelte.ts';
 	import { iconButton } from './controls.ts';
 	import { baseName, paneActivity, pathKey, repoLabel, tildePath } from './home-format.ts';
@@ -22,6 +24,8 @@
 	import Notice from './Notice.svelte';
 	import { openExternal } from './open-external.ts';
 	import { panesIn, paneTitle } from './panes.ts';
+	import { projectAccount } from './project-account.ts';
+	import type { ReviewFolder } from './project-review.svelte';
 	import ProjectReviewSheet from './ProjectReviewSheet.svelte';
 	import ProjectSettingsSheet from './ProjectSettingsSheet.svelte';
 	import RemoveWorktreeSheet from './RemoveWorktreeSheet.svelte';
@@ -38,15 +42,25 @@
 	const favourite = $derived(client.projectPrefs.favourites.has(project.path));
 	const githubUrl = $derived(store.githubUrls[project.path]);
 
-	/** A git checkout lists at least itself; any other folder has none, and undefined is still loading. */
+	/** A git checkout lists at least itself and any other folder none; undefined until the host answers. */
 	const checkouts = $derived<WorktreeInfo[] | undefined>(store.worktrees[project.path]);
+	const loadError = $derived(store.worktreeErrors[project.path]);
+	const own = $derived(ownCheckout(checkouts ?? [], project.path));
+	/** The picked checkout, when it isn't the project's own folder. */
 	const worktree = $derived(
 		home.worktree === null
 			? undefined
-			: checkouts?.find((w) => !w.isMain && pathKey(w.path) === pathKey(home.worktree!))
+			: checkouts?.find((w) => w !== own && pathKey(w.path) === pathKey(home.worktree!))
 	);
-	const checkout = $derived(worktree ?? checkouts?.find((w) => w.isMain));
-	const others = $derived((checkouts?.length ?? 1) - 1);
+	const checkout = $derived(worktree ?? own);
+	const detail = $derived.by(() => {
+		if (!checkout?.isMain)
+			return worktree ? `Worktree ${baseName(worktree.path)}` : 'Project folder';
+		const linked = checkouts!.length - 1;
+		return linked > 0
+			? `Main checkout, ${linked} ${linked === 1 ? 'worktree' : 'worktrees'}`
+			: 'Main checkout';
+	});
 	const folder = $derived({
 		projectPath: project.path,
 		worktreePath: worktree?.path,
@@ -54,7 +68,9 @@
 	});
 	const sessions = $derived(panesIn(client.panes, folder));
 
-	let sheet = $state<'worktrees' | 'new' | 'settings' | 'history' | 'changes' | null>(null);
+	let sheet = $state<'worktrees' | 'new' | 'settings' | null>(null);
+	/** Holds the folder it was opened on: another device can remove a worktree while it shows. */
+	let review = $state.raw<{ folder: ReviewFolder; tab: 'history' | 'changes' } | null>(null);
 	/** The worktree being removed: it leaves `checkouts` while its sheet still has things to say. */
 	let removing = $state.raw<WorktreeInfo | null>(null);
 	const closeSheet = () => (sheet = null);
@@ -92,16 +108,12 @@
 	<main class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 py-4">
 		<Notice {client} />
 
-		{#if checkout}
+		{#if checkouts?.length}
 			<MenuGroup>
 				<MenuRow
 					icon={GitBranchIcon}
-					label={checkout.branch || '(detached)'}
-					detail={worktree
-						? `Worktree ${baseName(worktree.path)}`
-						: others > 0
-							? `Main checkout, ${others} ${others === 1 ? 'worktree' : 'worktrees'}`
-							: 'Main checkout'}
+					label={checkout ? checkout.branch || '(detached)' : baseName(project.path)}
+					{detail}
 					mono
 					onclick={() => (sheet = 'worktrees')}
 				>
@@ -110,6 +122,15 @@
 						<ChevronsUpDownIcon class="size-4.5 shrink-0 text-wb-ink-soft" />
 					{/snippet}
 				</MenuRow>
+			</MenuGroup>
+		{:else if loadError}
+			<MenuGroup>
+				<MenuRow
+					icon={RefreshCwIcon}
+					label="Couldn't load worktrees. Try again"
+					detail={loadError}
+					onclick={() => void store.ensureWorktrees(project.path)}
+				/>
 			</MenuGroup>
 		{/if}
 
@@ -144,14 +165,14 @@
 				icon={HistoryIcon}
 				label="Past conversations"
 				more
-				onclick={() => (sheet = 'history')}
+				onclick={() => (review = { folder, tab: 'history' })}
 			/>
 			{#if checkouts?.length !== 0}
 				<MenuRow
 					icon={FileDiffIcon}
 					label="Uncommitted changes"
 					more
-					onclick={() => (sheet = 'changes')}
+					onclick={() => (review = { folder, tab: 'changes' })}
 				/>
 			{/if}
 			<MenuRow
@@ -170,7 +191,7 @@
 			{/if}
 		</MenuGroup>
 
-		{#if worktree}
+		{#if worktree && !worktree.isMain}
 			<MenuGroup>
 				<MenuRow
 					icon={Trash2Icon}
@@ -207,9 +228,10 @@
 		{client}
 		projectPath={project.path}
 		worktrees={checkouts ?? []}
+		{own}
 		picked={checkout}
 		onPick={(w) => {
-			home.worktree = w.isMain ? null : w.path;
+			home.worktree = w === own ? null : w.path;
 			sheet = null;
 		}}
 		onNew={() => (sheet = 'new')}
@@ -225,12 +247,12 @@
 	/>
 {:else if sheet === 'settings'}
 	<ProjectSettingsSheet {client} {project} onClose={closeSheet} />
-{:else if sheet}
+{:else if review}
 	<ProjectReviewSheet
 		{client}
-		{folder}
-		initialTab={sheet}
-		accountId={project.claudeAccountId ?? client.accountId}
-		onClose={closeSheet}
+		folder={review.folder}
+		initialTab={review.tab}
+		accountId={projectAccount(project.claudeAccountId, client.accounts, client.accountId)}
+		onClose={() => (review = null)}
 	/>
 {/if}

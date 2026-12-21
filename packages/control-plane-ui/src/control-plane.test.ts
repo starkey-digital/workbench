@@ -62,11 +62,46 @@ describe('ControlPlaneStore', () => {
 
 		it('treats a folder git refuses as having no worktrees, without an error', async () => {
 			transport.mockInvoke('list_worktrees', () => {
-				throw new Error('not a git repository');
+				throw Object.assign(new Error('not a git repository'), { status: 500 });
 			});
 			await store.ensureWorktrees('/plain');
 			expect(store.worktrees['/plain']).toEqual([]);
+			expect(store.worktreeErrors).toEqual({});
 			expect(store.error).toBeNull();
+		});
+
+		it("keeps a host that didn't answer apart from that, and tries again", async () => {
+			let up = false;
+			transport.mockInvoke('list_projects', () => []);
+			transport.mockInvoke('list_worktrees', () => {
+				if (!up) throw new Error('timed out');
+				return [{ path: '/a', branch: 'main', isMain: true }];
+			});
+			await store.ensureWorktrees('/a');
+			expect(store.worktrees['/a']).toBeUndefined();
+			expect(store.worktreeErrors['/a']).toBe('timed out');
+
+			up = true;
+			await store.ensureWorktrees('/a');
+			expect(store.worktrees['/a']).toHaveLength(1);
+			expect(store.worktreeErrors).toEqual({});
+
+			up = false;
+			await store.refresh();
+			expect(store.worktrees['/a']).toHaveLength(1);
+		});
+
+		it("refresh loads a path the host didn't answer for", async () => {
+			let up = false;
+			transport.mockInvoke('list_projects', () => []);
+			transport.mockInvoke('list_worktrees', () => {
+				if (!up) throw new Error('timed out');
+				return [{ path: '/a', branch: 'main', isMain: true }];
+			});
+			await store.ensureWorktrees('/a');
+			up = true;
+			await store.refresh();
+			expect(store.worktrees['/a']).toHaveLength(1);
 		});
 
 		it('refresh re-fetches the loaded paths', async () => {
@@ -165,6 +200,15 @@ describe('ControlPlaneStore', () => {
 		expect(store.worktrees['/a']).toHaveLength(1);
 		await expect(store.addWorktree('/a', 'fix', false)).rejects.toThrow(/checked out/);
 		expect(store.error).toBeNull();
+	});
+
+	it("addWorktree answers the path as the list spells it, not as the project's symlink does", async () => {
+		transport.mockInvoke('create_worktree', () => '/link/a-fix');
+		transport.mockInvoke('list_worktrees', () => [
+			{ path: '/real/a', branch: 'main' },
+			{ path: '/real/a-fix', branch: 'fix' }
+		]);
+		expect(await store.addWorktree('/link/a', 'fix', true)).toBe('/real/a-fix');
 	});
 
 	it('removeWorktree drops the row at once, sends the options and re-lists', async () => {

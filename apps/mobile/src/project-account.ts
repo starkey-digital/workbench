@@ -17,6 +17,15 @@ export function unknownAccount(option: string, accounts: Pick<ClaudeAccount, 'id
 	);
 }
 
+/** The account a project's Claude sessions run under: its own, unless the host no longer has it. */
+export function projectAccount(
+	id: string | undefined,
+	accounts: Pick<ClaudeAccount, 'id'>[],
+	active: string | undefined
+): string | undefined {
+	return id === undefined || unknownAccount(accountOption(id), accounts) ? active : id;
+}
+
 export function accountFromOption(option: string): string | undefined {
 	if (option === FOLLOW_ACTIVE) return undefined;
 	return option === DEFAULT_LOGIN ? '' : option;
