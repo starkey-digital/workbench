@@ -134,24 +134,43 @@ fn fetch(cwd: &str, known: Option<u64>) -> Result<Option<PrState>> {
 struct Checkout {
     /// Whose repositories it fetches from and pushes to, lower case.
     owners: HashSet<String>,
-    /// Its newest commits.
-    commits: HashSet<String>,
+    /// Its newest commits, `HEAD` first.
+    commits: Vec<String>,
 }
 
 impl Checkout {
-    /// The PR comes from one of its repositories and holds a commit of its own.
-    /// Which remote a branch is pushed to can't be read from git reliably, so
-    /// that alone isn't asked.
-    fn owns(&self, pr: &Value) -> bool {
-        let owner = pr["headRepositoryOwner"]["login"].as_str().unwrap_or("");
-        self.owners.contains(&owner.to_ascii_lowercase())
-            && pr["own"]["nodes"].as_array().is_some_and(|commits| {
-                commits.iter().any(|c| {
-                    c["commit"]["oid"]
-                        .as_str()
-                        .is_some_and(|oid| self.commits.contains(oid))
-                })
-            })
+    /// How far the PR is from being this checkout's, least first: its head is
+    /// `HEAD`, else how far back their newest shared commit is. `None` when it
+    /// comes from another repository or shares none. Which remote a branch is
+    /// pushed to can't be read from git reliably, so that isn't asked.
+    fn distance(&self, pr: &Value) -> Option<(bool, usize)> {
+        let owner = pr["headRepositoryOwner"]["login"].as_str()?;
+        if !self.owners.contains(&owner.to_ascii_lowercase()) {
+            return None;
+        }
+        let shared = |oid: &Value| self.commits.iter().position(|c| oid == c.as_str());
+        let head = shared(&pr["headRefOid"]);
+        let newest = pr["own"]["nodes"]
+            .as_array()?
+            .iter()
+            .filter_map(|c| shared(&c["commit"]["oid"]))
+            .chain(head)
+            .min()?;
+        Some((head != Some(0), newest))
+    }
+
+    /// The nearest PR; none when two are as near.
+    fn own<'a>(&self, open: &'a [Value]) -> Option<&'a Value> {
+        let mut near: Vec<_> = open
+            .iter()
+            .filter_map(|pr| Some((self.distance(pr)?, pr)))
+            .collect();
+        near.sort_by_key(|(distance, _)| *distance);
+        match near.as_slice() {
+            [first, second, ..] if first.0 == second.0 => None,
+            [first, ..] => Some(first.1),
+            [] => None,
+        }
     }
 }
 
@@ -184,7 +203,7 @@ fn pick(body: &Value, checkout: &Checkout) -> Option<PrState> {
         // Followed already: its commits may since have been rewritten here.
         open.iter()
             .find(|pr| known.is_some_and(|k| k["number"] == pr["number"]))
-            .or_else(|| open.iter().find(|pr| checkout.owns(pr)))
+            .or_else(|| checkout.own(open))
     };
     known
         .filter(|pr| pr["state"] != "OPEN")
@@ -270,7 +289,8 @@ pub fn look(cwd: &str, watch: &PrWatch) -> Result<Option<Step>> {
 fn step(watch: &PrWatch, pr: &PrState, now: DateTime<Utc>) -> Step {
     let mut next = watch.clone();
     next.pr = Some(pr.number);
-    let mut told = next.told.remove(&pr.number).unwrap_or_else(|| PrTold {
+    let key = pr.number.to_string();
+    let mut told = next.told.remove(&key).unwrap_or_else(|| PrTold {
         feedback_after: watch.feedback_after.clone(),
         ..PrTold::default()
     });
@@ -283,6 +303,10 @@ fn step(watch: &PrWatch, pr: &PrState, now: DateTime<Utc>) -> Step {
             )
         });
         next.pr = None;
+        if pr.state != "MERGED" {
+            // It may be reopened.
+            next.told.insert(key, told);
+        }
         return Step {
             watch: Some(next),
             prompt,
@@ -309,7 +333,7 @@ fn step(watch: &PrWatch, pr: &PrState, now: DateTime<Utc>) -> Step {
         told.feedback_after = last.at.clone();
     }
     if news.is_empty() {
-        next.told.insert(pr.number, told);
+        next.told.insert(key, told);
         return Step {
             watch: Some(next),
             prompt: None,
@@ -318,7 +342,7 @@ fn step(watch: &PrWatch, pr: &PrState, now: DateTime<Utc>) -> Step {
 
     told.rounds += 1;
     let over = told.rounds >= MAX_ROUNDS;
-    next.told.insert(pr.number, told);
+    next.told.insert(key, told);
     let mut prompt = format!("[Workbench PR watch] {name} needs attention:\n");
     for line in &news {
         prompt.push_str(&format!("- {line}\n"));

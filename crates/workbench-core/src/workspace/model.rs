@@ -102,9 +102,11 @@ pub struct PrWatch {
     pub pr: Option<u64>,
     /// When it was turned on (RFC 3339, UTC): feedback from before isn't news.
     pub feedback_after: String,
-    /// By PR, so one keeps its own while another branch is checked out.
+    /// By PR number, so one keeps its own while another branch is checked out.
+    /// A string: serde can't read a number key back through the saved file's
+    /// `flatten`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub told: BTreeMap<u64, PrTold>,
+    pub told: BTreeMap<String, PrTold>,
 }
 
 /// What the session was told about one PR.

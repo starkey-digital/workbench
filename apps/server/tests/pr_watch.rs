@@ -130,7 +130,7 @@ async fn a_watching_chat_is_told_once_about_a_failed_check() {
     let told = || {
         let panes = managers.workspace.panes(|p| p.id == pane);
         let watch = panes[0].pane.pr_watch.clone().unwrap_or_default();
-        watch.told.get(&7).map_or(0, |t| t.rounds)
+        watch.told.get("7").map_or(0, |t| t.rounds)
     };
 
     watch(true).await;

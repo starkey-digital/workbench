@@ -16,7 +16,7 @@ fn watch() -> PrWatch {
 }
 
 fn rounds(watch: &PrWatch) -> u32 {
-    watch.told[&7].rounds
+    watch.told["7"].rounds
 }
 
 fn check(name: &str, bucket: &str, ended: &str) -> GitHubCheckDetail {
@@ -164,7 +164,18 @@ fn a_merge_is_told_and_the_next_pr_starts_afresh() {
     assert_eq!(next, watch());
 
     pr.state = "CLOSED".into();
-    assert_eq!(quiet(&following, &pr), watch());
+    assert_eq!(quiet(&following, &pr).pr, None);
+}
+
+#[test]
+fn a_reopened_pr_keeps_what_was_told() {
+    let mut pr = open_pr();
+    pr.checks = vec![check("rust", "fail", "2026-12-20T11:00:00Z")];
+    let (next, _) = told(&watch(), &pr);
+    pr.state = "CLOSED".into();
+    let next = quiet(&next, &pr);
+    pr.state = "OPEN".into();
+    assert_eq!(rounds(&quiet(&next, &pr)), 1);
 }
 
 #[test]
@@ -172,7 +183,7 @@ fn the_last_round_ends_the_watch() {
     let mut pr = open_pr();
     pr.checks = vec![check("rust", "fail", "2026-12-20T11:00:00Z")];
     let mut last = quiet(&watch(), &open_pr());
-    last.told.get_mut(&7).unwrap().rounds = MAX_ROUNDS - 1;
+    last.told.get_mut("7").unwrap().rounds = MAX_ROUNDS - 1;
     let step = step(&last, &pr, now());
     assert_eq!(step.watch, None);
     assert!(step.prompt.unwrap().contains("stopped watching"));
@@ -220,6 +231,14 @@ fn a_pr_is_the_checkouts_when_it_holds_its_commits() {
     // A stranger's fork that took the branch's commits.
     let copied = holding(node(1, "stranger"), &["c1", "x2"]);
     assert_eq!(number(json!([copied]), json!(null)), None);
+    // Both share a commit: the one with the newer is ours, and a tie is nobody's.
+    let forked = || holding(node(2, "org"), &["c0", "x1"]);
+    let ahead = || holding(node(4, "org"), &["c1", "x1"]);
+    assert_eq!(number(json!([forked(), mine()]), json!(null)), Some(3));
+    assert_eq!(number(json!([ahead(), mine()]), json!(null)), None);
+    let mut exact = mine();
+    exact["headRefOid"] = json!("c1");
+    assert_eq!(number(json!([ahead(), exact]), json!(null)), Some(3));
     // Followed, and rebased here since.
     let rebased = || holding(node(3, "me"), &["old"]);
     assert_eq!(number(json!([theirs(), rebased()]), rebased()), Some(3));
