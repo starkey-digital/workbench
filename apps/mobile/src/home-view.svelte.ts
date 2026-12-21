@@ -1,14 +1,19 @@
-import { SvelteSet } from 'svelte/reactivity';
-
 /** Home's own view state, kept on the client so opening a session and coming Back doesn't reset it. */
 export class HomeView {
 	query = $state('');
-	/** Expanded project rows, by path. */
-	readonly expanded = new SvelteSet<string>();
+	/** The project whose screen is open, by path; null on the list. */
+	project = $state<string | null>(null);
+	/** The worktree picked on that screen, by path; null for the project's own folder. */
+	worktree = $state<string | null>(null);
 	/** Not reactive: read once when Home mounts. */
 	scrollTop = 0;
 
-	toggle(path: string): void {
-		if (!this.expanded.delete(path)) this.expanded.add(path);
+	openProject(path: string): void {
+		this.project = path;
+		this.worktree = null;
 	}
+
+	closeProject = (): void => {
+		this.project = null;
+	};
 }

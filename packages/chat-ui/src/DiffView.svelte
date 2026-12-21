@@ -55,7 +55,7 @@
 	<pre
 		class="overflow-x-auto rounded-md bg-wb-bg p-3 font-mono text-[11px] leading-relaxed">{#each text.split('\n') as line, i (i)}<span
 				class={cn(line.startsWith('+') && 'text-wb-ok', line.startsWith('-') && 'text-wb-err')}
-				>{line}&#10;</span
+				>{line + '\n'}</span
 			>{/each}</pre>
 {:else}
 	<div class="flex flex-col gap-2">

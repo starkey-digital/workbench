@@ -5,8 +5,9 @@ import {
 	accountOption,
 	DEFAULT_LOGIN,
 	FOLLOW_ACTIVE,
+	projectAccount,
 	unknownAccount
-} from './project-sheet.svelte';
+} from './project-account.ts';
 import { FolderBrowser } from '@workbench/control-plane-ui';
 
 it("maps a project's account to an option and back", () => {
@@ -19,6 +20,15 @@ it("maps a project's account to an option and back", () => {
 	expect(unknownAccount('unknown', accounts)).toBe(true);
 	expect(unknownAccount('work', accounts)).toBe(false);
 	expect(unknownAccount(FOLLOW_ACTIVE, [])).toBe(false);
+});
+
+it('falls back to the active account when a project has none, or one the host removed', () => {
+	const accounts = [{ id: 'work' }, { id: 'home' }];
+	expect(projectAccount('work', accounts, 'home')).toBe('work');
+	expect(projectAccount('', accounts, 'home')).toBe('');
+	expect(projectAccount(undefined, accounts, 'home')).toBe('home');
+	expect(projectAccount('gone', accounts, 'home')).toBe('home');
+	expect(projectAccount('gone', [], undefined)).toBeUndefined();
 });
 
 it('keeps the newest folder when an older listing arrives late, and reports errors', async () => {

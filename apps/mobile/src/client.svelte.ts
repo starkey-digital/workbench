@@ -77,7 +77,7 @@ export class MobileClient {
 	notice = $state<string | null>(null);
 	/** The open screen and a start in flight; it closes when its pane leaves the host's model. */
 	screens = $state.raw(this.newScreens());
-	/** Home's search, open rows and scroll on this machine; kept while a pane's screen is up. */
+	/** Home's search, open project and scroll on this machine; kept while a pane's screen is up. */
 	home = $state.raw(new HomeView());
 	/** Approvals answered from Home, by request id, until the host clears them (or `ANSWER_HOLD_MS`). */
 	readonly answering = new SvelteMap<string, ApprovalDecision>();

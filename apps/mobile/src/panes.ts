@@ -1,3 +1,4 @@
+import { pathKey } from '@workbench/control-plane-ui';
 import {
 	baseName,
 	type ServerWorkspace as Workspace,
@@ -31,6 +32,16 @@ export function findPane(
 				(!!sessionId && (pane.sessionId === sessionId || !!pane.previousIds?.includes(sessionId)))
 		) ?? null
 	);
+}
+
+/** The panes open in a folder: a worktree's, else the main checkout's. Paths are compared as
+ *  `pathKey`s, since git and the host can spell one folder differently. */
+export function panesIn(
+	entries: PaneEntry[],
+	folder: { projectPath: string; worktreePath?: string }
+): PaneEntry[] {
+	const key = pathKey(folder.worktreePath ?? folder.projectPath);
+	return entries.filter(({ workspace: w }) => pathKey(w.worktreePath ?? w.projectPath) === key);
 }
 
 /** "project" or "project · branch". */

@@ -1,8 +1,11 @@
 <script lang="ts">
+	import CheckIcon from '@lucide/svelte/icons/check';
 	import CloudIcon from '@lucide/svelte/icons/cloud';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import { AgentIcon } from '@workbench/ui/agent-icon';
 	import type { MobileClient } from './client.svelte.ts';
+	import { field, fieldLabel, primaryButton, secondaryButton } from './controls.ts';
+	import Segmented from './Segmented.svelte';
 	import Sheet from './Sheet.svelte';
 	import { NewWorktreeFlow } from './worktree-flows.svelte.ts';
 
@@ -11,8 +14,15 @@
 		client,
 		projectPath,
 		name,
+		onCreated,
 		onClose
-	}: { client: MobileClient; projectPath: string; name: string; onClose: () => void } = $props();
+	}: {
+		client: MobileClient;
+		projectPath: string;
+		name: string;
+		onCreated: (worktreePath: string) => void;
+		onClose: () => void;
+	} = $props();
 
 	// svelte-ignore state_referenced_locally
 	const flow = new NewWorktreeFlow(client.store!, projectPath);
@@ -20,55 +30,44 @@
 	async function create(startClaude: boolean) {
 		const worktreePath = await flow.create();
 		if (!worktreePath) return;
+		onCreated(worktreePath);
 		onClose();
 		if (startClaude) await client.start('claude', { projectPath, worktreePath });
 	}
-
-	const field =
-		'h-10 w-full rounded-lg border border-wb-hair bg-wb-panel2 px-3 font-mono text-[13px] text-wb-ink placeholder:text-wb-ink-soft focus:border-wb-ink-soft focus:outline-none';
 </script>
 
-<Sheet label="New worktree in {name}" onClose={flow.busy ? undefined : onClose}>
+<Sheet
+	label="New worktree in {name}"
+	title="New worktree in {name}"
+	tall={flow.mode === 'existing'}
+	onClose={flow.busy ? undefined : onClose}
+>
 	<form
-		class="flex flex-col gap-3 text-sm"
+		id="new-worktree"
+		class="flex flex-col gap-4"
 		onsubmit={(e) => {
 			e.preventDefault();
 			void create(false);
 		}}
 	>
-		<div class="flex items-center gap-2">
-			<h2 class="min-w-0 flex-1 truncate font-semibold">New worktree</h2>
-			<button
-				type="button"
-				class="h-9 rounded-lg border border-wb-hair px-3 text-xs disabled:opacity-50"
-				disabled={flow.busy}
-				onclick={onClose}>Cancel</button
-			>
-		</div>
-		<p class="-mt-1 truncate text-xs text-wb-ink-mute">{name}</p>
-
-		<div class="flex gap-1 rounded-lg bg-wb-panel2 p-0.5" role="tablist">
-			{#each [['new', 'New branch'], ['existing', 'Existing branch']] as const as [mode, text] (mode)}
-				<button
-					type="button"
-					role="tab"
-					aria-selected={flow.mode === mode}
-					class={[
-						'h-8 flex-1 rounded-md text-[12.5px] font-medium',
-						flow.mode === mode ? 'bg-wb-panel text-wb-ink shadow-sm' : 'text-wb-ink-soft'
-					]}
-					disabled={flow.busy}
-					onclick={() => flow.setMode(mode)}>{text}</button
-				>
-			{/each}
-		</div>
+		<Segmented
+			label="Branch"
+			value={flow.mode}
+			options={[
+				{ id: 'new', label: 'New branch' },
+				{ id: 'existing', label: 'Existing branch' }
+			]}
+			disabled={flow.busy}
+			onPick={(mode) => flow.setMode(mode)}
+		/>
 
 		{#if flow.mode === 'new'}
-			<label class="flex flex-col gap-1.5 text-[12px] font-semibold text-wb-ink-mute"
+			<label class={fieldLabel}
 				>Branch name
 				<!-- svelte-ignore a11y_autofocus -->
 				<input
-					class={field}
+					class="{field} font-mono"
+					enterkeyhint="done"
 					bind:value={flow.name}
 					placeholder="feature/my-change"
 					autocapitalize="off"
@@ -78,47 +77,46 @@
 					disabled={flow.busy}
 				/>
 			</label>
-			<p class="text-[11.5px] text-wb-ink-soft">
-				Branches off the host's default base (its worktree settings), in a folder of its own.
+			<p class="text-[13px] text-wb-ink-mute">
+				Starts from the base branch in the host's worktree settings, in a folder of its own.
 			</p>
 		{:else if flow.branchesError}
-			<div class="flex flex-col gap-2 rounded-lg border border-wb-err/40 bg-wb-err/10 p-3">
-				<p class="font-mono text-[11px] break-all text-wb-err">{flow.branchesError}</p>
-				<button
-					type="button"
-					class="h-8 self-start rounded-lg border border-wb-hair px-3 text-xs"
-					onclick={() => flow.loadBranches()}>Retry</button
+			<div class="flex flex-col gap-3 rounded-2xl border border-wb-err/40 bg-wb-err/10 p-4">
+				<p class="font-mono text-[12px] break-all text-wb-err">{flow.branchesError}</p>
+				<button type="button" class={secondaryButton} onclick={() => flow.loadBranches()}
+					>Retry</button
 				>
 			</div>
 		{:else}
 			<ul
-				class="flex max-h-[40vh] flex-col overflow-y-auto rounded-lg border border-wb-hair-soft"
+				class="divide-y divide-wb-hair-soft overflow-hidden rounded-2xl border border-wb-hair-soft"
 				aria-label="Branches"
 			>
 				{#each flow.free as b (b.name)}
 					{@const picked = flow.existing === b.name}
-					<li class="border-b border-wb-hair-soft last:border-b-0">
+					<li>
 						<button
 							type="button"
 							class={[
-								'flex min-h-11 w-full items-center gap-2.5 px-3 text-left active:bg-wb-panel2',
-								picked && 'bg-wb-accent/10'
+								'flex min-h-12 w-full items-center gap-3 px-4 text-left active:bg-wb-panel2',
+								picked && 'bg-wb-accent/[0.07]'
 							]}
 							aria-pressed={picked}
 							disabled={flow.busy}
 							onclick={() => (flow.existing = b.name)}
 						>
 							{#if b.remote}
-								<CloudIcon class="size-3.5 shrink-0 text-wb-ink-soft" />
+								<CloudIcon class="size-4.5 shrink-0 text-wb-ink-soft" />
 							{:else}
-								<GitBranchIcon class="size-3.5 shrink-0 text-wb-ink-soft" />
+								<GitBranchIcon class="size-4.5 shrink-0 text-wb-ink-soft" />
 							{/if}
-							<span class="min-w-0 flex-1 truncate font-mono text-[12.5px]">{b.name}</span>
-							{#if b.remote}<span class="shrink-0 text-[10.5px] text-wb-ink-soft">remote</span>{/if}
+							<span class="min-w-0 flex-1 truncate font-mono text-[14px]">{b.name}</span>
+							{#if b.remote}<span class="shrink-0 text-[13px] text-wb-ink-mute">remote</span>{/if}
+							{#if picked}<CheckIcon class="size-5 shrink-0 text-wb-accent" />{/if}
 						</button>
 					</li>
 				{:else}
-					<li class="px-3 py-3 text-xs text-wb-ink-soft" role="status">
+					<li class="px-4 py-4 text-[14px] text-wb-ink-mute" role="status">
 						{flow.branchesLoading
 							? 'Loading branches…'
 							: 'Every branch is already checked out somewhere.'}
@@ -126,25 +124,28 @@
 				{/each}
 			</ul>
 		{/if}
-
-		{#if flow.error}<p class="text-xs break-words text-wb-err" role="alert">{flow.error}</p>{/if}
-
+	</form>
+	{#snippet footer()}
+		{#if flow.error}
+			<p class="text-[13px] break-words text-wb-err" role="alert">{flow.error}</p>
+		{/if}
 		<div class="flex gap-2">
 			<button
 				type="submit"
-				class="h-10 flex-1 rounded-lg border border-wb-hair bg-wb-panel2 text-[13px] font-medium active:bg-wb-panel disabled:opacity-50"
+				form="new-worktree"
+				class="{secondaryButton} flex-1"
 				disabled={!flow.branch || flow.busy}
 			>
 				{flow.busy ? 'Creating…' : 'Create'}
 			</button>
 			<button
 				type="button"
-				class="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-wb-accent text-[13px] font-semibold text-wb-accent-ink active:brightness-90 disabled:opacity-50"
+				class="{primaryButton} flex-[1.6] px-2"
 				disabled={!flow.branch || flow.busy || !!client.screens.starting}
 				onclick={() => create(true)}
 			>
-				<AgentIcon agent="claude" class="size-3.5" />Create + Claude
+				<AgentIcon agent="claude" class="size-4.5 text-current" />Create, start Claude
 			</button>
 		</div>
-	</form>
+	{/snippet}
 </Sheet>

@@ -19,7 +19,7 @@
 		<button
 			type="button"
 			class={[
-				'flex h-6 w-full min-w-0 items-center gap-1 pr-2 text-left font-mono text-[12px] hover:bg-wb-panel2',
+				'flex h-6 w-full min-w-0 items-center gap-1 pr-2 text-left font-mono text-[12px] hover:bg-wb-panel2 pointer-coarse:h-11 pointer-coarse:gap-2 pointer-coarse:text-[14px]',
 				entry.path === activePath ? 'bg-wb-accent-soft text-wb-ink' : 'text-wb-ink-mute',
 				entry.ignored && 'opacity-55'
 			]}

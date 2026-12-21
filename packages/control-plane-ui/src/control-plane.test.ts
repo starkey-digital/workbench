@@ -62,11 +62,61 @@ describe('ControlPlaneStore', () => {
 
 		it('treats a folder git refuses as having no worktrees, without an error', async () => {
 			transport.mockInvoke('list_worktrees', () => {
-				throw new Error('not a git repository');
+				throw new Error('workbench-server: not a git repository: fatal');
 			});
 			await store.ensureWorktrees('/plain');
 			expect(store.worktrees['/plain']).toEqual([]);
+			expect(store.worktreeErrors).toEqual({});
 			expect(store.error).toBeNull();
+		});
+
+		it('keeps any other failure apart from that, and tries again', async () => {
+			let up = false;
+			transport.mockInvoke('list_projects', () => []);
+			transport.mockInvoke('list_worktrees', () => {
+				if (!up) throw Object.assign(new Error('503 Service Unavailable'), { status: 503 });
+				return [{ path: '/a', branch: 'main', isMain: true }];
+			});
+			await store.ensureWorktrees('/a');
+			expect(store.worktrees['/a']).toBeUndefined();
+			expect(store.worktreeErrors['/a']).toBe('503 Service Unavailable');
+
+			up = true;
+			await store.ensureWorktrees('/a');
+			expect(store.worktrees['/a']).toHaveLength(1);
+			expect(store.worktreeErrors).toEqual({});
+
+			up = false;
+			await store.refresh();
+			expect(store.worktrees['/a']).toHaveLength(1);
+		});
+
+		it("refresh loads a path the host didn't answer for", async () => {
+			let up = false;
+			transport.mockInvoke('list_projects', () => []);
+			transport.mockInvoke('list_worktrees', () => {
+				if (!up) throw new Error('timed out');
+				return [{ path: '/a', branch: 'main', isMain: true }];
+			});
+			await store.ensureWorktrees('/a');
+			up = true;
+			await store.refresh();
+			expect(store.worktrees['/a']).toHaveLength(1);
+		});
+
+		it('refreshWorktrees reads a loaded path again and keeps its list when that fails', async () => {
+			let answer = () => [{ path: '/a', branch: 'main', isMain: true }];
+			transport.mockInvoke('list_worktrees', () => answer());
+			await store.ensureWorktrees('/a');
+			answer = () => [{ path: '/a', branch: 'feature', isMain: true }];
+			await store.refreshWorktrees('/a');
+			expect(store.worktrees['/a'][0].branch).toBe('feature');
+			answer = () => {
+				throw new Error('timed out');
+			};
+			await store.refreshWorktrees('/a');
+			expect(store.worktrees['/a'][0].branch).toBe('feature');
+			expect([store.error, store.worktreeErrors]).toEqual([null, {}]);
 		});
 
 		it('refresh re-fetches the loaded paths', async () => {
@@ -165,6 +215,77 @@ describe('ControlPlaneStore', () => {
 		expect(store.worktrees['/a']).toHaveLength(1);
 		await expect(store.addWorktree('/a', 'fix', false)).rejects.toThrow(/checked out/);
 		expect(store.error).toBeNull();
+	});
+
+	describe('a listing asked for before a worktree was made or removed', () => {
+		const main = { path: '/a', head: '1', branch: 'main', isMain: true };
+		const fix = { path: '/a-fix', head: '2', branch: 'fix', isMain: false };
+		let settle: { resolve: (v: unknown) => void; reject: (e: Error) => void };
+		let answer: () => unknown;
+
+		beforeEach(async () => {
+			transport.mockInvoke('list_projects', () => []);
+			transport.mockInvoke('create_worktree', () => '/a-fix');
+			transport.mockInvoke('remove_worktree', () => null);
+			transport.mockInvoke('list_worktrees', () => answer());
+			answer = () => [main];
+			await store.ensureWorktrees('/a');
+		});
+
+		const stalledRefresh = () => {
+			answer = () => new Promise((resolve, reject) => (settle = { resolve, reject }));
+			return store.refresh();
+		};
+
+		it("can't take the new one away, however it ends", async () => {
+			for (const end of [() => settle.resolve([main]), () => settle.reject(new Error('timeout'))]) {
+				const refresh = stalledRefresh();
+				answer = () => [main, fix];
+				await store.addWorktree('/a', 'fix', true);
+				end();
+				await refresh;
+				expect(store.worktrees['/a']).toEqual([main, fix]);
+			}
+		});
+
+		it("can't bring the removed one back, even when the re-list fails", async () => {
+			answer = () => [main, fix];
+			await store.loadWorktrees('/a');
+			const refresh = stalledRefresh();
+			answer = () => {
+				throw new Error('timeout');
+			};
+			await store.removeWorktree('/a', '/a-fix');
+			settle.resolve([main, fix]);
+			await refresh;
+			expect(store.worktrees['/a']).toEqual([main]);
+		});
+	});
+
+	it('loadRepoRoot keeps the root it got and asks again after a failure', async () => {
+		let up = false;
+		let calls = 0;
+		transport.mockInvoke('git_info', () => {
+			calls++;
+			if (!up) throw new Error('timed out');
+			return { branch: 'main', repoRoot: '/real/a', isWorktree: false };
+		});
+		await store.loadRepoRoot('/link/a');
+		expect([store.repoRoots, store.error]).toEqual([{}, null]);
+		up = true;
+		await store.loadRepoRoot('/link/a');
+		await store.loadRepoRoot('/link/a');
+		expect(store.repoRoots['/link/a']).toBe('/real/a');
+		expect(calls).toBe(2);
+	});
+
+	it("addWorktree answers the path as the list spells it, not as the project's symlink does", async () => {
+		transport.mockInvoke('create_worktree', () => '/link/a-fix');
+		transport.mockInvoke('list_worktrees', () => [
+			{ path: '/real/a', branch: 'main' },
+			{ path: '/real/a-fix', branch: 'fix' }
+		]);
+		expect(await store.addWorktree('/link/a', 'fix', true)).toBe('/real/a-fix');
 	});
 
 	it('removeWorktree drops the row at once, sends the options and re-lists', async () => {

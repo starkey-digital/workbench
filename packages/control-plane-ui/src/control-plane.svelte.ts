@@ -10,6 +10,8 @@ import type {
 	WorktreeInfo
 } from '@workbench/types';
 
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 /**
  * Transport-driven control-plane state for a remote client's sidebar. Works against any
  * {@link ControlPlaneTransport} — the desktop app's local Tauri transport or a
@@ -23,6 +25,10 @@ export class ControlPlaneStore {
 	projects = $state<ProjectConfig[]>([]);
 	/** Worktrees per project path, loaded on demand. */
 	worktrees = $state<Record<string, WorktreeInfo[]>>({});
+	/** Why a project's worktrees couldn't be loaded, by path; unset for a folder that isn't a git repo. */
+	worktreeErrors = $state<Record<string, string>>({});
+	/** The real path of the checkout each project's folder is in, by project path, loaded on demand. */
+	repoRoots = $state<Record<string, string>>({});
 	/** GitHub web URL per project path (null when it has none), loaded on demand. */
 	githubUrls = $state<Record<string, string | null>>({});
 	loading = $state(false);
@@ -32,6 +38,11 @@ export class ControlPlaneStore {
 	private githubUrlsInFlight = new Set<string>();
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal bookkeeping only
 	private worktreesRequested = new Set<string>();
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal bookkeeping only
+	private worktreesInFlight = new Set<string>();
+	private worktreeCalls = 0;
+	/** The newest call whose answer counts, by path: an older one can't undo what came after it. */
+	private worktreesAsOf: Record<string, number> = {};
 	/** Calls started so far, and how many had started when `error` was set. */
 	private runs = 0;
 	private errorAt = 0;
@@ -48,7 +59,7 @@ export class ControlPlaneStore {
 			if (run > this.errorAt) this.error = null;
 			return result;
 		} catch (e) {
-			this.error = e instanceof Error ? e.message : String(e);
+			this.error = messageOf(e);
 			this.errorAt = this.runs;
 			return undefined;
 		}
@@ -59,7 +70,7 @@ export class ControlPlaneStore {
 		await Promise.all([
 			this.loadProjects(),
 			...Object.keys(this.githubUrls).map((path) => this.fetchGithubUrl(path)),
-			...Object.keys(this.worktrees).map((path) => this.fetchWorktrees(path))
+			...[...this.worktreesRequested].map((path) => this.fetchWorktrees(path))
 		]);
 		this.loading = false;
 	}
@@ -112,28 +123,66 @@ export class ControlPlaneStore {
 	}
 
 	async loadWorktrees(projectPath: string) {
-		const list = await this.run(() =>
-			this.transport.invoke('list_worktrees', { path: projectPath })
-		);
-		if (list) this.worktrees = { ...this.worktrees, [projectPath]: list };
+		this.worktreesRequested.add(projectPath);
+		await this.run(() => this.listWorktrees(projectPath));
+	}
+
+	private async listWorktrees(projectPath: string) {
+		const call = ++this.worktreeCalls;
+		const list = await this.transport.invoke('list_worktrees', { path: projectPath });
+		if (call <= (this.worktreesAsOf[projectPath] ?? 0)) return;
+		this.worktreesAsOf[projectPath] = call;
+		this.setWorktrees(projectPath, list);
+	}
+
+	private setWorktrees(projectPath: string, list: WorktreeInfo[]) {
+		this.worktrees = { ...this.worktrees, [projectPath]: list };
+		const { [projectPath]: _, ...errors } = this.worktreeErrors;
+		this.worktreeErrors = errors;
+	}
+
+	/** A worktree was made or removed: a listing asked for before that is out of date. */
+	private worktreesChanged(projectPath: string) {
+		this.worktreesAsOf[projectPath] = this.worktreeCalls;
 	}
 
 	/** Loads once per path, quietly: a folder that isn't a git repo has no worktrees, not an error.
-	 *  `refresh()` re-fetches the loaded ones. */
+	 *  Any other failure leaves the path unset with its `worktreeErrors`, so another call tries
+	 *  again. `refresh()` re-fetches every path asked for. */
 	async ensureWorktrees(projectPath: string) {
-		if (this.worktreesRequested.has(projectPath)) return;
+		if (!(projectPath in this.worktrees)) await this.refreshWorktrees(projectPath);
+	}
+
+	/** As `ensureWorktrees`, but asks again for a loaded path too, which keeps its list until the
+	 *  answer: a session can have switched branch since. */
+	async refreshWorktrees(projectPath: string) {
+		if (this.worktreesInFlight.has(projectPath)) return;
 		this.worktreesRequested.add(projectPath);
+		this.worktreesInFlight.add(projectPath);
 		await this.fetchWorktrees(projectPath);
+		this.worktreesInFlight.delete(projectPath);
 	}
 
 	private async fetchWorktrees(projectPath: string) {
-		let list: WorktreeInfo[];
 		try {
-			list = await this.transport.invoke('list_worktrees', { path: projectPath });
-		} catch {
-			list = this.worktrees[projectPath] ?? [];
+			await this.listWorktrees(projectPath);
+		} catch (e) {
+			if (this.worktrees[projectPath]) return;
+			const message = messageOf(e);
+			if (/not a git repository/i.test(message)) this.setWorktrees(projectPath, []);
+			else this.worktreeErrors = { ...this.worktreeErrors, [projectPath]: message };
 		}
-		this.worktrees = { ...this.worktrees, [projectPath]: list };
+	}
+
+	/** Loads once per path; quiet, and a failure (no git repo, no answer) leaves it to a later call. */
+	async loadRepoRoot(projectPath: string) {
+		if (projectPath in this.repoRoots) return;
+		try {
+			const { repoRoot } = await this.transport.invoke('git_info', { path: projectPath });
+			this.repoRoots = { ...this.repoRoots, [projectPath]: repoRoot };
+		} catch {
+			// Unknown stays unset.
+		}
 	}
 
 	/** Loads once per path; `refresh()` re-fetches the loaded ones. */
@@ -161,14 +210,16 @@ export class ControlPlaneStore {
 		return this.run(() => this.addWorktree(projectPath, branch, true));
 	}
 
-	/** Checks out `branch` (made when `newBranch`) in a new worktree and answers its path.
+	/** Checks out `branch` (made when `newBranch`) in a new worktree and answers its path, spelled as
+	 *  the list has it: the host takes no other spelling (a project behind a symlink has two).
 	 *  Throws, so the form that asked can show why. The host picks the base and folder. */
 	async addWorktree(projectPath: string, branch: string, newBranch: boolean): Promise<string> {
 		const path = await this.transport.invoke('create_worktree', {
 			request: { repoPath: projectPath, branch, newBranch }
 		});
+		this.worktreesChanged(projectPath);
 		await this.loadWorktrees(projectPath);
-		return path;
+		return this.worktrees[projectPath]?.find((w) => w.branch === branch)?.path ?? path;
 	}
 
 	/** Removes a worktree's folder (and, asked, its branch: `git branch -d`, so unmerged work stays).
@@ -184,6 +235,7 @@ export class ControlPlaneStore {
 			force,
 			deleteBranch
 		});
+		this.worktreesChanged(projectPath);
 		this.worktrees = {
 			...this.worktrees,
 			[projectPath]: (this.worktrees[projectPath] ?? []).filter((w) => w.path !== worktreePath)

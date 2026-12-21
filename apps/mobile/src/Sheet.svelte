@@ -1,20 +1,31 @@
 <script lang="ts">
+	import XIcon from '@lucide/svelte/icons/x';
 	import type { Snippet } from 'svelte';
 	import { cubicIn, quintOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { fade, fly, type FlyParams } from 'svelte/transition';
 	import { useBack } from './back-navigation';
+	import { iconButton } from './controls.ts';
 	import { sheetDrag } from './sheet-drag.ts';
 
 	/** A bottom sheet over the current screen; `onClose` makes the backdrop, Esc and a drag down dismiss it. */
 	let {
 		label,
+		title,
+		tall = false,
 		onClose,
-		children
+		children,
+		footer
 	}: {
 		label: string;
+		/** Shown at the top, beside a Close button. */
+		title?: string;
+		/** Full height from the start, for a list that loads or changes length. */
+		tall?: boolean;
 		onClose?: () => void;
 		children: Snippet;
+		/** Actions that stay put under the scrolling content. */
+		footer?: Snippet;
 	} = $props();
 	const back = useBack(() => onClose?.(), 1);
 	/**
@@ -58,7 +69,10 @@
 		role="dialog"
 		aria-modal="true"
 		aria-label={label}
-		class="relative flex max-h-[85%] flex-col rounded-t-2xl border-t border-wb-hair bg-wb-panel shadow-2xl"
+		class={[
+			'relative flex flex-col rounded-t-2xl border-t border-wb-hair bg-wb-panel shadow-2xl',
+			tall ? 'h-[88%]' : 'max-h-[88%]'
+		]}
 		style="padding-bottom: env(safe-area-inset-bottom)"
 		in:rise={{ y: '100%', duration: still ? 0 : 280, easing: quintOut }}
 		out:fly={{ y: '100%', duration: still ? 0 : 200, easing: cubicIn }}
@@ -75,8 +89,27 @@
 		{:else}
 			<span class="mx-auto mt-2 mb-2 h-1 w-9 shrink-0 rounded-full bg-wb-hair"></span>
 		{/if}
-		<div class="min-h-0 overflow-y-auto overscroll-contain px-4 pb-4">
+		{#if title}
+			<div class="flex shrink-0 items-center gap-2 pr-1.5 pb-2 pl-4">
+				<h2 class="min-w-0 flex-1 truncate text-[17px] font-semibold">{title}</h2>
+				<button
+					type="button"
+					class={iconButton}
+					aria-label="Close"
+					disabled={!onClose}
+					onclick={onClose}
+				>
+					<XIcon class="size-5" />
+				</button>
+			</div>
+		{/if}
+		<div class={['min-h-0 overflow-y-auto overscroll-contain px-4 pb-4', tall && 'flex-1']}>
 			{@render children()}
 		</div>
+		{#if footer}
+			<div class="flex shrink-0 flex-col gap-3 border-t border-wb-hair-soft px-4 py-3">
+				{@render footer()}
+			</div>
+		{/if}
 	</div>
 </div>

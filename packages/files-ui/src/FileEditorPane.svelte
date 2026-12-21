@@ -61,7 +61,7 @@
 	<button
 		type="button"
 		class={cn(
-			'h-5 rounded px-2 text-[11px] transition-colors',
+			'h-5 rounded px-2 text-[11px] transition-colors pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-[14px]',
 			preview === value ? 'bg-wb-panel2 text-wb-ink' : 'text-wb-ink-mute hover:text-wb-ink'
 		)}
 		aria-pressed={preview === value}
@@ -72,7 +72,9 @@
 {/snippet}
 
 <div class="flex h-full min-h-0 flex-col bg-wb-bg">
-	<div class="flex h-8 shrink-0 items-center gap-2 border-b border-wb-hair bg-wb-panel px-3">
+	<div
+		class="flex h-8 shrink-0 items-center gap-2 border-b border-wb-hair bg-wb-panel px-3 pointer-coarse:h-13"
+	>
 		<span class="min-w-0 flex-1 truncate font-mono text-[12px] text-wb-ink-mute" title={doc.path}>
 			{doc.path}
 		</span>
@@ -89,7 +91,7 @@
 		{/if}
 		<button
 			type="button"
-			class="flex h-6 items-center gap-1 rounded px-2 text-[11px] text-wb-ink-mute hover:bg-wb-panel2 hover:text-wb-ink disabled:opacity-40"
+			class="flex h-6 items-center gap-1 rounded px-2 text-[11px] text-wb-ink-mute hover:bg-wb-panel2 hover:text-wb-ink disabled:opacity-40 pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-[14px]"
 			disabled={!doc.dirty || doc.saving}
 			title="Save (⌘S)"
 			onclick={save}
