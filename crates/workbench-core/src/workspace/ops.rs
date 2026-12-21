@@ -90,6 +90,12 @@ pub fn apply(model: &mut Model, cmd: Command) -> Result<Vec<Effect>> {
                 cwd: ws.cwd().to_string(),
             }])
         }
+        Command::WatchPr { pane_id, on } => lifecycle::watch_pr(model, &pane_id, on),
+        Command::PrWatched {
+            pane_id,
+            was,
+            watch,
+        } => Ok(lifecycle::pr_watched(model, &pane_id, &was, watch)),
         Command::UpdateProject {
             project_path,
             new_path,

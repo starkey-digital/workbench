@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use crate::github::GitRemote;
 use crate::types::{GitHubRemote, GitHubWorkflowRun};
+pub(crate) use mapping::check_to_gh_shape;
 use token::{read_gh_token, with_token, TOKENS};
 
 /// `gh run list --limit 200`, fetched the way gh does: pages of 100.

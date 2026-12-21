@@ -15,7 +15,7 @@ const GH_WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Paginated: one request per 100 repos.
 const GH_LIST_TIMEOUT: Duration = Duration::from_secs(60);
 
-fn gh_output(args: &[&str], cwd: &str, timeout: Duration) -> Result<String> {
+pub(crate) fn gh_output(args: &[&str], cwd: &str, timeout: Duration) -> Result<String> {
     let output = crate::shell::run_with_timeout(
         crate::shell::tool("gh").args(args).current_dir(cwd),
         timeout,
@@ -45,6 +45,11 @@ pub fn is_gh_available() -> bool {
 pub fn get_github_remote(path: &str) -> Result<GitHubRemote> {
     let url = crate::git::git_output(&["remote", "get-url", "origin"], path)?;
     Ok(parse_github_remote_with_host(&url)?.0)
+}
+
+/// The GitHub repository a remote URL names.
+pub(crate) fn parse_remote(url: &str) -> Option<GitHubRemote> {
+    Some(parse_github_remote_with_host(url).ok()?.0)
 }
 
 #[cfg(test)]
@@ -212,15 +217,19 @@ pub(crate) fn prs_with_checks(raw: &[serde_json::Value]) -> Result<PrsWithChecks
         .filter_map(|v| {
             let number = v["number"].as_u64()?;
             let nodes = v.get("statusCheckRollup")?.as_array()?;
-            let checks = latest_rollup_nodes(nodes)
-                .into_iter()
-                .filter_map(parse_check_detail)
-                .collect();
-            Some((number, checks))
+            Some((number, rollup_checks(nodes)))
         })
         .collect();
 
     Ok((prs, pr_checks))
+}
+
+/// The checks in a `statusCheckRollup`, each once.
+pub(crate) fn rollup_checks(nodes: &[serde_json::Value]) -> Vec<GitHubCheckDetail> {
+    latest_rollup_nodes(nodes)
+        .into_iter()
+        .filter_map(parse_check_detail)
+        .collect()
 }
 
 /// The rollup lists every check run on the head commit, so a re-run job or a workflow

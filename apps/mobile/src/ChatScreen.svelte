@@ -11,6 +11,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { watch } from 'runed';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
+	import EyeIcon from '@lucide/svelte/icons/eye';
 	import EllipsisVerticalIcon from '@lucide/svelte/icons/ellipsis-vertical';
 	import PanelsTopLeftIcon from '@lucide/svelte/icons/panels-top-left';
 	import {
@@ -198,6 +199,11 @@
 					)}
 				></span>
 				{place}
+				{#if entry.pane.prWatch}
+					<EyeIcon class="size-3 shrink-0" aria-hidden="true" />
+					{entry.pane.prWatch.pr ? `#${entry.pane.prWatch.pr}` : 'PR'}
+					<span class="sr-only">watched</span>
+				{/if}
 			</span>
 		</div>
 		{#if showTerminal}
@@ -217,6 +223,11 @@
 				{/snippet}
 			</DropdownMenu.Trigger>
 			<DropdownMenu.Content align="end" class="w-52">
+				<DropdownMenu.CheckboxItem
+					bind:checked={() => !!entry.pane.prWatch, (on) => void client.watchPr(paneId, on)}
+				>
+					Watch PR
+				</DropdownMenu.CheckboxItem>
 				{#if githubUrl}
 					<DropdownMenu.Item onSelect={() => openExternal(githubUrl)}
 						>Open on GitHub</DropdownMenu.Item

@@ -46,6 +46,7 @@ pub async fn command(State(state): State<AppState>, Json(mut body): Json<Value>)
         Command::SessionAttached { .. }
             | Command::SessionRekeyed { .. }
             | Command::AccountMoved { .. }
+            | Command::PrWatched { .. }
     ) {
         return refused(rev(), "Only the server reports what a session did".into());
     }

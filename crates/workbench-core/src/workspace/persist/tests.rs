@@ -345,3 +345,17 @@ fn codex_prompt_matches_the_desktop_extraction() {
     );
     assert_eq!(codex_prompt("bash"), None);
 }
+
+#[test]
+fn a_followed_pr_survives_a_save() {
+    use crate::workspace::{PrTold, PrWatch};
+    let mut file = parse(V1).unwrap();
+    file.model.workspaces[0].tabs[1].panes[0].pr_watch = Some(PrWatch {
+        pr: Some(7),
+        told: [("7".into(), PrTold::default())].into(),
+        ..PrWatch::default()
+    });
+    let dir = tempfile::tempdir().unwrap();
+    save(dir.path(), &file).unwrap();
+    assert_eq!(load(dir.path()).unwrap(), file);
+}

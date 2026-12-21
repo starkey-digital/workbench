@@ -63,6 +63,7 @@ pub(super) fn split(
                 codex_mode: None,
                 owner: None,
                 sandboxed: false,
+                pr_watch: None,
             };
             effects.push(spawn(ws.cwd(), ws.renderer, &mut pane, false).0);
             let tab = Tab {

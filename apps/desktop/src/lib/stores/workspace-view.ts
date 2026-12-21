@@ -47,6 +47,7 @@ function paneView(p: WorkspacePane, ui: WorkspaceUi): TerminalPaneState {
 		...(p.previousIds?.length && { previousIds: p.previousIds }),
 		...(p.accountId !== undefined && { claudeAccountId: p.accountId }),
 		...(view && { view }),
+		...(p.prWatch && { prWatch: p.prWatch }),
 		terminalId: p.terminalId,
 		status: p.status,
 		title: p.title,

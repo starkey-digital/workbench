@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::model::{CodexMode, PaneKind, Renderer, SplitDirection};
+use super::model::{CodexMode, PaneKind, PrWatch, Renderer, SplitDirection};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
@@ -116,6 +116,11 @@ pub enum Command {
     TrustFolder {
         pane_id: String,
     },
+    /// Have a Claude or Codex pane's session told about its branch's PR, or stop.
+    WatchPr {
+        pane_id: String,
+        on: bool,
+    },
     /// A project moved or was renamed: its workspaces follow. Worktree paths stay.
     UpdateProject {
         project_path: String,
@@ -127,6 +132,13 @@ pub enum Command {
     AccountMoved {
         pane_id: String,
         account_id: String,
+    },
+    /// Folded in by the server: what a watching session has now been told,
+    /// if its watch is still `was`; `None` ends it.
+    PrWatched {
+        pane_id: String,
+        was: PrWatch,
+        watch: Option<PrWatch>,
     },
     /// Folded in by the server: the pane's process runs this session (a Codex
     /// thread got its id, `/resume` switched conversation).

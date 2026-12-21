@@ -3,6 +3,8 @@
 //! Terminal/Chat display and process runtime (terminal id, status, title) are
 //! per device or per process, never part of the model.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -84,6 +86,43 @@ pub struct Pane {
     /// sandboxed coordinator, which must not get out of it through one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sandboxed: bool,
+    /// The person has its session told about its branch's pull request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_watch: Option<PrWatch>,
+}
+
+/// A session told about its branch's PR (`crate::pr_watch`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PrWatch {
+    /// Tells this turning-on from the next.
+    pub id: String,
+    /// The PR being followed, once its branch has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pr: Option<u64>,
+    /// When it was turned on (RFC 3339, UTC): feedback from before isn't news.
+    pub feedback_after: String,
+    /// By PR number, so one keeps its own while another branch is checked out.
+    /// A string: serde can't read a number key back through the saved file's
+    /// `flatten`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub told: BTreeMap<String, PrTold>,
+}
+
+/// What the session was told about one PR.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PrTold {
+    /// Failed check runs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
+    /// Head commits that conflicted.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
+    /// Feedback up to this time.
+    pub feedback_after: String,
+    /// Prompts sent.
+    pub rounds: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

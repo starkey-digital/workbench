@@ -191,6 +191,8 @@ export interface TerminalPaneState {
 	error?: string | null;
 	/** Bumped by every spawn, so a view re-attaches after a restart. */
 	generation?: number;
+	/** Its session is told about its branch's PR. */
+	prWatch?: { pr?: number };
 }
 
 export type PaneView = 'terminal' | 'chat';

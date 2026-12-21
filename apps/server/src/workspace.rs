@@ -27,6 +27,7 @@ mod exec;
 mod fold;
 mod load;
 mod lock;
+mod pr_watch;
 pub mod routes;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -144,6 +145,8 @@ struct Inner {
     state: Mutex<State>,
     published: watch::Sender<Arc<Published>>,
     dirty: Notify,
+    /// A PR watch was turned on.
+    watch_pr: Notify,
     ctx: OnceLock<Ctx>,
     /// Held while this process keeps the config dir's model file.
     lock: OnceLock<lock::ModelLock>,
@@ -198,6 +201,7 @@ impl WorkspaceService {
             }),
             published: watch::channel(Arc::new(Published::default())).0,
             dirty: Notify::new(),
+            watch_pr: Notify::new(),
             ctx: OnceLock::new(),
             lock: OnceLock::new(),
             requests: Mutex::new(VecDeque::new()),
@@ -254,6 +258,7 @@ impl WorkspaceService {
         };
         self.run(effects);
         fold::start(self.clone());
+        pr_watch::start(self.clone());
     }
 
     fn ctx(&self) -> Option<&Ctx> {
@@ -306,11 +311,15 @@ impl WorkspaceService {
     pub fn command(&self, cmd: Command) -> Result<Applied> {
         self.follow_rekey(&cmd);
         let cmd = self.with_defaults(cmd)?;
+        let watch_pr = matches!(cmd, Command::WatchPr { on: true, .. });
         let effects = {
             let mut state = lock(&self.0.state);
             ops::apply(&mut state.model, cmd)?
         };
         let mut applied = self.run(effects);
+        if watch_pr {
+            self.0.watch_pr.notify_one();
+        }
         if self.ctx().is_none() {
             self.publish();
         }

@@ -77,7 +77,7 @@ fn pr_to_gh_shape(pr: &Value) -> Value {
     })
 }
 
-fn check_to_gh_shape(node: &Value) -> Value {
+pub(crate) fn check_to_gh_shape(node: &Value) -> Value {
     let typename = string(&node["__typename"]);
     if typename == "CheckRun" {
         json!({

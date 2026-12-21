@@ -6,6 +6,7 @@
 	import { overlayScrollbars } from '$lib/utils/overlay-scrollbars';
 	import PanelsTopLeftIcon from '@lucide/svelte/icons/panels-top-left';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
+	import EyeIcon from '@lucide/svelte/icons/eye';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import { toast } from 'svelte-sonner';
 	import * as DropdownMenu from '@workbench/ui/dropdown-menu';
@@ -134,6 +135,15 @@
 		() => followPane(paneId, { status, generation })
 	);
 
+	const prWatch = $derived(workspaceStore.pane(paneId)?.prWatch);
+	async function watchPr(on: boolean) {
+		try {
+			await workspaceStore.watchPr(paneId, on);
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : String(e));
+		}
+	}
+
 	let resumeOpen = $state(false);
 
 	async function earlierSessions(): Promise<DiscoveredClaudeSession[]> {
@@ -248,6 +258,15 @@
 		{#if pr}
 			<PRStatusBadge {pr} onClickPr={() => openUrl(pr.url)} />
 		{/if}
+		{#if prWatch}
+			<span
+				class="flex shrink-0 items-center gap-1 text-[11px] text-wb-ink-mute"
+				title="{agentLabel} is told when this branch's PR fails, conflicts, gets feedback or merges"
+			>
+				<EyeIcon class="size-3" />
+				{prWatch.pr ? `Watching #${prWatch.pr}` : 'Watching for a PR'}
+			</span>
+		{/if}
 		<div class="ml-auto flex shrink-0 items-center gap-3">
 			<ChatUsage {chips} chipClass="h-6 px-2 text-[11px]" />
 			<ChatContext meta={chat.meta} class="h-6 px-2 text-[11px]" />
@@ -295,6 +314,10 @@
 					{/snippet}
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Content align="end" class="w-44">
+					<DropdownMenu.CheckboxItem bind:checked={() => !!prWatch, (on) => void watchPr(on)}>
+						Watch PR
+					</DropdownMenu.CheckboxItem>
+					<DropdownMenu.Separator />
 					<DropdownMenu.Item onSelect={() => chat.resyncNow()}>Resync now</DropdownMenu.Item>
 					<DropdownMenu.Item onSelect={copyDiagnostics}>Copy diagnostics</DropdownMenu.Item>
 				</DropdownMenu.Content>

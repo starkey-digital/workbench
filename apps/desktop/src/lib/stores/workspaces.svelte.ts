@@ -438,6 +438,11 @@ export class WorkspaceStore {
 		return this.send({ type: 'closePane', paneId });
 	}
 
+	/** Have the pane's session told when its branch's PR needs work, or stop. */
+	watchPr(paneId: string, on: boolean): Promise<unknown> {
+		return this.send({ type: 'watchPr', paneId, on });
+	}
+
 	renameTab(tabId: string, label: string): Promise<unknown> {
 		return this.send({ type: 'rename', tabId, label });
 	}

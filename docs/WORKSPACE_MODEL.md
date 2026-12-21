@@ -10,7 +10,7 @@
   - Only a worktree workspace has a `branch`; a main checkout's branch is read from git when shown.
   - `transient` marks a workspace opened only to host a session started by path. It closes with its last tab, and an explicit `OpenWorkspace` clears the flag.
 - `Tab { id, label, kind, split, panes }`. Every pane in a tab has the tab's kind.
-- `Pane { id, kind: shell|claude|codex, sessionId?, previousIds, accountId?, prompt?, command?, codexMode?: tui|appServer, owner?, sandboxed? }`. `prompt` is held only until the pane's first spawn. `owner` is a worker's coordinator pane, and `sandboxed` means it spawns only under the sandbox runtime (`docs/CHAT.md` §Workers).
+- `Pane { id, kind: shell|claude|codex, sessionId?, previousIds, accountId?, prompt?, command?, codexMode?: tui|appServer, owner?, sandboxed?, prWatch? }`. `prompt` is held only until the pane's first spawn. `owner` is a worker's coordinator pane, and `sandboxed` means it spawns only under the sandbox runtime (`docs/CHAT.md` §Workers). `prWatch` is what a watching session was last told about its PR (`docs/CHAT.md` §PR watch).
 
 Paths are compared with `same_path`: trailing separators are ignored, and on Windows so are case and `\` vs `/`.
 

@@ -89,6 +89,7 @@ fn located(status: crate::workspace::Status) -> crate::workspace::Located {
             codex_mode: None,
             owner: Some("c1".into()),
             sandboxed: false,
+            pr_watch: None,
         },
         label: "Claude 1".into(),
         project_path: "/p".into(),
