@@ -69,9 +69,9 @@ impl WorkspaceService {
             return Ok(());
         };
         if let Some(prompt) = &next.prompt {
-            // Turned off, or a turn started, while GitHub was asked.
+            // Turned off (and on again), or a turn started, while GitHub was asked.
             let watching = !self
-                .panes(|p| p.id == w.pane.id && p.pr_watch.is_some())
+                .panes(|p| p.id == w.pane.id && p.pr_watch.as_ref() == Some(&watch))
                 .is_empty();
             if !watching || !session.prompt_if(prompt, |s| self.idle(s))? {
                 return Ok(());
@@ -79,6 +79,7 @@ impl WorkspaceService {
         }
         self.fold_in(Command::PrWatched {
             pane_id: w.pane.id,
+            was: watch,
             watch: next.watch,
         })
     }

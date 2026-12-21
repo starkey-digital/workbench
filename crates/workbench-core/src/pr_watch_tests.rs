@@ -73,6 +73,26 @@ fn a_failure_is_told_once_until_it_fails_again() {
 }
 
 #[test]
+fn a_rerun_that_passes_doesnt_tell_the_other_failure_again() {
+    let mut pr = open_pr();
+    pr.checks = vec![
+        check("lint", "fail", "2026-12-20T11:00:00Z"),
+        check("rust", "fail", "2026-12-20T11:01:00Z"),
+    ];
+    let (next, _) = told(&watch(), &pr);
+    pr.checks[0].bucket = "pending".into();
+    let next = quiet(&next, &pr);
+    pr.checks[0].bucket = "pass".into();
+    let next = quiet(&next, &pr);
+    pr.checks[0] = check("lint", "fail", "2026-12-20T11:40:00Z");
+    let (_, prompt) = told(&next, &pr);
+    assert!(
+        prompt.contains("lint") && !prompt.contains("rust"),
+        "{prompt}"
+    );
+}
+
+#[test]
 fn a_failure_waits_for_the_other_checks_but_not_forever() {
     let mut pr = open_pr();
     pr.checks = vec![
@@ -188,6 +208,35 @@ fn a_forks_pr_from_a_branch_of_the_same_name_is_not_ours() {
         number(answer(json!([node(2, "stranger")]), node(5, "me"))),
         Some(5)
     );
+}
+
+#[test]
+fn the_followed_prs_merge_comes_before_the_new_branchs_pr() {
+    let mut merged = node(7, "me");
+    merged["state"] = json!("MERGED");
+    let next = |known| pick(&answer(json!([node(8, "me")]), known), "me").map(|pr| pr.number);
+    assert_eq!(next(merged), Some(7));
+    assert_eq!(next(node(7, "me")), Some(8));
+}
+
+#[test]
+fn a_forks_prs_are_looked_up_where_gh_would() {
+    let remote = |name: &str, owner: &str| GitRemote {
+        name: name.into(),
+        remote: github::parse_remote(&format!("git@github.com:{owner}/app.git")).unwrap(),
+        host: "github.com".into(),
+    };
+    let fork = [remote("origin", "me"), remote("upstream", "org")];
+    assert_eq!(base(&fork).unwrap().remote.owner, "org");
+    assert_eq!(head_owner(&fork, "origin").unwrap(), "me");
+    assert_eq!(head_owner(&fork, "").unwrap(), "me");
+
+    let reverse = [remote("origin", "org"), remote("mine", "me")];
+    assert_eq!(base(&reverse).unwrap().remote.owner, "org");
+    assert_eq!(head_owner(&reverse, "mine").unwrap(), "me");
+    let url = "https://github.com/ann/app.git";
+    assert_eq!(head_owner(&reverse, url).unwrap(), "ann");
+    assert_eq!(head_owner(&[], ""), None);
 }
 
 #[test]

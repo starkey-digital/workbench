@@ -142,13 +142,19 @@ pub(super) fn watch_pr(model: &mut Model, pane_id: &str, on: bool) -> Result<Vec
     Ok(vec![Effect::Persist])
 }
 
-/// A fold-in: a pane closed, or its watch turned off, meanwhile is left alone.
-pub(super) fn pr_watched(model: &mut Model, pane_id: &str, watch: Option<PrWatch>) -> Vec<Effect> {
+/// A fold-in: a pane closed, or its watch turned off (and on again), while
+/// GitHub was asked is left alone.
+pub(super) fn pr_watched(
+    model: &mut Model,
+    pane_id: &str,
+    was: &PrWatch,
+    watch: Option<PrWatch>,
+) -> Vec<Effect> {
     let Some((w, t, p)) = model.pane_at(pane_id) else {
         return vec![];
     };
     let pane = &mut model.workspaces[w].tabs[t].panes[p];
-    if pane.pr_watch.is_none() || pane.pr_watch == watch {
+    if pane.pr_watch.as_ref() != Some(was) || pane.pr_watch == watch {
         return vec![];
     }
     pane.pr_watch = watch;

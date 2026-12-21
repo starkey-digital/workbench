@@ -133,10 +133,11 @@ pub enum Command {
         pane_id: String,
         account_id: String,
     },
-    /// Folded in by the server: what a watching session has now been told;
-    /// `None` ends the watch.
+    /// Folded in by the server: what a watching session has now been told,
+    /// if its watch is still `was`; `None` ends it.
     PrWatched {
         pane_id: String,
+        was: PrWatch,
         watch: Option<PrWatch>,
     },
     /// Folded in by the server: the pane's process runs this session (a Codex

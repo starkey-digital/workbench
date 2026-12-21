@@ -47,6 +47,11 @@ pub fn get_github_remote(path: &str) -> Result<GitHubRemote> {
     Ok(parse_github_remote_with_host(&url)?.0)
 }
 
+/// The GitHub repository a remote URL names.
+pub(crate) fn parse_remote(url: &str) -> Option<GitHubRemote> {
+    Some(parse_github_remote_with_host(url).ok()?.0)
+}
+
 #[cfg(test)]
 fn parse_github_remote(url: &str) -> Result<GitHubRemote> {
     Ok(parse_github_remote_with_host(url)?.0)

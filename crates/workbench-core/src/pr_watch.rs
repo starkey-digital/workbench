@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use crate::github::{self, GH_READ_TIMEOUT};
+use crate::github::{self, GitRemote, GH_READ_TIMEOUT};
 use crate::types::GitHubCheckDetail;
 use crate::workspace::PrWatch;
 
@@ -65,8 +65,8 @@ struct PrState {
     pub feedback: Vec<Feedback>,
 }
 
-/// The open PR of the branch checked out at `cwd`, else PR `known` whatever
-/// its state (it merged, or the branch was switched), else `None`.
+/// PR `known` once it is no longer open (its merge is told first), else the open
+/// PR of the branch checked out at `cwd`, else `known` (the branch was switched).
 fn fetch(cwd: &str, known: Option<u64>) -> Result<Option<PrState>> {
     let branch = crate::git::git_output(&["branch", "--show-current"], cwd)?;
     let branch = branch.trim();
@@ -74,10 +74,21 @@ fn fetch(cwd: &str, known: Option<u64>) -> Result<Option<PrState>> {
         return Ok(None);
     }
     let remotes = github::github_remotes(cwd)?;
-    let Some(origin) = remotes.iter().find(|r| r.name == "origin") else {
+    let push = crate::git::git_output(
+        &[
+            "for-each-ref",
+            "--format=%(push:remotename)",
+            &format!("refs/heads/{branch}"),
+        ],
+        cwd,
+    )?;
+    let Some(owner) = head_owner(&remotes, push.trim()) else {
         return Ok(None);
     };
-    let target = crate::github_api::api_remote(cwd, &remotes).unwrap_or_else(|| origin.clone());
+    let Some(target) = crate::github_api::api_remote(cwd, &remotes).or_else(|| base(&remotes))
+    else {
+        return Ok(None);
+    };
     let out = github::gh_output(
         &[
             "api",
@@ -101,7 +112,26 @@ fn fetch(cwd: &str, known: Option<u64>) -> Result<Option<PrState>> {
         GH_READ_TIMEOUT,
     )?;
     let body = serde_json::from_str(&out).context("unexpected answer from gh")?;
-    Ok(pick(&body, &origin.remote.owner))
+    Ok(pick(&body, &owner))
+}
+
+/// Whose repository the branch is pushed to: `push` is a remote's name, or a
+/// URL (`gh pr checkout` of a fork's PR).
+fn head_owner(remotes: &[GitRemote], push: &str) -> Option<String> {
+    let named = |name: &str| remotes.iter().find(|r| r.name == name);
+    named(push)
+        .map(|r| r.remote.owner.clone())
+        .or_else(|| github::parse_remote(push).map(|r| r.owner))
+        .or_else(|| Some(named("origin").or(remotes.first())?.remote.owner.clone()))
+}
+
+/// Where PRs are opened when nothing says: a fork's `upstream` first, as `gh` has it.
+fn base(remotes: &[GitRemote]) -> Option<GitRemote> {
+    ["upstream", "github", "origin"]
+        .iter()
+        .find_map(|name| remotes.iter().find(|r| r.name == *name))
+        .or(remotes.first())
+        .cloned()
 }
 
 /// `owner` is whose repository the branch is pushed to: a fork may have opened
@@ -118,7 +148,11 @@ fn pick(body: &Value, owner: &str) -> Option<PrState> {
                 .as_str()
                 .is_some_and(|o| o.eq_ignore_ascii_case(owner))
         });
-    own.or_else(|| Some(&repo["pullRequest"]).filter(|pr| pr.is_object()))
+    let known = Some(&repo["pullRequest"]).filter(|pr| pr.is_object());
+    known
+        .filter(|pr| pr["state"] != "OPEN")
+        .or(own)
+        .or(known)
         .and_then(|pr| parse(pr, viewer))
 }
 
@@ -219,11 +253,11 @@ fn step(watch: &PrWatch, pr: &PrState, now: DateTime<Utc>) -> Step {
     }
 
     let mut news = Vec::new();
-    if let Some((key, line)) = failures(pr, now) {
-        if next.checks.as_ref() != Some(&key) {
-            news.push(line);
-            next.checks = Some(key);
-        }
+    let failed = new_failures(pr, &next.checks, now);
+    if !failed.is_empty() {
+        news.push(failed_line(pr, &failed));
+        next.checks.retain(|told| told.starts_with(&pr.head));
+        next.checks.extend(failed.iter().map(|c| run_key(pr, c)));
     }
     if pr.conflicts && next.conflict.as_ref() != Some(&pr.head) {
         news.push(format!("It conflicts with its base branch, {}.", pr.base));
@@ -269,31 +303,41 @@ fn step(watch: &PrWatch, pr: &PrState, now: DateTime<Utc>) -> Step {
     }
 }
 
-/// The failed checks as one line, and what tells this set from the next: a
-/// rerun that fails again ended at another time.
-fn failures(pr: &PrState, now: DateTime<Utc>) -> Option<(String, String)> {
-    let ended = |c: &GitHubCheckDetail| {
-        c.completed_at
-            .clone()
-            .or_else(|| c.started_at.clone())
-            .unwrap_or_default()
-    };
-    let mut failed: Vec<_> = pr.checks.iter().filter(|c| c.bucket == "fail").collect();
-    let last = failed.iter().map(|c| ended(c)).max()?;
-    let fresh = DateTime::parse_from_rfc3339(&last)
-        .is_ok_and(|at| (now - at.with_timezone(&Utc)).num_minutes() < HOLD_MINUTES);
+fn ended(c: &GitHubCheckDetail) -> &str {
+    c.completed_at
+        .as_deref()
+        .or(c.started_at.as_deref())
+        .unwrap_or_default()
+}
+
+/// One run of a check: a rerun that fails again ended at another time.
+fn run_key(pr: &PrState, c: &GitHubCheckDetail) -> String {
+    format!("{}/{}/{}@{}", pr.head, c.workflow, c.name, ended(c))
+}
+
+/// The failed checks not `told` yet, once the others are done or have taken too long.
+fn new_failures<'a>(
+    pr: &'a PrState,
+    told: &[String],
+    now: DateTime<Utc>,
+) -> Vec<&'a GitHubCheckDetail> {
+    let mut failed: Vec<_> = pr
+        .checks
+        .iter()
+        .filter(|c| c.bucket == "fail" && !told.contains(&run_key(pr, c)))
+        .collect();
+    let fresh = failed.iter().any(|c| {
+        DateTime::parse_from_rfc3339(ended(c))
+            .is_ok_and(|at| (now - at.with_timezone(&Utc)).num_minutes() < HOLD_MINUTES)
+    });
     if fresh && pr.checks.iter().any(|c| c.bucket == "pending") {
-        return None;
+        return Vec::new();
     }
     failed.sort_by(|a, b| (&a.name, &a.workflow).cmp(&(&b.name, &b.workflow)));
-    let key = std::iter::once(pr.head.clone())
-        .chain(
-            failed
-                .iter()
-                .map(|c| format!("{}/{}@{}", c.workflow, c.name, ended(c))),
-        )
-        .collect::<Vec<_>>()
-        .join("\n");
+    failed
+}
+
+fn failed_line(pr: &PrState, failed: &[&GitHubCheckDetail]) -> String {
     let mut listed: Vec<String> = failed
         .iter()
         .take(LISTED_CHECKS)
@@ -306,10 +350,7 @@ fn failures(pr: &PrState, now: DateTime<Utc>) -> Option<(String, String)> {
         listed.push(format!("{} more", failed.len() - LISTED_CHECKS));
     }
     let head: String = pr.head.chars().take(7).collect();
-    Some((
-        key,
-        format!("Checks failed on {head}: {}.", listed.join(", ")),
-    ))
+    format!("Checks failed on {head}: {}.", listed.join(", "))
 }
 
 /// Each once, in order, with who asked for changes.

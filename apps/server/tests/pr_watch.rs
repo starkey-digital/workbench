@@ -144,7 +144,7 @@ async fn a_watching_chat_is_told_once_about_a_failed_check() {
     let forged = reqwest::Client::new()
         .post(format!("{base}/workspace/commands"))
         .bearer_auth(support::TOKEN)
-        .json(&json!({ "type": "prWatched", "paneId": pane, "watch": null }))
+        .json(&json!({ "type": "prWatched", "paneId": pane, "was": {}, "watch": null }))
         .send()
         .await
         .unwrap();

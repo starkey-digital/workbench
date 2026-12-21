@@ -386,6 +386,7 @@ fn a_pr_watch_is_turned_on_followed_and_turned_off() {
 
     let told = |pane: &str| Command::PrWatched {
         pane_id: pane.into(),
+        was: since.clone(),
         watch: Some(crate::workspace::PrWatch {
             pr: Some(7),
             ..since.clone()
@@ -400,4 +401,16 @@ fn a_pr_watch_is_turned_on_followed_and_turned_off() {
     apply(&mut model, watch_pr(&pane, false)).unwrap();
     assert!(apply(&mut model, told(&pane)).unwrap().is_empty());
     assert_eq!(model.pane(&pane).unwrap().pr_watch, None);
+    // Nor does it touch the watch it is turned on with again.
+    apply(&mut model, watch_pr(&pane, true)).unwrap();
+    let stale = Command::PrWatched {
+        pane_id: pane.clone(),
+        was: crate::workspace::PrWatch {
+            rounds: 9,
+            ..since.clone()
+        },
+        watch: None,
+    };
+    assert!(apply(&mut model, stale).unwrap().is_empty());
+    assert!(model.pane(&pane).unwrap().pr_watch.is_some());
 }

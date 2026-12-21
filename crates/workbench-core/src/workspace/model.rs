@@ -96,9 +96,9 @@ pub struct PrWatch {
     /// The PR being followed, once its branch has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pr: Option<u64>,
-    /// The failed checks it was told about.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub checks: Option<String>,
+    /// The failed runs of its head commit's checks it was told about.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
     /// The head commit whose conflict it was told about.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conflict: Option<String>,
