@@ -104,6 +104,21 @@ describe('ControlPlaneStore', () => {
 			expect(store.worktrees['/a']).toHaveLength(1);
 		});
 
+		it('refreshWorktrees reads a loaded path again and keeps its list when that fails', async () => {
+			let answer = () => [{ path: '/a', branch: 'main', isMain: true }];
+			transport.mockInvoke('list_worktrees', () => answer());
+			await store.ensureWorktrees('/a');
+			answer = () => [{ path: '/a', branch: 'feature', isMain: true }];
+			await store.refreshWorktrees('/a');
+			expect(store.worktrees['/a'][0].branch).toBe('feature');
+			answer = () => {
+				throw new Error('timed out');
+			};
+			await store.refreshWorktrees('/a');
+			expect(store.worktrees['/a'][0].branch).toBe('feature');
+			expect([store.error, store.worktreeErrors]).toEqual([null, {}]);
+		});
+
 		it('refresh re-fetches the loaded paths', async () => {
 			transport.mockInvoke('list_projects', () => []);
 			let branch = 'main';

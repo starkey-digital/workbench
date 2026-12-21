@@ -150,7 +150,13 @@ export class ControlPlaneStore {
 	 *  Any other failure leaves the path unset with its `worktreeErrors`, so another call tries
 	 *  again. `refresh()` re-fetches every path asked for. */
 	async ensureWorktrees(projectPath: string) {
-		if (projectPath in this.worktrees || this.worktreesInFlight.has(projectPath)) return;
+		if (!(projectPath in this.worktrees)) await this.refreshWorktrees(projectPath);
+	}
+
+	/** As `ensureWorktrees`, but asks again for a loaded path too, which keeps its list until the
+	 *  answer: a session can have switched branch since. */
+	async refreshWorktrees(projectPath: string) {
+		if (this.worktreesInFlight.has(projectPath)) return;
 		this.worktreesRequested.add(projectPath);
 		this.worktreesInFlight.add(projectPath);
 		await this.fetchWorktrees(projectPath);

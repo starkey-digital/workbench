@@ -87,7 +87,7 @@
 	useBack(() => home.closeProject());
 	onMount(() => {
 		void store.loadGithubUrl(project.path);
-		void store.ensureWorktrees(project.path);
+		void store.refreshWorktrees(project.path);
 		void store.loadRepoRoot(project.path);
 	});
 </script>
