@@ -1,229 +1,690 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-request="pending">
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<meta name="theme-color" content="#f4f2e9" />
-		<title>Workbench — A place for every project.</title>
+		<meta name="theme-color" content="#0a0c10" />
+		<title>Workbench: Claude Code and Codex, each on its own branch</title>
 		<meta
 			name="description"
-			content="Bring your terminals, Claude Code and Codex sessions, and git worktrees into one desktop workspace. Free and open source. Download Workbench for macOS and Windows."
+			content="Workbench is a free, open source desktop app for running Claude Code, Codex and real terminals side by side, each task in its own git worktree. For macOS and Windows, with an Android app."
 		/>
 		<link rel="canonical" href="https://workbench.starkeydigital.com/" />
 		<meta property="og:type" content="website" />
-		<meta property="og:title" content="Workbench — A place for every project." />
+		<meta property="og:title" content="Workbench: Claude Code and Codex, each on its own branch" />
 		<meta
 			property="og:description"
-			content="Your terminals, coding agents, and git worktrees. Together, in one desktop workspace."
+			content="Run your coding agents and terminals side by side, each task in its own git worktree. Answer them from your desk or your phone."
 		/>
 		<meta property="og:url" content="https://workbench.starkeydigital.com/" />
 		<link rel="icon" href="./icon.svg" type="image/svg+xml" />
+		<link
+			rel="preload"
+			href="./fonts/ibm-plex-sans.woff2"
+			as="font"
+			type="font/woff2"
+			crossorigin
+		/>
+		<script>
+			// Before the first paint, so a light page never flashes dark.
+			try {
+				const root = document.documentElement;
+				const saved = localStorage.getItem('theme');
+				root.dataset.theme =
+					saved || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+				root.dataset.accent = localStorage.getItem('accent') || 'violet';
+			} catch {}
+		</script>
 		<link rel="stylesheet" href="./style.css" />
+		<script src="./app.js" defer></script>
 	</head>
 	<body>
-		<a class="skip-link" href="#main">Skip to content</a>
-		<header class="site-header wrap">
-			<a class="brand" href="./" aria-label="Workbench home"
-				><img src="./icon.svg" alt="" width="36" height="36" />Workbench</a
+		<!-- Claude and Codex marks: Lobe Icons (MIT), see packages/ui/src/ui/agent-icon/NOTICE.md. The rest: Lucide (ISC). -->
+		<svg class="sprite" aria-hidden="true">
+			<symbol id="claude" viewBox="0 0 24 24">
+				<path
+					fill="currentColor"
+					stroke="none"
+					fill-rule="evenodd"
+					d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"
+				/>
+			</symbol>
+			<symbol id="codex" viewBox="0 0 24 24">
+				<path
+					fill="currentColor"
+					stroke="none"
+					fill-rule="evenodd"
+					d="M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z"
+				/>
+			</symbol>
+			<symbol id="branch" viewBox="0 0 24 24">
+				<path d="M6 3v12" />
+				<circle cx="18" cy="6" r="3" />
+				<circle cx="6" cy="18" r="3" />
+				<path d="M18 9a9 9 0 0 1-9 9" />
+			</symbol>
+			<symbol id="folder" viewBox="0 0 24 24">
+				<path
+					d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
+				/>
+			</symbol>
+			<symbol id="terminal" viewBox="0 0 24 24">
+				<path d="m7 11 2-2-2-2" />
+				<path d="M11 13h4" />
+				<rect width="18" height="18" x="3" y="3" rx="2" />
+			</symbol>
+			<symbol id="chat" viewBox="0 0 24 24">
+				<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+			</symbol>
+			<symbol id="alert" viewBox="0 0 24 24">
+				<circle cx="12" cy="12" r="10" />
+				<path d="M12 8v4" />
+				<path d="M12 16h.01" />
+			</symbol>
+			<symbol id="pause" viewBox="0 0 24 24">
+				<circle cx="12" cy="12" r="10" />
+				<path d="M10 15V9" />
+				<path d="M14 15V9" />
+			</symbol>
+			<symbol id="spinner" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></symbol>
+			<symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+			<symbol id="x" viewBox="0 0 24 24">
+				<path d="M18 6 6 18" />
+				<path d="m6 6 12 12" />
+			</symbol>
+			<symbol id="merge" viewBox="0 0 24 24">
+				<circle cx="18" cy="18" r="3" />
+				<circle cx="6" cy="6" r="3" />
+				<path d="M6 21V9a9 9 0 0 0 9 9" />
+			</symbol>
+			<symbol id="theme" viewBox="0 0 24 24">
+				<circle cx="12" cy="12" r="9" />
+				<path fill="currentColor" d="M12 3a9 9 0 0 1 0 18z" />
+			</symbol>
+		</svg>
+		<a class="skip" href="#main">Skip to content</a>
+
+		<header class="sidebar">
+			<a class="brand" href="#overview"
+				><img src="./icon.svg" alt="" width="28" height="28" />Workbench</a
 			>
-			<nav aria-label="Main navigation">
-				<a href="#workflow">The workflow</a>
-				<a href="https://github.com/starkey-digital/workbench"
-					>GitHub <span aria-hidden="true">↗</span></a
-				>
-				<a class="nav-download" href="#download">Get Workbench <span aria-hidden="true">↓</span></a>
+			<nav aria-label="On this page">
+				<p class="project">
+					<svg class="i" aria-hidden="true"><use href="#folder" /></svg>workbench
+				</p>
+				<p class="branch">
+					<svg class="i" aria-hidden="true"><use href="#branch" /></svg>main
+				</p>
+				<ul>
+					<li>
+						<a href="#overview"
+							>Overview<span class="state" data-when="pending"
+								><svg class="i err" aria-hidden="true"><use href="#alert" /></svg
+								><span class="sr">needs you</span></span
+							><span class="state" data-when="running"
+								><svg class="i spin warn" aria-hidden="true"><use href="#spinner" /></svg
+								><span class="sr">working</span></span
+							><span class="state" data-when="allowed"
+								><svg class="i ok" aria-hidden="true"><use href="#check" /></svg
+								><span class="sr">done</span></span
+							><span class="state" data-when="denied"
+								><svg class="i warn" aria-hidden="true"><use href="#pause" /></svg
+								><span class="sr">waiting</span></span
+							></a
+						>
+					</li>
+					<li><a href="#worktrees">Worktrees</a></li>
+					<li><a href="#views">Chat or terminal</a></li>
+					<li><a href="#review">Review changes</a></li>
+					<li><a href="#watch-pr">Watch PR</a></li>
+					<li><a href="#phone">On your phone</a></li>
+					<li><a href="#more">Everything else</a></li>
+					<li><a href="#download">Download</a></li>
+				</ul>
 			</nav>
+			<p class="links">
+				<a href="https://github.com/starkey-digital/workbench">GitHub</a
+				><a href="https://github.com/starkey-digital/workbench/releases">Release notes</a
+				><a href="https://github.com/starkey-digital/workbench/issues">Report a problem</a>
+			</p>
 		</header>
+
 		<main id="main">
-			<section class="hero wrap" aria-labelledby="hero-title">
-				<p class="eyebrow"><span class="status-dot"></span> YOUR LOCAL DEVELOPMENT WORKSPACE</p>
-				<div class="hero-heading">
-					<h1 id="hero-title">A place for<br />every <em>project.</em></h1>
-					<p class="hero-aside">Less window juggling.<br />More making things.</p>
-				</div>
-				<div class="hero-bottom">
-					<p class="intro">
-						Your terminals, coding agents, and git worktrees.<br class="desktop-break" />
-						Together, in one desktop workspace.
-					</p>
-					<a class="button" href="#download">Find your focus <span aria-hidden="true">↗</span></a>
-				</div>
-				<figure class="product-figure">
-					<div
-						class="app-preview"
-						role="img"
-						aria-label="Illustrative Workbench workspace: projects and worktrees on the left, with Claude Code, Codex, and a shell running in split terminal panes."
-					>
-						<div class="window-bar">
-							<span class="traffic-lights"><i></i><i></i><i></i></span><span>Workbench</span
-							><span class="window-shortcut">⌘ K</span>
-						</div>
-						<div class="app-body">
-							<div class="app-rail" aria-hidden="true">
-								<span class="rail-selected">▦</span><span>⌘</span><span>⑂</span
-								><span class="rail-bottom">⚙</span>
-							</div>
-							<div class="app-sidebar">
-								<div class="sidebar-heading">This Mac <span>⌄</span></div>
-								<p class="tiny-label">PROJECTS <span>+</span></p>
-								<div class="project selected">▾ &nbsp; studio</div>
-								<div class="tree-item">⑂ &nbsp; main <span class="green-dot"></span></div>
-								<div class="tree-item active-tree">⑂ &nbsp; feat / search</div>
-								<div class="tree-item">⑂ &nbsp; fix / navigation</div>
-								<div class="project">▸ &nbsp; api-service</div>
-								<div class="project">▸ &nbsp; personal-site</div>
-								<div class="sidebar-footer">
-									<span class="green-dot"></span> Everything in its place.
-								</div>
-							</div>
-							<div class="app-workspace">
-								<div class="workspace-tabs">
-									<span class="tab-active">studio <small>feat / search</small></span
-									><span>api-service</span><span>+</span>
-								</div>
-								<div class="terminal-grid">
-									<div class="terminal claude-terminal">
-										<div class="terminal-heading">
-											<span><b class="claude-color">✳</b> Claude Code</span
-											><span class="terminal-state">Working</span>
-										</div>
-										<div class="terminal-content">
-											<p class="muted">~/projects/studio-search</p>
-											<p><span class="claude-color">❯</span> Add search to the command palette</p>
-											<p class="claude-color terminal-gap">✳ Claude Code</p>
-											<p>I’ll look at the existing commands<br />and add fuzzy search.</p>
-											<p class="muted terminal-gap">
-												Read &nbsp;src/lib/commands.ts<br />Read &nbsp;src/lib/CommandPalette.svelte
-											</p>
-											<p>
-												<span class="green">+</span> Search across projects and commands<br /><span
-													class="green"
-													>+</span
-												>
-												Keep keyboard navigation intact
-											</p>
-											<p class="claude-color terminal-gap">✳ Updating CommandPalette.svelte…</p>
-											<span class="cursor"></span>
-										</div>
-									</div>
-									<div class="terminal">
-										<div class="terminal-heading">
-											<span><b class="codex-color">◇</b> Codex</span
-											><span class="terminal-state ready">Ready</span>
-										</div>
-										<div class="terminal-content">
-											<p class="muted">~/projects/studio-search</p>
-											<p><span class="codex-color">❯</span> Review the search tests</p>
-											<p class="terminal-gap">
-												The keyboard navigation tests pass.<br />Added coverage for empty queries.
-											</p>
-											<p class="green">✓ 12 tests passed</p>
-										</div>
-									</div>
-									<div class="terminal shell-terminal">
-										<div class="terminal-heading">
-											<span>⌁ &nbsp; Shell</span><span class="muted">zsh</span>
-										</div>
-										<div class="terminal-content">
-											<p><span class="green">❯</span> bun run dev</p>
-											<p class="terminal-gap">
-												<span class="green">VITE</span> &nbsp;ready in 182 ms
-											</p>
-											<p><span class="muted">Local:</span> &nbsp;http://localhost:5173/</p>
-										</div>
-									</div>
-								</div>
-								<div class="app-status">
-									<span><span class="green-dot"></span> 3 terminals</span
-									><span>⑂ feat / search &nbsp; · &nbsp; studio</span>
-								</div>
-							</div>
-						</div>
-					</div>
-					<figcaption>
-						<span>ONE PROJECT. ROOM FOR ALL YOUR TOOLS.</span
-						><span>Illustrative workspace · Workbench desktop</span>
-					</figcaption>
-				</figure>
-			</section>
-			<section class="workflow wrap" id="workflow" aria-labelledby="workflow-title">
-				<div class="section-intro">
-					<p class="eyebrow">01 / A LITTLE LESS CONTEXT SWITCHING</p>
-					<h2 id="workflow-title">Keep the work<br /><em>within reach.</em></h2>
-					<p>
-						One feature in progress. Another waiting for review. A terminal you’ll need in a minute.
-						Give each of them a home.
-					</p>
-				</div>
-				<div class="feature-list">
-					<article>
-						<span class="feature-number">01</span>
-						<div>
-							<h3>Your projects, already organised.</h3>
-							<p>
-								Add a local folder and give it a tabbed workspace. Split terminals, run your dev
-								server, and move between projects without losing your place.
-							</p>
-						</div>
-					</article>
-					<article>
-						<span class="feature-number">02</span>
-						<div>
-							<h3>Claude. Codex. Your shell.</h3>
-							<p>
-								Start and resume coding sessions beside real shell terminals. Keep session history
-								attached to the project it belongs to.
-							</p>
-						</div>
-					</article>
-					<article>
-						<span class="feature-number">03</span>
-						<div>
-							<h3>A fresh branch. A clear workspace.</h3>
-							<p>
-								Create git worktrees for parallel work. Each branch gets its own directory and
-								workspace, so you can move between tasks with their context intact.
-							</p>
-						</div>
-					</article>
-				</div>
-			</section>
-			<section class="principles wrap" aria-label="Built for your tools">
-				<p class="eyebrow">FAMILIAR TOOLS. A BETTER PLACE TO USE THEM.</p>
-				<div>
-					<span>Real PTY terminals</span><span>Built with Tauri + Svelte</span
-					><span>Local project files</span><span>Open source · AGPL-3.0</span>
-				</div>
-			</section>
-			<section class="download-section" id="download" aria-labelledby="download-title">
-				<div class="wrap download-inner">
-					<div>
-						<p class="eyebrow">02 / MAKE YOURSELF AT HOME</p>
-						<h2 id="download-title">Your next project<br />starts <em>here.</em></h2>
-						<p>Free to download. Open to make your own.</p>
-					</div>
-					<div class="download-actions">
-						<a class="button" href="https://github.com/starkey-digital/workbench/releases/latest"
-							>Download Workbench <span aria-hidden="true">↓</span></a
-						>
+			<section id="overview" class="overview" aria-labelledby="h-overview">
+				<div class="lead">
+					<h1 id="h-overview">Give every agent its own branch</h1>
+					<div class="lead-text">
 						<p>
-							macOS (Apple silicon + Intel) & Windows<br />Choose your installer on GitHub Releases.
+							Workbench is a desktop app for running Claude Code, Codex and real terminals side by
+							side. Each task gets its own git worktree, and you hear about it when one needs you.
 						</p>
-						<a class="source-link" href="https://github.com/starkey-digital/workbench#development"
-							>Build from source <span aria-hidden="true">↗</span></a
-						>
+						<p class="actions">
+							<a
+								class="button"
+								href="https://github.com/starkey-digital/workbench/releases/latest"
+								data-download
+								>Download Workbench</a
+							><a href="https://github.com/starkey-digital/workbench">Read the source</a>
+						</p>
 					</div>
 				</div>
+				<div
+					class="grid"
+					role="group"
+					aria-label="Example workspace with two agents and a terminal. The permission request can be answered."
+				>
+					<div class="pane pane-main">
+						<h2 class="bar">
+							<svg class="i claude" aria-hidden="true"><use href="#claude" /></svg>Add fuzzy
+							search<span class="on"
+								><svg class="i" aria-hidden="true"><use href="#branch" /></svg>feat/search</span
+							>
+						</h2>
+						<div class="chat">
+							<p class="me">
+								Add fuzzy search to the command palette, and keep the arrow keys working.
+							</p>
+							<p>
+								The palette filters by prefix only. I’ll score matches instead and leave the key
+								handling alone.
+							</p>
+							<p class="tool">
+								<svg class="i ok" aria-hidden="true"><use href="#check" /></svg><span>Read</span
+								><code>src/lib/commands.ts</code>
+							</p>
+							<p class="tool">
+								<svg class="i ok" aria-hidden="true"><use href="#check" /></svg><span>Edit</span
+								><code>src/lib/CommandPalette.svelte</code
+								><em><i class="ok">+34</i> <i class="err">−9</i></em>
+							</p>
+
+							<div
+								class="approval"
+								data-when="pending"
+								role="group"
+								aria-label="Permission request"
+							>
+								<p class="ask">
+									<svg class="i claude" aria-hidden="true"><use href="#claude" /></svg
+									><b>Run this command?</b><span>Bash</span>
+								</p>
+								<pre class="command">bun test search</pre>
+								<div class="answers">
+									<button class="allow" type="button" data-decide="running">Allow</button
+									><button class="deny" type="button" data-decide="denied">Deny</button>
+								</div>
+							</div>
+							<p class="tool" data-when="running" tabindex="-1">
+								<svg class="i spin" aria-hidden="true"><use href="#spinner" /></svg><span>Bash</span
+								><code>bun test search</code>
+							</p>
+							<p class="tool" data-when="allowed" tabindex="-1">
+								<svg class="i ok" aria-hidden="true"><use href="#check" /></svg><span>Allowed</span
+								><code>bun test search</code>
+							</p>
+							<p class="tool" data-when="denied" tabindex="-1">
+								<svg class="i err" aria-hidden="true"><use href="#x" /></svg><span>Denied</span
+								><code>bun test search</code>
+							</p>
+							<p class="" data-when="allowed">
+								Search works, and all 12 tests pass. It’s ready for you to review.
+							</p>
+							<p class="" data-when="denied">
+								Understood, I won’t run the tests. The change is ready for you to try.
+							</p>
+							<p class="again" data-when="allowed denied">
+								<button type="button" data-decide="pending">Ask me again</button>
+							</p>
+						</div>
+					</div>
+					<div class="pane">
+						<h2 class="bar">
+							<svg class="i codex" aria-hidden="true"><use href="#codex" /></svg>Fix the back
+							button<span class="on"
+								><svg class="i" aria-hidden="true"><use href="#branch" /></svg>fix/navigation</span
+							>
+						</h2>
+						<div class="chat">
+							<p class="me">Back skips a page after a search.</p>
+							<p class="tool">
+								<svg class="i spin codex" aria-hidden="true"><use href="#spinner" /></svg
+								><span>Edit</span><code>src/lib/router.ts</code>
+							</p>
+						</div>
+					</div>
+					<div class="pane">
+						<h2 class="bar">
+							<svg class="i" aria-hidden="true"><use href="#terminal" /></svg>Terminal<span
+								class="on"
+								><svg class="i" aria-hidden="true"><use href="#branch" /></svg>feat/search</span
+							>
+						</h2>
+						<pre class="term"><b>~/code/studio-feat-search</b>
+<i class="accent">$</i> bun run dev
+  <i class="ok">VITE</i> ready in 182 ms
+  Local: http://localhost:5173/
+<span class="caret"></span></pre>
+					</div>
+				</div>
+			</section>
+
+			<section id="worktrees" class="split" aria-labelledby="h-worktrees">
+				<div class="copy">
+					<h2 id="h-worktrees">One folder per task, no stashing</h2>
+					<p>
+						Start a task and Workbench makes a branch in a folder of its own. Agents can’t overwrite
+						each other’s files, and your own checkout stays as you left it.
+					</p>
+					<p>
+						Every branch keeps its tabs, terminals and sessions. Quit the app, open it tomorrow, and
+						they come back.
+					</p>
+				</div>
+				<div class="demo tree-demo">
+					<ul class="tree" aria-label="Example project tree">
+						<li>
+							<p class="row strong">
+								<svg class="i" aria-hidden="true"><use href="#folder" /></svg>studio
+							</p>
+							<ul>
+								<li>
+									<p class="row">
+										<svg class="i" aria-hidden="true"><use href="#branch" /></svg>main<code
+											>~/code/studio</code
+										>
+									</p>
+								</li>
+								<li>
+									<p class="row">
+										<svg class="i" aria-hidden="true"><use href="#branch" /></svg>feat/search<code
+											>~/code/studio-feat-search</code
+										>
+									</p>
+									<ul>
+										<li>
+											<p class="row session">
+												<span class="state" data-when="pending"
+													><svg class="i err" aria-hidden="true"><use href="#alert" /></svg
+													><span class="sr">needs you</span></span
+												><span class="state" data-when="running"
+													><svg class="i spin warn" aria-hidden="true"><use href="#spinner" /></svg
+													><span class="sr">working</span></span
+												><span class="state" data-when="allowed"
+													><svg class="i ok" aria-hidden="true"><use href="#check" /></svg
+													><span class="sr">done</span></span
+												><span class="state" data-when="denied"
+													><svg class="i warn" aria-hidden="true"><use href="#pause" /></svg
+													><span class="sr">waiting</span></span
+												>Add fuzzy search<svg class="i claude" aria-hidden="true">
+													<use href="#claude" />
+												</svg>
+											</p>
+										</li>
+										<li>
+											<p class="row session">
+												<svg class="i" aria-hidden="true"><use href="#terminal" /></svg>bun run dev
+											</p>
+										</li>
+									</ul>
+								</li>
+								<li>
+									<p class="row">
+										<svg class="i" aria-hidden="true"><use href="#branch" /></svg
+										>fix/navigation<code>~/code/studio-fix-navigation</code>
+									</p>
+									<ul>
+										<li>
+											<p class="row session">
+												<svg class="i spin codex" aria-hidden="true"><use href="#spinner" /></svg
+												>Fix the back button<svg class="i codex" aria-hidden="true">
+													<use href="#codex" />
+												</svg>
+											</p>
+										</li>
+									</ul>
+								</li>
+							</ul>
+						</li>
+					</ul>
+				</div>
+			</section>
+
+			<section id="views" class="split flip" aria-labelledby="h-views">
+				<div class="copy">
+					<h2 id="h-views">Read it as a chat, or drop into the terminal</h2>
+					<p>
+						A Claude chat in Workbench is the real <code>claude</code> running in a terminal. Switch
+						views mid-task and it carries on, because it’s the same process.
+					</p>
+					<p>
+						Your settings, skills, hooks and MCP servers all apply. There’s nothing to set up twice.
+					</p>
+				</div>
+				<div class="demo views-demo" data-view="chat">
+					<div class="bar">
+						<span
+							><svg class="i claude" aria-hidden="true"><use href="#claude" /></svg>Tidy the
+							settings page</span
+						>
+						<div class="toggle" role="group" aria-label="Session view">
+							<button type="button" data-view-to="terminal" aria-pressed="false">
+								<svg class="i" aria-hidden="true"><use href="#terminal" /></svg>Terminal</button
+							><button type="button" data-view-to="chat" aria-pressed="true">
+								<svg class="i" aria-hidden="true"><use href="#chat" /></svg>Chat
+							</button>
+						</div>
+					</div>
+					<div class="chat view-chat">
+						<p class="me">Group the settings by what they affect</p>
+						<p>
+							There are 14 settings in one list. I’ll split them into appearance, sessions and
+							notifications.
+						</p>
+						<p class="tool">
+							<svg class="i ok" aria-hidden="true"><use href="#check" /></svg><span>Edit</span
+							><code>src/Settings.svelte</code><em><i class="ok">+61</i> <i class="err">−48</i></em>
+						</p>
+						<p>Done. Nothing was renamed, so saved settings still load.</p>
+					</div>
+					<pre
+						class="term view-terminal"
+					><i class="accent">&gt;</i> Group the settings by what they affect
+
+<i class="claude">⏺</i> There are 14 settings in one list. I’ll split them
+  into appearance, sessions and notifications.
+
+<i class="ok">⏺</i> <b>Update</b>(src/Settings.svelte)
+  ⎿  Added 61 lines, removed 48 lines
+
+<i class="claude">⏺</i> Done. Nothing was renamed, so saved settings
+  still load.
+
+<i class="accent">&gt;</i> <span class="caret"></span></pre>
+				</div>
+			</section>
+
+			<section id="review" class="stack" aria-labelledby="h-review">
+				<div class="copy wide">
+					<h2 id="h-review">Write on the diff, send it all at once</h2>
+					<div class="cols">
+						<p>
+							Open the changes from any turn, comment on the lines you’d change, and send every note
+							back as one message.
+						</p>
+						<p>
+							Workbench saves a checkpoint with each message you send. If a turn went the wrong way,
+							rewind the chat and put the files back too.
+						</p>
+					</div>
+				</div>
+				<div class="demo diff" role="group" aria-label="Example diff with a comment">
+					<p class="bar">
+						src/lib/commands.ts<span><i class="ok">+5</i> <i class="err">−2</i></span>
+					</p>
+					<div class="lines">
+						<code><s>18</s>export function search(query: string) {</code>
+						<code class="del"><s>19</s> return commands.filter((c) =&gt;</code>
+						<code class="del"><s>20</s> c.name.startsWith(query));</code>
+						<code class="add"><s>19</s> return commands</code>
+						<code class="add"><s>20</s> .map((c) =&gt; ({ c, score: fuzzy(c.name, query) }))</code>
+						<code class="add"><s>21</s> .filter((m) =&gt; m.score &gt; 0)</code>
+					</div>
+					<p class="note">
+						<b>Line 21</b>An empty query scores 0, so this hides everything until you type. Show the
+						full list instead.
+					</p>
+					<div class="lines">
+						<code class="add"><s>22</s> .sort((a, b) =&gt; b.score - a.score)</code>
+						<code class="add"><s>23</s> .map((m) =&gt; m.c);</code>
+						<code><s>24</s>}</code>
+					</div>
+				</div>
+			</section>
+
+			<section id="watch-pr" class="split" aria-labelledby="h-watch">
+				<div class="copy">
+					<h2 id="h-watch">Leave the pull request to the agent that wrote it</h2>
+					<p>
+						Turn on Watch PR in a chat’s menu. When checks fail, the branch conflicts, a reviewer
+						comments or it merges, the session is told and gets to work.
+					</p>
+					<p>
+						It stops after ten rounds on one pull request, and comments from strangers never start
+						anything.
+					</p>
+				</div>
+				<ol class="demo events" aria-label="Example of a watched pull request">
+					<li>
+						<svg class="i err" aria-hidden="true"><use href="#x" /></svg>
+						<div>
+							<b>Checks failed on #214</b>
+							<p>The session reads the log and finds a test that expects the old order.</p>
+						</div>
+					</li>
+					<li>
+						<svg class="i claude" aria-hidden="true"><use href="#claude" /></svg>
+						<div>
+							<b>Fix pushed</b>
+							<p>It updates the test, runs the suite and pushes.</p>
+						</div>
+					</li>
+					<li>
+						<svg class="i" aria-hidden="true"><use href="#chat" /></svg>
+						<div>
+							<b>Review from Priya</b>
+							<p>The label is too long. The session shortens it and pushes again.</p>
+						</div>
+					</li>
+					<li>
+						<svg class="i accent" aria-hidden="true"><use href="#merge" /></svg>
+						<div>
+							<b>#214 merged</b>
+							<p>The session cleans up if you asked it to.</p>
+						</div>
+					</li>
+				</ol>
+			</section>
+
+			<section id="phone" class="split flip" aria-labelledby="h-phone">
+				<div class="copy">
+					<h2 id="h-phone">Answer from the sofa</h2>
+					<p>
+						Scan a code to pair the Android app with your computer. It shows the same sessions, so
+						you can approve a command, reply, start something new or open a terminal.
+					</p>
+					<p>
+						The phone talks straight to your machine over your own network or Tailscale. Go on,
+						answer the request here, then look back at the top of the page.
+					</p>
+				</div>
+				<div class="demo phone-demo">
+					<div
+						class="phone"
+						role="group"
+						aria-label="Example phone screen. The permission request can be answered."
+					>
+						<p class="phone-head">Mac mini<span class="live">Connected</span></p>
+						<h3 data-when="pending">Needs you</h3>
+						<h3 data-when="running allowed denied">Answered</h3>
+						<p class="phone-title">Add fuzzy search<small>studio, feat/search</small></p>
+
+						<div class="approval" data-when="pending" role="group" aria-label="Permission request">
+							<p class="ask">
+								<svg class="i claude" aria-hidden="true"><use href="#claude" /></svg
+								><b>Run this command?</b><span>Bash</span>
+							</p>
+							<pre class="command">bun test search</pre>
+							<div class="answers">
+								<button class="allow" type="button" data-decide="running">Allow</button
+								><button class="deny" type="button" data-decide="denied">Deny</button>
+							</div>
+						</div>
+						<p class="tool" data-when="running" tabindex="-1">
+							<svg class="i spin" aria-hidden="true"><use href="#spinner" /></svg><span>Bash</span
+							><code>bun test search</code>
+						</p>
+						<p class="tool" data-when="allowed" tabindex="-1">
+							<svg class="i ok" aria-hidden="true"><use href="#check" /></svg><span>Allowed</span
+							><code>bun test search</code>
+						</p>
+						<p class="tool" data-when="denied" tabindex="-1">
+							<svg class="i err" aria-hidden="true"><use href="#x" /></svg><span>Denied</span
+							><code>bun test search</code>
+						</p>
+						<h3>Running</h3>
+						<p class="phone-row">
+							<svg class="i spin codex" aria-hidden="true"><use href="#spinner" /></svg>Fix the back
+							button<svg class="i codex" aria-hidden="true"><use href="#codex" /></svg>
+						</p>
+						<p class="phone-row">
+							<svg class="i" aria-hidden="true"><use href="#terminal" /></svg>bun run dev
+						</p>
+					</div>
+				</div>
+			</section>
+
+			<section id="more" class="stack" aria-labelledby="h-more">
+				<div class="copy wide"><h2 id="h-more">Everything else in the box</h2></div>
+				<dl class="settings">
+					<div>
+						<dt>Agents that run agents</dt>
+						<dd>
+							A Claude chat can start its own Claude and Codex workers in new worktrees, read their
+							progress and send them follow-ups.
+						</dd>
+					</div>
+					<div>
+						<dt>Other machines</dt>
+						<dd>
+							Run Workbench on a desktop at home and open its projects from your laptop. Copy a
+							project across when you need to.
+						</dd>
+					</div>
+					<div>
+						<dt>GitHub</dt>
+						<dd>
+							Pull requests, checks and workflow runs sit beside the branch. Rerun a job or merge
+							without opening a browser.
+						</dd>
+					</div>
+					<div>
+						<dt>Files</dt>
+						<dd>
+							Open, search and edit any file in the project. If an agent changed it while you were
+							typing, you’re asked before anything is overwritten.
+						</dd>
+					</div>
+					<div>
+						<dt>Several Claude accounts</dt>
+						<dd>
+							Keep work and personal logins apart, choose one per project, and see how much of each
+							plan is left.
+						</dd>
+					</div>
+					<div>
+						<dt>Sandbox</dt>
+						<dd>
+							On macOS and Linux hosts, Claude can run inside Anthropic’s sandbox runtime, which
+							limits what it can write and reach. It’s off until you turn it on.
+						</dd>
+					</div>
+					<div>
+						<dt>Staying awake</dt>
+						<dd>
+							Your computer won’t go to sleep while an agent is still working, and can again once
+							they finish.
+						</dd>
+					</div>
+				</dl>
+			</section>
+
+			<section id="download" class="stack" aria-labelledby="h-download">
+				<div class="copy wide">
+					<h2 id="h-download">Download Workbench</h2>
+					<div class="cols">
+						<p>
+							Workbench is free and open source under the AGPL. The installers are listed on the
+							latest release’s page.
+						</p>
+						<p>
+							You’ll need <a href="https://code.claude.com/docs">Claude Code</a> or
+							<a href="https://github.com/openai/codex">Codex</a> installed and signed in. Workbench
+							uses the plan you already have.
+						</p>
+					</div>
+				</div>
+				<ul class="platforms">
+					<li data-os="mac">
+						<a href="https://github.com/starkey-digital/workbench/releases/latest"
+							><b>macOS</b><span>Apple silicon and Intel, in one <code>.dmg</code></span
+							><em>Get it for macOS</em></a
+						>
+					</li>
+					<li data-os="windows">
+						<a href="https://github.com/starkey-digital/workbench/releases/latest"
+							><b>Windows</b><span>64-bit installer, <code>.exe</code></span
+							><em>Get it for Windows</em></a
+						>
+					</li>
+					<li data-os="android">
+						<a href="https://github.com/starkey-digital/workbench/releases/latest"
+							><b>Android</b><span>Pairs with Workbench on your computer, <code>.apk</code></span
+							><em>Get it for Android</em></a
+						>
+					</li>
+					<li data-os="linux">
+						<a href="https://github.com/starkey-digital/workbench#development"
+							><b>Linux</b><span>No installer yet. Build it, or just its server, from source</span
+							><em>Read how to build it</em></a
+						>
+					</li>
+				</ul>
+				<p class="legal">
+					Made by Starkey Digital.
+					<a href="https://github.com/starkey-digital/workbench/blob/main/LICENSE"
+						>AGPL-3.0 license</a
+					>
+				</p>
 			</section>
 		</main>
-		<footer class="wrap">
-			<a class="brand" href="./"><img src="./icon.svg" alt="" width="28" height="28" />Workbench</a>
-			<p>A little order for the things you’re building.</p>
-			<div>
-				<a href="https://github.com/starkey-digital/workbench/issues">Feedback</a
-				><a href="https://github.com/starkey-digital/workbench/blob/main/LICENSE">License</a
-				><a href="https://github.com/starkey-digital/workbench">GitHub ↗</a>
+
+		<footer class="status">
+			<span class="where"
+				><svg class="i" aria-hidden="true"><use href="#branch" /></svg>main</span
+			>
+			<a class="needs" href="#overview" role="status"
+				><span class="state" data-when="pending"
+					><svg class="i err" aria-hidden="true"><use href="#alert" /></svg
+					><span class="sr">needs you</span></span
+				><span class="state" data-when="running"
+					><svg class="i spin warn" aria-hidden="true"><use href="#spinner" /></svg
+					><span class="sr">working</span></span
+				><span class="state" data-when="allowed"
+					><svg class="i ok" aria-hidden="true"><use href="#check" /></svg
+					><span class="sr">done</span></span
+				><span class="state" data-when="denied"
+					><svg class="i warn" aria-hidden="true"><use href="#pause" /></svg
+					><span class="sr">waiting</span></span
+				><span data-when="pending">1 session needs you</span
+				><span data-when="running">Running tests</span
+				><span data-when="allowed">Nothing needs you</span
+				><span data-when="denied">Waiting for your reply</span></a
+			>
+			<div class="accents" role="group" aria-label="Accent color">
+				<button type="button" data-accent-to="violet" aria-label="Violet" title="Violet"></button
+				><button
+					type="button"
+					data-accent-to="tideline"
+					aria-label="Tideline"
+					title="Tideline"
+				></button
+				><button type="button" data-accent-to="ember" aria-label="Ember" title="Ember"></button
+				><button type="button" data-accent-to="moss" aria-label="Moss" title="Moss"></button
+				><button type="button" data-accent-to="iris" aria-label="Iris" title="Iris"></button>
 			</div>
+			<button class="theme" type="button" data-theme-toggle>
+				<svg class="i" aria-hidden="true"><use href="#theme" /></svg><span>Theme</span>
+			</button>
 		</footer>
 	</body>
 </html>

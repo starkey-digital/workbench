@@ -1,6 +1,12 @@
 # Landing page
 
-The public website lives in `site/`: plain HTML and CSS, with no build step or runtime dependencies. The terminal illustration is an illustrative workspace, not a screenshot. The icon is copied from `apps/desktop/src-tauri/icons/icon-source.svg`.
+The public website lives in `site/`: plain HTML and CSS plus one small script (`app.js`), with no build step or runtime dependencies. The icon is copied from `apps/desktop/src-tauri/icons/icon-source.svg`.
+
+The page is laid out as a Workbench window: the project tree is the navigation (a tab strip on narrow screens), content sits in panes divided by hairlines, and the status bar holds the theme and accent switches. The panes are illustrations, not screenshots.
+
+- **Colors** are the app's `--wb-*` tokens and accent presets, copied into `site/style.css`. Change them there when `packages/theme/theme.css` changes.
+- **Fonts** (`site/fonts/`, OFL, licenses beside them) are the app's IBM Plex Sans and JetBrains Mono, latin subset, copied from the `@fontsource-variable` packages.
+- **The permission request** is one state, `data-request` on `<html>` (`pending`, `running`, `allowed`, `denied`). The hero, the trees, the status bar and the phone each show the elements whose `data-when` lists it, so answering in one place answers everywhere.
 
 ## Preview and edit
 
@@ -10,7 +16,7 @@ Serve `site/` with any static HTTP server. For example, from the repo root:
 bunx serve site
 ```
 
-Edit `site/index.html` for content and `site/style.css` for styling. Keep asset links relative (`./style.css`) so they work at the custom domain root and under GitHub Pages’ `/workbench/` path. Download buttons point to the latest GitHub release so new releases need no website update.
+Edit `site/index.html` for content, `site/style.css` for styling and `site/app.js` for behaviour. Keep asset links relative (`./style.css`) so they work at the custom domain root and under GitHub Pages’ `/workbench/` path. Download buttons point to the latest GitHub release so new releases need no website update.
 
 ## Deployment
 
