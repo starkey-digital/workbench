@@ -857,6 +857,7 @@ h1 {
 }
 .where,
 .needs,
+.needs-text,
 .theme {
 	display: flex;
 	align-items: center;

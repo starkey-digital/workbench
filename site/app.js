@@ -90,7 +90,7 @@ for (const section of document.querySelectorAll('main > section')) seen.observe(
 const ua = navigator.userAgent;
 const os = /Android/.test(ua)
 	? 'android'
-	: /iPhone|iPad/.test(ua)
+	: /iPhone|iPad/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1) // iPads say Mac
 		? null
 		: /Mac/.test(ua)
 			? 'mac'

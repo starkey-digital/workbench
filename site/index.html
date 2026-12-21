@@ -27,13 +27,16 @@
 		/>
 		<script>
 			// Before the first paint, so a light page never flashes dark.
-			try {
-				const root = document.documentElement;
-				const saved = localStorage.getItem('theme');
-				root.dataset.theme =
-					saved || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-				root.dataset.accent = localStorage.getItem('accent') || 'violet';
-			} catch {}
+			const saved = (key) => {
+				try {
+					return localStorage.getItem(key);
+				} catch {
+					return null; // storage blocked
+				}
+			};
+			document.documentElement.dataset.theme =
+				saved('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+			document.documentElement.dataset.accent = saved('accent') || 'violet';
 		</script>
 		<link rel="stylesheet" href="./style.css" />
 		<script src="./app.js" defer></script>
@@ -652,23 +655,25 @@
 			<span class="where"
 				><svg class="i" aria-hidden="true"><use href="#branch" /></svg>main</span
 			>
-			<a class="needs" href="#overview" role="status"
-				><span class="state" data-when="pending"
-					><svg class="i err" aria-hidden="true"><use href="#alert" /></svg
-					><span class="sr">needs you</span></span
-				><span class="state" data-when="running"
-					><svg class="i spin warn" aria-hidden="true"><use href="#spinner" /></svg
-					><span class="sr">working</span></span
-				><span class="state" data-when="allowed"
-					><svg class="i ok" aria-hidden="true"><use href="#check" /></svg
-					><span class="sr">done</span></span
-				><span class="state" data-when="denied"
-					><svg class="i warn" aria-hidden="true"><use href="#pause" /></svg
-					><span class="sr">waiting</span></span
-				><span data-when="pending">1 session needs you</span
-				><span data-when="running">Running tests</span
-				><span data-when="allowed">Nothing needs you</span
-				><span data-when="denied">Waiting for your reply</span></a
+			<a class="needs" href="#overview"
+				><span class="needs-text" role="status"
+					><span class="state" data-when="pending"
+						><svg class="i err" aria-hidden="true"><use href="#alert" /></svg
+						><span class="sr">needs you</span></span
+					><span class="state" data-when="running"
+						><svg class="i spin warn" aria-hidden="true"><use href="#spinner" /></svg
+						><span class="sr">working</span></span
+					><span class="state" data-when="allowed"
+						><svg class="i ok" aria-hidden="true"><use href="#check" /></svg
+						><span class="sr">done</span></span
+					><span class="state" data-when="denied"
+						><svg class="i warn" aria-hidden="true"><use href="#pause" /></svg
+						><span class="sr">waiting</span></span
+					><span data-when="pending">1 session needs you</span
+					><span data-when="running">Running tests</span
+					><span data-when="allowed">Nothing needs you</span
+					><span data-when="denied">Waiting for your reply</span></span
+				></a
 			>
 			<div class="accents" role="group" aria-label="Accent color">
 				<button type="button" data-accent-to="violet" aria-label="Violet" title="Violet"></button
