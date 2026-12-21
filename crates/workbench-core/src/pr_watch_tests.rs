@@ -236,6 +236,8 @@ fn a_pr_is_the_checkouts_when_it_holds_its_commits() {
     let ahead = || holding(node(4, "org"), &["c1", "x1"]);
     assert_eq!(number(json!([forked(), mine()]), json!(null)), Some(3));
     assert_eq!(number(json!([ahead(), mine()]), json!(null)), None);
+    let backport = || holding(node(9, "Me"), &["c1"]);
+    assert_eq!(number(json!([mine(), backport()]), json!(null)), Some(3));
     let mut exact = mine();
     exact["headRefOid"] = json!("c1");
     assert_eq!(number(json!([ahead(), exact]), json!(null)), Some(3));

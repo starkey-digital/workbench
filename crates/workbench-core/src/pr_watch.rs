@@ -159,18 +159,19 @@ impl Checkout {
         Some((head != Some(0), newest))
     }
 
-    /// The nearest PR; none when two are as near.
+    /// The nearest PR; none when another repository's is as near. One branch may
+    /// have several, to different bases: the oldest, as they are listed.
     fn own<'a>(&self, open: &'a [Value]) -> Option<&'a Value> {
         let mut near: Vec<_> = open
             .iter()
             .filter_map(|pr| Some((self.distance(pr)?, pr)))
             .collect();
         near.sort_by_key(|(distance, _)| *distance);
-        match near.as_slice() {
-            [first, second, ..] if first.0 == second.0 => None,
-            [first, ..] => Some(first.1),
-            [] => None,
-        }
+        let (distance, first) = *near.first()?;
+        near.iter()
+            .take_while(|(d, _)| *d == distance)
+            .all(|(_, pr)| pr["headRepositoryOwner"] == first["headRepositoryOwner"])
+            .then_some(first)
     }
 }
 
