@@ -6,7 +6,7 @@ import {
 	DEFAULT_LOGIN,
 	FOLLOW_ACTIVE,
 	unknownAccount
-} from './project-sheet.svelte';
+} from './project-account.ts';
 import { FolderBrowser } from '@workbench/control-plane-ui';
 
 it("maps a project's account to an option and back", () => {

@@ -15,7 +15,7 @@
 	<button
 		type="button"
 		class={[
-			'flex size-6 shrink-0 items-center justify-center rounded',
+			'flex size-6 shrink-0 items-center justify-center rounded pointer-coarse:size-11',
 			on ? 'bg-wb-accent-soft text-wb-accent' : 'text-wb-ink-soft hover:bg-wb-panel2'
 		]}
 		title={label}
@@ -37,7 +37,7 @@
 		>
 			<SearchIcon class="size-3.5 shrink-0 text-wb-ink-soft" />
 			<input
-				class="h-7 min-w-0 flex-1 bg-transparent font-mono text-[12px] text-wb-ink outline-none placeholder:text-wb-ink-soft"
+				class="h-7 min-w-0 flex-1 bg-transparent font-mono text-[12px] text-wb-ink outline-none placeholder:text-wb-ink-soft pointer-coarse:h-11 pointer-coarse:text-[16px]"
 				placeholder="Search in files"
 				aria-label="Search in files"
 				spellcheck="false"
@@ -80,7 +80,7 @@
 			{#each group.hits as hit (`${hit.line}:${hit.column}`)}
 				<button
 					type="button"
-					class="flex w-full min-w-0 items-baseline gap-2 py-0.5 pr-2 pl-4 text-left font-mono text-[11px] text-wb-ink-mute hover:bg-wb-panel2 hover:text-wb-ink"
+					class="flex w-full min-w-0 items-baseline gap-2 py-0.5 pr-2 pl-4 text-left font-mono text-[11px] text-wb-ink-mute hover:bg-wb-panel2 hover:text-wb-ink pointer-coarse:py-3 pointer-coarse:text-[13px]"
 					onclick={() => onOpen(hit.path, hit.line)}
 				>
 					<span class="w-8 shrink-0 text-right text-wb-ink-soft tabular-nums">{hit.line}</span>

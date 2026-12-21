@@ -1,5 +1,6 @@
-import { isRunCommandTool } from '@workbench/chat-ui';
+import { isRunCommandTool, shortPath } from '@workbench/chat-ui';
 import { baseName, type AgentSummary, type RunningTasks } from '@workbench/types';
+import type { PaneEntry } from './panes.ts';
 
 type Waiting = NonNullable<AgentSummary['waiting']>;
 
@@ -29,6 +30,21 @@ export function age(then: number, now: number): string {
 	if (mins < 60) return `${mins}m`;
 	const hours = Math.floor(mins / 60);
 	return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+/** What a pane is doing, in a few words. */
+export function paneActivity({ pane, workspace }: PaneEntry): string {
+	if (pane.status === 'needsTrust') return 'Needs folder trust';
+	if (pane.status === 'starting') return 'Starting';
+	if (pane.status === 'exited') return 'Exited';
+	if (pane.waiting) return waitingLabel(pane.waiting);
+	if (pane.kind === 'shell') return 'Terminal';
+	if (pane.running)
+		return (
+			shortPath(pane.running.detail, workspace.worktreePath ?? workspace.projectPath) ||
+			pane.running.name
+		);
+	return pane.busy ? 'Thinking' : 'Your turn';
 }
 
 /** "github.com/o/r": a repo web URL without its scheme. */

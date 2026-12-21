@@ -4,33 +4,27 @@
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import StarIcon from '@lucide/svelte/icons/star';
 	import XIcon from '@lucide/svelte/icons/x';
-	import { baseName, type ProjectConfig, type WorktreeInfo } from '@workbench/types';
-	import type { MobileClient } from './client.svelte.ts';
-	import type { ReviewFolder } from './project-review.svelte';
 	import { projectSections } from '@workbench/control-plane-ui';
-	import NewWorktreeSheet from './NewWorktreeSheet.svelte';
+	import AddProjectSheet from './AddProjectSheet.svelte';
+	import type { MobileClient } from './client.svelte.ts';
+	import { primaryButton } from './controls.ts';
 	import ProjectRow from './ProjectRow.svelte';
-	import ProjectSheet from './ProjectSheet.svelte';
-	import RemoveWorktreeSheet from './RemoveWorktreeSheet.svelte';
 
-	let {
-		client,
-		onReview
-	}: {
-		client: MobileClient;
-		onReview: (folder: ReviewFolder, tab: 'history' | 'changes') => void;
-	} = $props();
+	/** Home's projects: favourites, then groups, then the rest. */
+	let { client }: { client: MobileClient } = $props();
+
+	/** A list this short is quicker to read than to search. */
+	const SEARCH_FROM = 6;
 
 	const store = $derived(client.store!);
 	const prefs = $derived(client.projectPrefs);
-	/** The open add (no project) or edit sheet. */
-	let sheet = $state<{ project?: ProjectConfig } | null>(null);
-	/** The open new-worktree (no `worktree`) or remove-worktree sheet. */
-	let worktreeSheet = $state.raw<{ project: ProjectConfig; worktree?: WorktreeInfo } | null>(null);
-	/** On the client, so the search and open rows outlive Home while a session is open. */
+	/** On the client, so the search outlives Home while a session is open. */
 	const home = $derived(client.home);
+	let adding = $state(false);
 	const searching = $derived(home.query.trim() !== '');
 	const sections = $derived(projectSections(store.projects, prefs.favourites, home.query));
+	/** Nothing to tell apart: one section that isn't favourites or a group has no heading. */
+	const plain = $derived(sections.length === 1 && sections[0].kind === 'other');
 	const live = $derived.by(() => {
 		const counts: Record<string, number> = {};
 		for (const { workspace, pane } of client.panes) {
@@ -41,12 +35,24 @@
 	});
 </script>
 
-<section class="flex flex-col gap-3" aria-label="Projects">
-	<div class="flex gap-2">
+<section class="flex flex-col gap-2" aria-label="Projects">
+	<div class="flex items-center justify-between pl-1">
+		<h2 class="text-[17px] font-semibold">Projects</h2>
+		{#if store.projects.length > 0}
+			<button
+				type="button"
+				class="-mr-1 flex h-11 items-center gap-1.5 rounded-xl px-3 text-[14px] font-semibold text-wb-accent active:bg-wb-panel2"
+				onclick={() => (adding = true)}
+			>
+				<PlusIcon class="size-4.5" />Add<span class="sr-only">project</span>
+			</button>
+		{/if}
+	</div>
+	{#if store.projects.length >= SEARCH_FROM || home.query}
 		<div
-			class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-wb-hair bg-wb-panel pr-1 pl-3 text-wb-ink-soft focus-within:border-wb-ink-soft"
+			class="flex h-12 min-w-0 items-center gap-2.5 rounded-xl border border-wb-hair bg-wb-panel pl-3.5 text-wb-ink-soft focus-within:border-wb-ink-soft"
 		>
-			<SearchIcon class="size-4 shrink-0" />
+			<SearchIcon class="size-4.5 shrink-0" />
 			<input
 				bind:value={home.query}
 				type="search"
@@ -55,107 +61,79 @@
 				autocapitalize="off"
 				autocorrect="off"
 				spellcheck={false}
-				class="min-w-0 flex-1 bg-transparent text-[13.5px] text-wb-ink placeholder:text-wb-ink-soft focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+				enterkeyhint="search"
+				class="h-full min-w-0 flex-1 bg-transparent text-[16px] text-wb-ink placeholder:text-wb-ink-soft focus:outline-none [&::-webkit-search-cancel-button]:hidden"
 			/>
 			{#if home.query}
 				<button
 					type="button"
-					class="grid size-8 shrink-0 place-items-center rounded-lg active:bg-wb-panel2"
+					class="grid size-11 shrink-0 place-items-center rounded-xl active:bg-wb-panel2"
 					aria-label="Clear search"
 					onpointerdown={(e) => e.preventDefault()}
 					onclick={() => (home.query = '')}
 				>
-					<XIcon class="size-4" />
+					<XIcon class="size-4.5" />
 				</button>
 			{/if}
 		</div>
-		<button
-			type="button"
-			class="grid size-10 shrink-0 place-items-center rounded-xl border border-wb-hair bg-wb-panel text-wb-ink-mute active:bg-wb-panel2"
-			aria-label="Add project"
-			onclick={() => (sheet = {})}
-		>
-			<PlusIcon class="size-4" />
-		</button>
-	</div>
+	{/if}
 	{#if store.projects.length === 0}
-		<p class="px-1 text-xs text-wb-ink-soft">No projects on this server yet. Add one with +.</p>
+		<div class="flex flex-col gap-4 rounded-2xl border border-wb-hair-soft bg-wb-panel p-4">
+			<p class="text-[14px] text-wb-ink-mute">
+				No projects on this machine yet. Add a folder it already has, or clone a repository to it.
+			</p>
+			<button type="button" class={primaryButton} onclick={() => (adding = true)}>
+				Add project
+			</button>
+		</div>
 	{:else if sections.length === 0}
-		<p class="px-1 text-xs text-wb-ink-soft">No projects match “{home.query}”.</p>
-	{:else if !searching && sections[0].kind !== 'favourites'}
-		<p class="px-1 text-xs text-wb-ink-soft">Star a project to pin it to the top.</p>
+		<p class="px-1 py-2 text-[14px] text-wb-ink-mute">No projects match “{home.query}”.</p>
 	{/if}
 	{#each sections as section (section.key)}
-		{@const collapsed = !searching && prefs.collapsed.has(section.key)}
-		<div class="flex flex-col gap-2">
-			<h2>
-				<button
-					type="button"
-					class="flex h-8 w-full items-center gap-2 px-0.5 text-[11px] font-semibold tracking-[0.08em] text-wb-ink-soft uppercase"
-					aria-expanded={!collapsed}
-					disabled={searching}
-					onclick={() => prefs.toggleSection(section.key)}
-				>
-					{#if section.kind === 'favourites'}
-						<StarIcon class="size-3 fill-wb-warn text-wb-warn" />
-					{/if}
-					<span class="truncate">{section.title}</span>
-					<span class="font-mono tracking-normal text-wb-ink-mute">{section.projects.length}</span>
-					{#if !searching}
-						<ChevronDownIcon
-							class={[
-								'ml-auto size-3.5 shrink-0 transition-transform motion-reduce:transition-none',
-								collapsed && '-rotate-90'
-							]}
-						/>
-					{/if}
-				</button>
-			</h2>
+		{@const collapsed = !searching && !plain && prefs.collapsed.has(section.key)}
+		<div class="flex flex-col">
+			{#if !plain}
+				<h3>
+					<button
+						type="button"
+						class="flex h-11 w-full items-center gap-2 px-1 text-[13px] font-semibold text-wb-ink-mute"
+						aria-expanded={!collapsed}
+						disabled={searching}
+						onclick={() => prefs.toggleSection(section.key)}
+					>
+						{#if section.kind === 'favourites'}
+							<StarIcon class="size-3.5 fill-wb-warn text-wb-warn" />
+						{/if}
+						<span class="truncate">{section.title}</span>
+						<span class="font-normal">{section.projects.length}</span>
+						{#if !searching}
+							<ChevronDownIcon
+								class={[
+									'ml-auto size-4.5 shrink-0 transition-transform motion-reduce:transition-none',
+									collapsed && '-rotate-90'
+								]}
+							/>
+						{/if}
+					</button>
+				</h3>
+			{/if}
 			{#if !collapsed}
-				{#each section.projects as project (project.path)}
-					<ProjectRow
-						{client}
-						{project}
-						favourite={section.kind === 'favourites'}
-						live={live[project.path] ?? 0}
-						highlight={home.query}
-						open={home.expanded.has(project.path)}
-						onToggle={() => home.toggle(project.path)}
-						{onReview}
-						onEdit={() => (sheet = { project })}
-						onNewWorktree={() => (worktreeSheet = { project })}
-						onRemoveWorktree={(worktree) => (worktreeSheet = { project, worktree })}
-					/>
-				{/each}
+				<div
+					class="divide-y divide-wb-hair-soft overflow-hidden rounded-2xl border border-wb-hair-soft bg-wb-panel"
+				>
+					{#each section.projects as project (project.path)}
+						<ProjectRow {client} {project} live={live[project.path] ?? 0} highlight={home.query} />
+					{/each}
+				</div>
 			{/if}
 		</div>
 	{/each}
 </section>
 
-{#if worktreeSheet?.worktree}
-	<RemoveWorktreeSheet
+{#if adding}
+	<AddProjectSheet
 		{client}
-		projectPath={worktreeSheet.project.path}
-		worktree={worktreeSheet.worktree}
-		onClose={() => (worktreeSheet = null)}
-	/>
-{:else if worktreeSheet}
-	<NewWorktreeSheet
-		{client}
-		projectPath={worktreeSheet.project.path}
-		name={worktreeSheet.project.name || baseName(worktreeSheet.project.path)}
-		onClose={() => (worktreeSheet = null)}
-	/>
-{/if}
-
-{#if sheet}
-	<ProjectSheet
-		{client}
-		project={sheet.project}
-		onClose={() => (sheet = null)}
-		onRemoved={(path) => {
-			home.expanded.delete(path);
-			prefs.forget(path);
-		}}
+		onClose={() => (adding = false)}
+		onAdded={(path) => home.openProject(path)}
 	/>
 {/if}

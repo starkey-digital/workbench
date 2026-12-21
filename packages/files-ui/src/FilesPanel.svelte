@@ -38,7 +38,7 @@
 	<button
 		type="button"
 		class={[
-			'flex h-6 items-center gap-1 rounded px-2 text-[11px]',
+			'flex h-6 items-center gap-1 rounded px-2 text-[11px] pointer-coarse:h-11 pointer-coarse:gap-2 pointer-coarse:px-3 pointer-coarse:text-[14px]',
 			mode === value ? 'bg-wb-panel2 text-wb-ink' : 'text-wb-ink-mute hover:bg-wb-panel2'
 		]}
 		aria-pressed={mode === value}
@@ -50,14 +50,16 @@
 {/snippet}
 
 <div class="flex h-full min-h-0 flex-col">
-	<div class="flex h-8 shrink-0 items-center gap-1 border-b border-wb-hair px-2">
+	<div
+		class="flex h-8 shrink-0 items-center gap-1 border-b border-wb-hair px-2 pointer-coarse:h-13"
+	>
 		{@render tab('tree', 'Files', FolderTreeIcon)}
 		{@render tab('search', 'Search', SearchIcon)}
 		<span class="flex-1"></span>
 		{#if mode === 'tree'}
 			<button
 				type="button"
-				class="flex size-6 items-center justify-center rounded text-wb-ink-soft hover:bg-wb-panel2 hover:text-wb-ink"
+				class="flex size-6 items-center justify-center rounded text-wb-ink-soft hover:bg-wb-panel2 hover:text-wb-ink pointer-coarse:size-11"
 				title="Refresh"
 				aria-label="Refresh files"
 				onclick={() => void tree.refresh()}
