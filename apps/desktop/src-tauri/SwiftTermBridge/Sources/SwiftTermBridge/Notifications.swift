@@ -44,21 +44,25 @@ private final class NotificationDelegate: NSObject, UNUserNotificationCenterDele
 private let delegate = NotificationDelegate()
 
 private final class Answer: @unchecked Sendable {
-    var denied = false
+    var status = UNAuthorizationStatus.notDetermined
 }
 
 /// Asked on every post, as the person can change it in System Settings at any time.
-/// Blocks for the system's answer, so never call it on the main thread. A launch
-/// prompt still unanswered isn't a denial, nor is no answer in time.
-private func isDenied() -> Bool {
+/// Blocks for the system's answer, so never call it on the main thread. Nil when that
+/// doesn't come in time, or the launch prompt is still unanswered.
+private func isAuthorized() -> Bool? {
     let answer = Answer()
     let answered = DispatchSemaphore(value: 0)
     UNUserNotificationCenter.current().getNotificationSettings { settings in
-        answer.denied = settings.authorizationStatus == .denied
+        answer.status = settings.authorizationStatus
         answered.signal()
     }
-    guard answered.wait(timeout: .now() + 2) == .success else { return false }
-    return answer.denied
+    guard answered.wait(timeout: .now() + 2) == .success else { return nil }
+    switch answer.status {
+    case .denied: return false
+    case .notDetermined: return nil
+    default: return true
+    }
 }
 
 /// `UNUserNotificationCenter.current()` raises an uncatchable Objective-C exception when
@@ -98,17 +102,18 @@ public func wb_notifications_init(
 
 /// Posts a notification. `identifier` doubles as the replace key — reusing one replaces
 /// the existing banner rather than stacking, and comes back on click so the caller can
-/// route to the right pane. Blocks briefly (see `isDenied`): not for the main thread.
-/// False when unbundled, or the person has turned notifications off.
+/// route to the right pane. Blocks briefly (see `isAuthorized`): not for the main thread.
+/// Returns 1 when the person allows notifications, 0 when they don't (nothing is posted),
+/// -1 when that isn't known (posted all the same).
 @_cdecl("wb_notification_send")
 public func wb_notification_send(
     identifier: UnsafePointer<CChar>?,
     title: UnsafePointer<CChar>?,
     body: UnsafePointer<CChar>?
-) -> Bool {
-    guard isBundled(), !isDenied(),
-          let identifier, let title, let body
-    else { return false }
+) -> Int32 {
+    guard isBundled(), let identifier, let title, let body else { return -1 }
+    let authorized = isAuthorized()
+    if authorized == false { return 0 }
 
     let content = UNMutableNotificationContent()
     content.title = String(cString: title)
@@ -126,7 +131,7 @@ public func wb_notification_send(
             NSLog("[workbench] notification delivery failed: \(error.localizedDescription)")
         }
     }
-    return true
+    return authorized == nil ? -1 : 1
 }
 
 /// Withdraws the delivered notification posted under `identifier`, if any.

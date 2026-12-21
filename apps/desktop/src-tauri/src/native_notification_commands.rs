@@ -10,10 +10,14 @@ pub fn is_native_notification_available() -> bool {
     native_notifications::is_available()
 }
 
-/// Returns false when the notification was not posted — unbundled, or the user has
-/// turned notifications off.
+/// Whether the user allows notifications (none is posted when they don't), or null when
+/// that isn't known.
 #[tauri::command]
-pub async fn send_native_notification(identifier: String, title: String, body: String) -> bool {
+pub async fn send_native_notification(
+    identifier: String,
+    title: String,
+    body: String,
+) -> Option<bool> {
     crate::blocking(move || native_notifications::send(&identifier, &title, &body)).await
 }
 

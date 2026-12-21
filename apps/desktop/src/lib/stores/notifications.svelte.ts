@@ -198,15 +198,15 @@ export class NotificationStore {
 
 		if (this.native) {
 			try {
-				const delivered = await invoke<boolean>('send_native_notification', {
+				const allowed = await invoke<boolean | null>('send_native_notification', {
 					identifier: paneId,
 					title,
 					body
 				});
-				if (delivered) {
+				if (allowed) {
 					localStorage.removeItem(BLOCKED_NOTICE_KEY);
 					toast.dismiss(BLOCKED_TOAST);
-				} else this.noticeBlocked();
+				} else if (allowed === false) this.noticeBlocked();
 			} catch (e) {
 				log.warn('NotificationStore', 'Native notification failed:', e);
 			}

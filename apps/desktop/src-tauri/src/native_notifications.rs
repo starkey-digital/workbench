@@ -20,7 +20,7 @@ extern "C" {
         identifier: *const c_char,
         title: *const c_char,
         body: *const c_char,
-    ) -> bool;
+    ) -> i32;
     fn wb_notification_remove(identifier: *const c_char);
 }
 
@@ -76,9 +76,9 @@ pub fn is_available() -> bool {
 /// Posts a notification. `identifier` is the replace key: reusing one replaces the
 /// existing banner instead of stacking, and comes back via `notification:action`.
 ///
-/// False means unbundled, or the person has turned notifications off. Blocks for the
-/// system's answer: not for the main thread.
-pub fn send(identifier: &str, title: &str, body: &str) -> bool {
+/// Whether the person allows notifications (none is posted when they don't), `None` when
+/// that isn't known. Blocks for the system's answer: not for the main thread.
+pub fn send(identifier: &str, title: &str, body: &str) -> Option<bool> {
     let (Ok(id), Ok(title), Ok(body)) = (
         CString::new(identifier),
         CString::new(title),
@@ -87,10 +87,14 @@ pub fn send(identifier: &str, title: &str, body: &str) -> bool {
         // Interior NUL — the strings are built from project paths and tab labels, so
         // this is malformed input rather than something to panic over.
         log::warn!("notification text contained an interior NUL byte");
-        return false;
+        return None;
     };
 
-    unsafe { wb_notification_send(id.as_ptr(), title.as_ptr(), body.as_ptr()) }
+    match unsafe { wb_notification_send(id.as_ptr(), title.as_ptr(), body.as_ptr()) } {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
 }
 
 /// Withdraw the delivered notification posted under `identifier`, if any.

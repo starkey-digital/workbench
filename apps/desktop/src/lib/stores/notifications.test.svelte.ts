@@ -198,9 +198,9 @@ describe('NotificationStore', () => {
 		});
 
 		it('says once that macOS blocks notifications, and again only after one got through', async () => {
-			let delivered = false;
+			let allowed: boolean | null = false;
 			mockInvoke('is_native_notification_available', () => true);
-			mockInvoke('send_native_notification', () => delivered);
+			mockInvoke('send_native_notification', () => allowed);
 			mockInvoke('open_notification_settings', () => undefined);
 			const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 			const { sessions, holder } = mockSessions();
@@ -219,10 +219,15 @@ describe('NotificationStore', () => {
 			options.action.onClick();
 			expect(invokeSpy).toHaveBeenCalledWith('open_notification_settings');
 
-			delivered = true;
+			toast.dismiss.mockClear();
+			allowed = null;
+			await post();
+			expect(toast.dismiss).not.toHaveBeenCalledWith(options.id);
+
+			allowed = true;
 			await post();
 			expect(toast.dismiss).toHaveBeenCalledWith(options.id);
-			delivered = false;
+			allowed = false;
 			await post();
 			expect(toast.warning).toHaveBeenCalledTimes(2);
 			warn.mockRestore();
