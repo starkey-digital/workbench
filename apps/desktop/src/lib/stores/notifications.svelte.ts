@@ -26,6 +26,9 @@ const targetId = (target: AttentionTarget) => ('paneId' in target ? target.paneI
 const toastId = (target: AttentionTarget) =>
 	`attention:${'paneId' in target ? target.sessionId : target.id}`;
 
+/** Set once the person was told macOS blocks notifications; cleared when one gets through. */
+const BLOCKED_NOTICE_KEY = 'workbench.notifications-blocked-notice';
+
 export class NotificationStore {
 	/**
 	 * Deliver through the native UNUserNotificationCenter bridge rather than the plugin.
@@ -199,10 +202,8 @@ export class NotificationStore {
 					title,
 					body
 				});
-				// False means authorization was refused — the user's OS-level choice.
-				if (!delivered) {
-					log.warn('NotificationStore', 'Notification not delivered (not authorized)');
-				}
+				if (delivered) localStorage.removeItem(BLOCKED_NOTICE_KEY);
+				else this.noticeBlocked();
 			} catch (e) {
 				log.warn('NotificationStore', 'Native notification failed:', e);
 			}
@@ -217,6 +218,24 @@ export class NotificationStore {
 		} catch (e) {
 			log.warn('NotificationStore', 'Failed to send notification:', e);
 		}
+	}
+
+	/** Said once, not per launch: leaving notifications off is the person's choice. */
+	private noticeBlocked(): void {
+		if (localStorage.getItem(BLOCKED_NOTICE_KEY)) return;
+		localStorage.setItem(BLOCKED_NOTICE_KEY, '1');
+		log.warn('NotificationStore', 'Notification not delivered (not authorized)');
+		toast.warning('macOS is blocking Workbench notifications', {
+			description: 'Allow them in System Settings to hear when a session needs you.',
+			duration: Infinity,
+			action: {
+				label: 'Open Settings',
+				onClick: () =>
+					void invoke('open_notification_settings').catch((e) =>
+						log.warn('NotificationStore', 'Failed to open System Settings:', e)
+					)
+			}
+		});
 	}
 
 	private hashId(paneId: string): number {

@@ -40,6 +40,9 @@ export class GitStore {
 	private trailingRefresh: Record<string, ReturnType<typeof setTimeout>> = {};
 	/** The latest request per fetch and project: an older answer arriving later is dropped. */
 	private fetchSeq: Record<string, number> = {};
+	/** Folders git last called no repository: a refresh asks `git_info` alone until that changes. */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal bookkeeping only
+	private notRepos = new Set<string>();
 	lastRefreshedAt: Record<string, number> = {};
 
 	private readonly api: Pick<ControlPlaneTransport, 'invoke' | 'subscribe'>;
@@ -70,8 +73,15 @@ export class GitStore {
 		warnPrefix: string
 	): Promise<T | undefined> {
 		try {
-			return await this.inFolder<T>(command, path, args);
+			const value = await this.inFolder<T>(command, path, args);
+			this.notRepos.delete(path);
+			return value;
 		} catch (e) {
+			if (String(e).includes('not a git repository')) {
+				this.notRepos.add(path);
+				return undefined;
+			}
+			this.notRepos.delete(path);
 			log.warn('GitStore', warnPrefix, e);
 			return undefined;
 		}
@@ -250,13 +260,17 @@ export class GitStore {
 		}
 		this.refreshInFlight.add(projectPath);
 		try {
-			await Promise.all([
-				this.fetchGitInfo(projectPath),
-				this.fetchWorktrees(projectPath),
-				this.fetchStatus(projectPath),
-				this.fetchLog(projectPath),
-				this.fetchStashes(projectPath)
-			]);
+			const wasRepo = !this.notRepos.has(projectPath);
+			if (!wasRepo) await this.fetchGitInfo(projectPath);
+			if (!this.notRepos.has(projectPath)) {
+				await Promise.all([
+					wasRepo && this.fetchGitInfo(projectPath),
+					this.fetchWorktrees(projectPath),
+					this.fetchStatus(projectPath),
+					this.fetchLog(projectPath),
+					this.fetchStashes(projectPath)
+				]);
+			}
 			this.lastRefreshedAt[projectPath] = Date.now();
 		} finally {
 			this.refreshInFlight.delete(projectPath);

@@ -13,8 +13,28 @@ pub fn is_native_notification_available() -> bool {
 /// Returns false when the notification was not delivered — unbundled, or the user has
 /// not granted authorization.
 #[tauri::command]
-pub fn send_native_notification(identifier: String, title: String, body: String) -> bool {
-    native_notifications::send(&identifier, &title, &body)
+pub async fn send_native_notification(identifier: String, title: String, body: String) -> bool {
+    crate::blocking(move || native_notifications::send(&identifier, &title, &body)).await
+}
+
+/// Open System Settings at Workbench's notification permission.
+#[tauri::command]
+pub async fn open_notification_settings(app: tauri::AppHandle) -> Result<(), String> {
+    let url = format!(
+        "x-apple.systempreferences:com.apple.preference.notifications?id={}",
+        app.config().identifier
+    );
+    crate::blocking(move || {
+        let status = crate::shell::command("/usr/bin/open")
+            .arg(url)
+            .status()
+            .map_err(|e| e.to_string())?;
+        status
+            .success()
+            .then_some(())
+            .ok_or_else(|| format!("open exited with {status}"))
+    })
+    .await
 }
 
 /// Withdraw a delivered notification (its session no longer needs anyone).

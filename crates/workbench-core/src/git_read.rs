@@ -33,13 +33,27 @@ pub(crate) fn with_fallback<T>(
         Ok(None) => {}
         Err(err) => {
             let mut warned = WARNED.lock().unwrap_or_else(|e| e.into_inner());
-            if !warned.contains(&kind) {
+            if !is_no_repository(&err) && !warned.contains(&kind) {
                 warned.push(kind);
                 log::warn!("gix {kind} failed, using the git CLI: {err:#}");
             }
         }
     }
     cli()
+}
+
+/// A folder outside any repository: git says so too, and it's no layout gix can't read.
+fn is_no_repository(err: &anyhow::Error) -> bool {
+    use gix::discover::upwards::Error;
+    matches!(
+        err.downcast_ref::<gix::Error>()
+            .and_then(|e| e.downcast_any_ref::<Error>()),
+        Some(
+            Error::NoGitRepository { .. }
+                | Error::NoGitRepositoryWithinCeiling { .. }
+                | Error::NoGitRepositoryWithinFs { .. }
+        )
+    )
 }
 
 fn open(path: &str) -> Result<Repository> {

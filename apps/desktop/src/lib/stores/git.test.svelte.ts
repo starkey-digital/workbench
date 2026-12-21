@@ -166,6 +166,36 @@ describe('GitStore', () => {
 			expect(worktreesSpy).toHaveBeenCalledWith('/projects/foo');
 		});
 
+		it('asks a folder that is no repository only for git_info, until it becomes one', async () => {
+			vi.useFakeTimers();
+			const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+			const commands = ['git_info', 'list_worktrees', 'git_status', 'git_log', 'git_stash_list'];
+			for (const command of commands)
+				mockInvoke(command, () => {
+					throw 'fatal: not a git repository (or any of the parent directories): .git';
+				});
+			const refresh = async () => {
+				invokeSpy.mockClear();
+				await store.refreshGitState('/plain');
+				await vi.advanceTimersByTimeAsync(500);
+				return invokeSpy.mock.calls.map(([command]) => command).sort();
+			};
+
+			await refresh();
+			expect(await refresh()).toEqual(['git_info']);
+			expect(warnSpy).not.toHaveBeenCalled();
+
+			mockInvoke('git_info', () => ({ branch: 'main', repoRoot: '/plain', isWorktree: false }));
+			mockInvoke('list_worktrees', () => []);
+			mockInvoke('git_status', () => ({ branch: 'main', files: [], ahead: 0, behind: 0 }));
+			mockInvoke('git_log', () => []);
+			mockInvoke('git_stash_list', () => []);
+			expect(await refresh()).toEqual([...commands].sort());
+			expect(store.branchByProject['/plain']).toBe('main');
+			warnSpy.mockRestore();
+			vi.useRealTimers();
+		});
+
 		describe('coalescing', () => {
 			afterEach(() => vi.useRealTimers());
 

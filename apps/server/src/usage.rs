@@ -24,9 +24,10 @@ use workbench_core::claude_transcript::ModelOption;
 
 const TTL: Duration = Duration::from_secs(60);
 const FRESH_TTL: Duration = Duration::from_secs(10);
-/// The model list only changes with a CLI update or a new login. Kept on disk,
-/// and served stale while a newer one is fetched, so a chat never waits on it
-/// once an account and cwd have been seen.
+/// The model list only changes with a CLI update (which ends a list's TTL early,
+/// see [`claude_accounts::cli_changed_at`]) or a new login. Kept on disk, and
+/// served stale while a newer one is fetched, so a chat never waits on it once
+/// an account and cwd have been seen.
 const MODELS_TTL: Duration = Duration::from_secs(60 * 60);
 /// A list saved longer ago than this is not served at all.
 const MODELS_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -40,7 +41,8 @@ const PER_MODEL_TTL: Duration = Duration::from_secs(15 * 60);
 /// failure is kept (so a timing-out CLI isn't retried by every waiting
 /// request in turn) beside the good result, which it never replaces.
 struct Slot<T> {
-    good: Mutex<Option<(Instant, T)>>,
+    /// Wall clock: `Instant` stops while a Mac sleeps.
+    good: Mutex<Option<(SystemTime, T)>>,
     failed: Mutex<Option<(Instant, String)>>,
     run: tokio::sync::Mutex<()>,
 }
@@ -59,8 +61,13 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Time since `at`; one the clock was set back past counts as long ago.
+fn age(at: SystemTime) -> Duration {
+    at.elapsed().unwrap_or(Duration::MAX)
+}
+
 impl<T: Clone> Slot<T> {
-    fn good(&self) -> Option<(Instant, T)> {
+    fn good(&self) -> Option<(SystemTime, T)> {
         lock(&self.good).clone()
     }
 
@@ -69,7 +76,7 @@ impl<T: Clone> Slot<T> {
     fn cached(&self, max: Duration) -> Option<Result<T, String>> {
         let good = self.good();
         if let Some((at, value)) = &good {
-            if at.elapsed() < max {
+            if age(*at) < max {
                 return Some(Ok(value.clone()));
             }
         }
@@ -107,6 +114,8 @@ pub struct AccountCache<K, T> {
     store: Option<Arc<Store>>,
     /// Which keys are still worth keeping (a cwd that no longer exists isn't).
     keep: fn(&K) -> bool,
+    /// When what the results depend on last changed: older ones are stale.
+    changed_at: fn() -> Option<SystemTime>,
 }
 
 impl<K, T> Clone for AccountCache<K, T> {
@@ -117,6 +126,7 @@ impl<K, T> Clone for AccountCache<K, T> {
             fresh_ttl: self.fresh_ttl,
             store: self.store.clone(),
             keep: self.keep,
+            changed_at: self.changed_at,
         }
     }
 }
@@ -126,10 +136,12 @@ pub type ModelsCache = AccountCache<(Option<String>, PathBuf), Vec<ModelOption>>
 
 impl Default for ModelsCache {
     fn default() -> Self {
-        Self::new(MODELS_TTL, FRESH_TTL).persisted(
-            workbench_core::paths::workbench_config_dir().join("models-cache.json"),
-            |(_, cwd)| cwd.exists(),
-        )
+        Self::new(MODELS_TTL, FRESH_TTL)
+            .persisted(
+                workbench_core::paths::workbench_config_dir().join("models-cache.json"),
+                |(_, cwd)| cwd.exists(),
+            )
+            .stale_after(claude_accounts::cli_changed_at)
     }
 }
 
@@ -185,7 +197,18 @@ where
             fresh_ttl,
             store: None,
             keep: |_| true,
+            changed_at: || None,
         }
+    }
+
+    /// Results from before `changed_at` are stale, whatever their TTL.
+    fn stale_after(mut self, changed_at: fn() -> Option<SystemTime>) -> Self {
+        self.changed_at = changed_at;
+        self
+    }
+
+    fn max_age(&self, ttl: Duration) -> Duration {
+        (self.changed_at)().map_or(ttl, |at| ttl.min(age(at)))
     }
 
     /// Keep good results in `file`, starting from what it holds that `keep`
@@ -195,15 +218,11 @@ where
         let now = unix_now();
         let mut slots = lock(&self.slots);
         for entry in saved {
-            let age = Duration::from_secs(now.saturating_sub(entry.saved_at));
-            if age >= MODELS_MAX_AGE || !keep(&entry.key) {
+            let saved_for = Duration::from_secs(now.saturating_sub(entry.saved_at));
+            if saved_for >= MODELS_MAX_AGE || !keep(&entry.key) {
                 continue;
             }
-            // Older than this process's clock reaches: due a refresh.
-            let at = Instant::now()
-                .checked_sub(age)
-                .or_else(|| Instant::now().checked_sub(self.ttl))
-                .unwrap_or_else(Instant::now);
+            let at = UNIX_EPOCH + Duration::from_secs(entry.saved_at);
             let slot = Slot::default();
             *lock(&slot.good) = Some((at, entry.value));
             slots.insert(entry.key, Arc::new(slot));
@@ -224,14 +243,13 @@ where
         let Some(store) = self.store.clone() else {
             return;
         };
-        let now = unix_now();
         let saved: Vec<Saved<K, T>> = lock(&self.slots)
             .iter()
             .filter_map(|(key, slot)| {
                 let (at, value) = slot.good()?;
                 Some(Saved {
                     key: key.clone(),
-                    saved_at: now.saturating_sub(at.elapsed().as_secs()),
+                    saved_at: at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
                     value,
                 })
             })
@@ -266,7 +284,7 @@ where
         F: FnOnce() -> Result<T> + Send + 'static,
     {
         let slot = self.slot(key);
-        let max = if fresh { self.fresh_ttl } else { self.ttl };
+        let max = self.max_age(if fresh { self.fresh_ttl } else { self.ttl });
         if let Some(result) = slot.cached(max) {
             return result.map_err(anyhow::Error::msg);
         }
@@ -277,7 +295,7 @@ where
         }
         match tokio::task::spawn_blocking(fetch).await? {
             Ok(value) => {
-                *lock(&slot.good) = Some((Instant::now(), value.clone()));
+                *lock(&slot.good) = Some((SystemTime::now(), value.clone()));
                 *lock(&slot.failed) = None;
                 self.save();
                 Ok(value)
@@ -301,7 +319,7 @@ where
     {
         match self.slot(key.clone()).good() {
             Some((at, value)) => {
-                if at.elapsed() >= self.ttl {
+                if age(at) >= self.max_age(self.ttl) {
                     self.refresh_behind(key, fetch, Some(on_refresh));
                 }
                 Ok(value)
@@ -317,7 +335,7 @@ where
         F: FnOnce() -> Result<T> + Send + 'static,
     {
         let good = self.slot(key.clone()).good();
-        if good.as_ref().is_none_or(|(at, _)| at.elapsed() >= max) {
+        if good.as_ref().is_none_or(|(at, _)| age(*at) >= max) {
             self.refresh_behind(key, fetch, None);
         }
         good.map(|(_, value)| value)
@@ -604,6 +622,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(refreshed, limit(2));
+    }
+
+    #[tokio::test]
+    async fn a_change_behind_the_results_ends_their_ttl() {
+        static CHANGED: Mutex<Option<SystemTime>> = Mutex::new(None);
+        let cache: Probe = probe().stale_after(|| *lock(&CHANGED));
+        cache.get_with(None, false, || Ok(limit(1))).await.unwrap();
+        let unchanged = cache.get_with(None, false, || unreachable!("cached")).await;
+        assert_eq!(unchanged.unwrap(), limit(1));
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        *lock(&CHANGED) = Some(SystemTime::now());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let stale = cache
+            .get_stale_with(
+                None,
+                || Ok(limit(2)),
+                Box::new(move |v| {
+                    let _ = tx.send(v);
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stale, limit(1));
+        assert_eq!(rx.await.unwrap(), limit(2), "refreshed within the TTL");
+        let settled = cache.get_with(None, false, || unreachable!("cached")).await;
+        assert_eq!(settled.unwrap(), limit(2));
     }
 
     #[tokio::test]

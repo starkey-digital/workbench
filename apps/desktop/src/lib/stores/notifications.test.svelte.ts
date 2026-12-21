@@ -98,6 +98,7 @@ describe('NotificationStore', () => {
 	afterEach(() => {
 		clearInvokeMocks();
 		clearListeners();
+		localStorage.clear();
 	});
 
 	describe('native path (macOS)', () => {
@@ -196,18 +197,33 @@ describe('NotificationStore', () => {
 			expect(workspaces.focusPane).toHaveBeenCalledWith(PANE);
 		});
 
-		it('warns rather than throwing when the user has denied authorization', async () => {
-			useNativePath(false);
+		it('says once that macOS blocks notifications, and again only after one got through', async () => {
+			let delivered = false;
+			mockInvoke('is_native_notification_available', () => true);
+			mockInvoke('send_native_notification', () => delivered);
+			mockInvoke('open_notification_settings', () => undefined);
 			const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
 			const { sessions, holder } = mockSessions();
 			new NotificationStore(mockWorkspaces(), sessions);
-			await settle();
+			const post = async () => {
+				holder.fire?.({ paneId: PANE, sessionId: 'sess-pane' });
+				await settle();
+			};
 
-			holder.fire?.({ paneId: PANE, sessionId: 'sess-pane' });
-			await settle();
+			await post();
+			await post();
+			expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('not delivered'));
+			expect(toast.warning).toHaveBeenCalledTimes(1);
+			const [title, options] = toast.warning.mock.calls[0];
+			expect(title).toContain('blocking');
+			options.action.onClick();
+			expect(invokeSpy).toHaveBeenCalledWith('open_notification_settings');
 
-			expect(warn).toHaveBeenCalledWith(expect.stringContaining('not delivered'));
+			delivered = true;
+			await post();
+			delivered = false;
+			await post();
+			expect(toast.warning).toHaveBeenCalledTimes(2);
 			warn.mockRestore();
 		});
 
