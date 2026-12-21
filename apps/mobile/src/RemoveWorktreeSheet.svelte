@@ -13,11 +13,13 @@
 		client,
 		projectPath,
 		worktree,
+		onRemoved,
 		onClose
 	}: {
 		client: MobileClient;
 		projectPath: string;
 		worktree: WorktreeInfo;
+		onRemoved: () => void;
 		onClose: () => void;
 	} = $props();
 
@@ -29,7 +31,9 @@
 	const sessions = $derived(client.sessionsIn(worktree.path));
 
 	async function remove() {
-		if (await removal.remove()) onClose();
+		const finished = await removal.remove();
+		if (removal.done) onRemoved();
+		if (finished) onClose();
 	}
 </script>
 

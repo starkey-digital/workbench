@@ -3,7 +3,7 @@ export class HomeView {
 	query = $state('');
 	/** The project whose screen is open, by path; null on the list. */
 	project = $state<string | null>(null);
-	/** The worktree picked on that screen, by path; null for the main checkout. */
+	/** The worktree picked on that screen, by path; null for the project's own folder. */
 	worktree = $state<string | null>(null);
 	/** Not reactive: read once when Home mounts. */
 	scrollTop = 0;

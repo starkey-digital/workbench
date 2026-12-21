@@ -45,15 +45,19 @@
 	/** A git checkout lists at least itself and any other folder none; undefined until the host answers. */
 	const checkouts = $derived<WorktreeInfo[] | undefined>(store.worktrees[project.path]);
 	const loadError = $derived(store.worktreeErrors[project.path]);
-	const own = $derived(ownCheckout(checkouts ?? [], project.path));
-	/** The picked checkout, when it isn't the project's own folder. */
-	const worktree = $derived(
+	const own = $derived(ownCheckout(checkouts ?? [], project.path, store.repoRoots[project.path]));
+	const checkout = $derived(
 		home.worktree === null
-			? undefined
-			: checkouts?.find((w) => w !== own && pathKey(w.path) === pathKey(home.worktree!))
+			? own
+			: checkouts?.find((w) => pathKey(w.path) === pathKey(home.worktree!))
 	);
-	const checkout = $derived(worktree ?? own);
+	/** The picked checkout, when it isn't the project's own folder. */
+	const worktree = $derived(checkout === own ? undefined : checkout);
+	/** Picked but not listed: just made and the listing failed, or removed on another device. Nothing
+	 *  is offered until it shows up or another is picked: it would open in the project's own folder. */
+	const missing = $derived(home.worktree !== null && !checkout);
 	const detail = $derived.by(() => {
+		if (missing) return "This worktree isn't listed. Tap to look again";
 		if (!checkout?.isMain)
 			return worktree ? `Worktree ${baseName(worktree.path)}` : 'Project folder';
 		const linked = checkouts!.length - 1;
@@ -75,10 +79,16 @@
 	let removing = $state.raw<WorktreeInfo | null>(null);
 	const closeSheet = () => (sheet = null);
 
+	function showWorktrees() {
+		if (missing) void store.loadWorktrees(project.path);
+		sheet = 'worktrees';
+	}
+
 	useBack(() => home.closeProject());
 	onMount(() => {
 		void store.loadGithubUrl(project.path);
 		void store.ensureWorktrees(project.path);
+		void store.loadRepoRoot(project.path);
 	});
 </script>
 
@@ -108,14 +118,16 @@
 	<main class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 py-4">
 		<Notice {client} />
 
-		{#if checkouts?.length}
+		{#if checkouts?.length || missing}
 			<MenuGroup>
 				<MenuRow
 					icon={GitBranchIcon}
-					label={checkout ? checkout.branch || '(detached)' : baseName(project.path)}
+					label={checkout
+						? checkout.branch || '(detached)'
+						: baseName(home.worktree ?? project.path)}
 					{detail}
 					mono
-					onclick={() => (sheet = 'worktrees')}
+					onclick={showWorktrees}
 				>
 					{#snippet trailing()}
 						<span class="sr-only">Switch worktree</span>
@@ -134,7 +146,7 @@
 			</MenuGroup>
 		{/if}
 
-		{#if sessions.length > 0}
+		{#if !missing && sessions.length > 0}
 			<MenuGroup title="Open sessions">
 				{#each sessions as entry (entry.pane.id)}
 					{@const pane = entry.pane}
@@ -160,36 +172,36 @@
 			</MenuGroup>
 		{/if}
 
-		<MenuGroup>
-			<MenuRow
-				icon={HistoryIcon}
-				label="Past conversations"
-				more
-				onclick={() => (review = { folder, tab: 'history' })}
-			/>
-			{#if checkouts?.length !== 0}
+		{#if !missing}<MenuGroup>
 				<MenuRow
-					icon={FileDiffIcon}
-					label="Uncommitted changes"
+					icon={HistoryIcon}
+					label="Past conversations"
 					more
-					onclick={() => (review = { folder, tab: 'changes' })}
+					onclick={() => (review = { folder, tab: 'history' })}
 				/>
-			{/if}
-			<MenuRow
-				icon={FolderTreeIcon}
-				label="Files"
-				more
-				onclick={() => void client.openFiles(folder)}
-			/>
-			{#if githubUrl}
+				{#if checkouts?.length !== 0}
+					<MenuRow
+						icon={FileDiffIcon}
+						label="Uncommitted changes"
+						more
+						onclick={() => (review = { folder, tab: 'changes' })}
+					/>
+				{/if}
 				<MenuRow
-					icon={ExternalLinkIcon}
-					label="Open on GitHub"
-					detail={repoLabel(githubUrl)}
-					onclick={() => openExternal(githubUrl)}
+					icon={FolderTreeIcon}
+					label="Files"
+					more
+					onclick={() => void client.openFiles(folder)}
 				/>
-			{/if}
-		</MenuGroup>
+				{#if githubUrl}
+					<MenuRow
+						icon={ExternalLinkIcon}
+						label="Open on GitHub"
+						detail={repoLabel(githubUrl)}
+						onclick={() => openExternal(githubUrl)}
+					/>
+				{/if}
+			</MenuGroup>{/if}
 
 		{#if worktree && !worktree.isMain}
 			<MenuGroup>
@@ -207,12 +219,14 @@
 		class="flex shrink-0 flex-col gap-2 border-t border-wb-hair bg-wb-rail px-4 pt-3"
 		style="padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));"
 	>
-		{#if checkout}
+		{#if missing}
+			<p class="text-[13px] text-wb-ink-mute">Pick a worktree above to start in.</p>
+		{:else if checkout}
 			<p class="truncate text-[13px] text-wb-ink-mute">
 				New session on <span class="font-mono text-wb-ink">{checkout.branch || '(detached)'}</span>
 			</p>
 		{/if}
-		<StartButtons {client} {folder} name={folder.name} />
+		<StartButtons {client} {folder} name={folder.name} disabled={missing} />
 	</div>
 </div>
 
@@ -221,6 +235,7 @@
 		{client}
 		projectPath={project.path}
 		worktree={removing}
+		onRemoved={() => (home.worktree = null)}
 		onClose={() => (removing = null)}
 	/>
 {:else if sheet === 'worktrees'}

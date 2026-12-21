@@ -5,9 +5,14 @@
 	import { primaryButton, secondaryButton } from './controls.ts';
 
 	/** Start Claude (in the phone's default view), Codex or a terminal in a folder: a new tab on the host. */
-	let { client, folder, name }: { client: MobileClient; folder: Folder; name: string } = $props();
+	let {
+		client,
+		folder,
+		name,
+		disabled = false
+	}: { client: MobileClient; folder: Folder; name: string; disabled?: boolean } = $props();
 	/** One start at a time: the host shows it before another can go. */
-	const busy = $derived(!!client.screens.starting);
+	const busy = $derived(disabled || !!client.screens.starting);
 </script>
 
 <div class="flex gap-2">
