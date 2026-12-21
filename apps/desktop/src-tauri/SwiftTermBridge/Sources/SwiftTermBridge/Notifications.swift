@@ -42,19 +42,27 @@ private final class NotificationDelegate: NSObject, UNUserNotificationCenterDele
 }
 
 private let delegate = NotificationDelegate()
-private let stateLock = NSLock()
-private var authorized = false
 
-private func setAuthorized(_ value: Bool) {
-    stateLock.lock()
-    defer { stateLock.unlock() }
-    authorized = value
+private final class Answer: @unchecked Sendable {
+    var status = UNAuthorizationStatus.notDetermined
 }
 
-private func isAuthorized() -> Bool {
-    stateLock.lock()
-    defer { stateLock.unlock() }
-    return authorized
+/// Asked on every post, as the person can change it in System Settings at any time.
+/// Blocks for the system's answer, so never call it on the main thread. Nil when that
+/// doesn't come in time, or the launch prompt is still unanswered.
+private func isAuthorized() -> Bool? {
+    let answer = Answer()
+    let answered = DispatchSemaphore(value: 0)
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+        answer.status = settings.authorizationStatus
+        answered.signal()
+    }
+    guard answered.wait(timeout: .now() + 2) == .success else { return nil }
+    switch answer.status {
+    case .denied: return false
+    case .notDetermined: return nil
+    default: return true
+    }
 }
 
 /// `UNUserNotificationCenter.current()` raises an uncatchable Objective-C exception when
@@ -84,27 +92,28 @@ public func wb_notifications_init(
 
     let center = UNUserNotificationCenter.current()
     center.delegate = delegate
-    center.requestAuthorization(options: [.alert, .sound]) { granted, error in
+    center.requestAuthorization(options: [.alert, .sound]) { _, error in
         if let error {
             NSLog("[workbench] notification authorization failed: \(error.localizedDescription)")
         }
-        setAuthorized(granted)
     }
     return true
 }
 
 /// Posts a notification. `identifier` doubles as the replace key — reusing one replaces
 /// the existing banner rather than stacking, and comes back on click so the caller can
-/// route to the right pane.
+/// route to the right pane. Blocks briefly (see `isAuthorized`): not for the main thread.
+/// Returns 1 when the person allows notifications, 0 when they don't (nothing is posted),
+/// -1 when that isn't known (posted all the same).
 @_cdecl("wb_notification_send")
 public func wb_notification_send(
     identifier: UnsafePointer<CChar>?,
     title: UnsafePointer<CChar>?,
     body: UnsafePointer<CChar>?
-) -> Bool {
-    guard isBundled(), isAuthorized(),
-          let identifier, let title, let body
-    else { return false }
+) -> Int32 {
+    guard isBundled(), let identifier, let title, let body else { return -1 }
+    let authorized = isAuthorized()
+    if authorized == false { return 0 }
 
     let content = UNMutableNotificationContent()
     content.title = String(cString: title)
@@ -122,7 +131,7 @@ public func wb_notification_send(
             NSLog("[workbench] notification delivery failed: \(error.localizedDescription)")
         }
     }
-    return true
+    return authorized == nil ? -1 : 1
 }
 
 /// Withdraws the delivered notification posted under `identifier`, if any.
