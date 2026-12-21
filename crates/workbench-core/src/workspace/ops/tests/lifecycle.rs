@@ -363,3 +363,41 @@ fn an_account_move_is_folded_into_a_claude_pane_and_restarts_use_it() {
         Effect::SpawnClaude { account_id: Some(a), .. } if a == "work"
     )));
 }
+
+#[test]
+fn a_pr_watch_is_turned_on_followed_and_turned_off() {
+    let mut model = Model::default();
+    let ws = open(&mut model, None);
+    let (_, shell, _) = new(&mut model, &ws, session(PaneKind::Shell));
+    let (_, pane, _) = new(&mut model, &ws, session(PaneKind::Claude));
+    let watch_pr = |pane: &str, on| Command::WatchPr {
+        pane_id: pane.into(),
+        on,
+    };
+    assert!(apply(&mut model, watch_pr(&shell, true)).is_err());
+
+    assert_eq!(
+        apply(&mut model, watch_pr(&pane, true)).unwrap(),
+        [Effect::Persist]
+    );
+    let since = model.pane(&pane).unwrap().pr_watch.clone().unwrap();
+    assert!(!since.feedback_after.is_empty());
+    assert!(apply(&mut model, watch_pr(&pane, true)).unwrap().is_empty());
+
+    let told = |pane: &str| Command::PrWatched {
+        pane_id: pane.into(),
+        watch: Some(crate::workspace::PrWatch {
+            pr: Some(7),
+            ..since.clone()
+        }),
+    };
+    apply(&mut model, told(&pane)).unwrap();
+    assert_eq!(
+        model.pane(&pane).unwrap().pr_watch.as_ref().unwrap().pr,
+        Some(7)
+    );
+    // Turned off meanwhile: a late fold-in doesn't turn it back on.
+    apply(&mut model, watch_pr(&pane, false)).unwrap();
+    assert!(apply(&mut model, told(&pane)).unwrap().is_empty());
+    assert_eq!(model.pane(&pane).unwrap().pr_watch, None);
+}

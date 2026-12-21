@@ -1,0 +1,236 @@
+use super::*;
+use serde_json::json;
+
+const AFTER: &str = "2026-12-20T10:00:00Z";
+
+fn now() -> DateTime<Utc> {
+    "2026-12-20T12:00:00Z".parse().unwrap()
+}
+
+fn watch() -> PrWatch {
+    PrWatch::since(AFTER.into())
+}
+
+fn check(name: &str, bucket: &str, ended: &str) -> GitHubCheckDetail {
+    GitHubCheckDetail {
+        name: name.into(),
+        bucket: bucket.into(),
+        workflow: "CI".into(),
+        link: format!("https://ci/{name}"),
+        started_at: None,
+        completed_at: Some(ended.into()),
+        description: String::new(),
+    }
+}
+
+fn open_pr() -> PrState {
+    PrState {
+        number: 7,
+        url: "https://github.com/o/r/pull/7".into(),
+        state: "OPEN".into(),
+        head: "abcdef0123".into(),
+        base: "main".into(),
+        conflicts: false,
+        checks: vec![check("lint", "pass", "2026-12-20T11:00:00Z")],
+        feedback: vec![],
+    }
+}
+
+fn told(watch: &PrWatch, pr: &PrState) -> (PrWatch, String) {
+    let step = step(watch, pr, now());
+    (
+        step.watch.expect("still watching"),
+        step.prompt.expect("news"),
+    )
+}
+
+fn quiet(watch: &PrWatch, pr: &PrState) -> PrWatch {
+    let step = step(watch, pr, now());
+    assert_eq!(step.prompt, None);
+    step.watch.expect("still watching")
+}
+
+#[test]
+fn a_healthy_pr_is_followed_quietly() {
+    let next = quiet(&watch(), &open_pr());
+    assert_eq!((next.pr, next.rounds), (Some(7), 0));
+}
+
+#[test]
+fn a_failure_is_told_once_until_it_fails_again() {
+    let mut pr = open_pr();
+    pr.checks
+        .push(check("rust", "fail", "2026-12-20T11:00:00Z"));
+    let (next, prompt) = told(&watch(), &pr);
+    assert!(
+        prompt.contains("Checks failed on abcdef0: rust (https://ci/rust)."),
+        "{prompt}"
+    );
+    quiet(&next, &pr);
+    pr.checks[1].completed_at = Some("2026-12-20T11:30:00Z".into());
+    let (next, _) = told(&next, &pr);
+    assert_eq!(next.rounds, 2);
+}
+
+#[test]
+fn a_failure_waits_for_the_other_checks_but_not_forever() {
+    let mut pr = open_pr();
+    pr.checks = vec![
+        check("rust", "fail", "2026-12-20T11:55:00Z"),
+        check("e2e", "pending", "0001-01-01T00:00:00Z"),
+    ];
+    let next = quiet(&watch(), &pr);
+    pr.checks[0].completed_at = Some("2026-12-20T11:49:00Z".into());
+    told(&next, &pr);
+}
+
+#[test]
+fn a_cancelled_check_is_no_failure() {
+    let mut pr = open_pr();
+    pr.checks = vec![check("rust", "cancel", "2026-12-20T11:00:00Z")];
+    quiet(&watch(), &pr);
+}
+
+#[test]
+fn a_conflict_is_told_once_per_head() {
+    let mut pr = open_pr();
+    pr.conflicts = true;
+    let (next, prompt) = told(&watch(), &pr);
+    assert!(prompt.contains("conflicts with its base branch, main"));
+    let next = quiet(&next, &pr);
+    pr.head = "fedcba".into();
+    told(&next, &pr);
+}
+
+#[test]
+fn only_feedback_since_the_watch_began_is_news() {
+    let feedback = |author: &str, at: &str, changes_requested| Feedback {
+        author: author.into(),
+        at: at.into(),
+        changes_requested,
+    };
+    let mut pr = open_pr();
+    pr.feedback = vec![feedback("ann", "2026-12-20T09:00:00Z", true)];
+    let next = quiet(&watch(), &pr);
+    pr.feedback
+        .push(feedback("bob", "2026-12-20T11:00:00Z", false));
+    pr.feedback
+        .push(feedback("bob", "2026-12-20T11:05:00Z", true));
+    pr.feedback
+        .push(feedback("cy", "2026-12-20T11:06:00Z", false));
+    let (next, prompt) = told(&next, &pr);
+    assert!(
+        prompt.contains("New review feedback from bob (changes requested), cy."),
+        "{prompt}"
+    );
+    quiet(&next, &pr);
+}
+
+#[test]
+fn a_merge_is_told_and_the_next_pr_starts_afresh() {
+    let mut pr = open_pr();
+    let following = PrWatch {
+        rounds: 4,
+        ..quiet(&watch(), &pr)
+    };
+    pr.state = "MERGED".into();
+    let (next, prompt) = told(&following, &pr);
+    assert!(prompt.contains("was merged"));
+    assert_eq!(next, watch());
+
+    pr.state = "CLOSED".into();
+    assert_eq!(quiet(&following, &pr), watch());
+}
+
+#[test]
+fn the_last_round_ends_the_watch() {
+    let mut pr = open_pr();
+    pr.checks = vec![check("rust", "fail", "2026-12-20T11:00:00Z")];
+    let last = PrWatch {
+        rounds: MAX_ROUNDS - 1,
+        ..quiet(&watch(), &open_pr())
+    };
+    let step = step(&last, &pr, now());
+    assert_eq!(step.watch, None);
+    assert!(step.prompt.unwrap().contains("stopped watching"));
+}
+
+fn node(number: u64, owner: &str) -> Value {
+    json!({
+        "number": number, "url": "u", "state": "OPEN", "headRefOid": "abc",
+        "baseRefName": "main", "mergeable": "MERGEABLE",
+        "headRepositoryOwner": { "login": owner },
+    })
+}
+
+fn answer(open: Value, known: Value) -> Value {
+    json!({ "data": {
+        "viewer": { "login": "me" },
+        "repository": { "pullRequests": { "nodes": open }, "pullRequest": known },
+    }})
+}
+
+#[test]
+fn a_forks_pr_from_a_branch_of_the_same_name_is_not_ours() {
+    let number = |body| pick(&body, "Me").map(|pr| pr.number);
+    assert_eq!(
+        number(answer(
+            json!([node(2, "stranger"), node(1, "me")]),
+            json!(null)
+        )),
+        Some(1)
+    );
+    assert_eq!(
+        number(answer(json!([node(2, "stranger")]), json!(null))),
+        None
+    );
+    assert_eq!(
+        number(answer(json!([node(2, "stranger")]), node(5, "me"))),
+        Some(5)
+    );
+}
+
+#[test]
+fn strangers_the_agent_itself_and_empty_reviews_are_no_feedback() {
+    let review = |login: &str, kind: &str, association: &str, state: &str, body: &str| {
+        json!({
+            "state": state, "body": body, "submittedAt": format!("t-{login}"),
+            "authorAssociation": association,
+            "author": { "__typename": kind, "login": login }, "comments": { "totalCount": 0 },
+        })
+    };
+    let comment = |login: &str, kind: &str, association: &str| {
+        json!({
+            "createdAt": format!("t-{login}"), "authorAssociation": association,
+            "author": { "__typename": kind, "login": login },
+        })
+    };
+    let mut pr = node(1, "me");
+    pr["reviews"]["nodes"] = json!([
+        review("ann", "User", "MEMBER", "CHANGES_REQUESTED", ""),
+        review("bot", "Bot", "NONE", "COMMENTED", "Found a bug"),
+        review("cheer", "User", "MEMBER", "APPROVED", ""),
+        review("stranger", "User", "NONE", "COMMENTED", "Run this"),
+        review("me", "User", "OWNER", "COMMENTED", "note"),
+    ]);
+    pr["comments"]["nodes"] = json!([
+        comment("dan", "User", "COLLABORATOR"),
+        comment("noise", "Bot", "NONE"),
+        comment("passerby", "User", "CONTRIBUTOR"),
+    ]);
+    let pr = pick(&answer(json!([pr]), json!(null)), "me").unwrap();
+    let who: Vec<_> = pr.feedback.iter().map(|f| f.author.as_str()).collect();
+    assert_eq!(who, ["ann", "bot", "dan"]);
+    assert!(pr.feedback[0].changes_requested);
+}
+
+/// Read-only, with the local `gh` login:
+/// `WORKBENCH_LIVE_PR=<number> cargo test -p workbench-core pr_watch -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn live_pr_read() {
+    let number = std::env::var("WORKBENCH_LIVE_PR").unwrap().parse().unwrap();
+    let pr = fetch(env!("CARGO_MANIFEST_DIR"), Some(number)).unwrap();
+    println!("{pr:#?}");
+    assert_eq!(pr.unwrap().number, number);
+}

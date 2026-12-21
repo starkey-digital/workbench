@@ -486,6 +486,10 @@ export class MobileClient {
 	endPane = (paneId: string) =>
 		this.send({ type: 'closePane', paneId }, "Couldn't end the session");
 
+	/** Have the session told when its branch's PR needs work, or stop. */
+	watchPr = (paneId: string, on: boolean) =>
+		this.send({ type: 'watchPr', paneId, on }, "Couldn't change the PR watch");
+
 	/** Closes a workspace on every device, ending each session in it. */
 	closeWorkspace = (workspaceId: string) =>
 		this.send({ type: 'closeWorkspace', workspaceId }, "Couldn't close the workspace");

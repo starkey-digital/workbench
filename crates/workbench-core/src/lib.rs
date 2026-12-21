@@ -31,6 +31,7 @@ pub mod net;
 pub mod package_scripts;
 pub mod paths;
 pub mod project_files;
+pub mod pr_watch;
 pub mod projects;
 pub mod pty;
 pub mod sandbox_runtime;

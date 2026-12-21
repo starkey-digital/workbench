@@ -24,6 +24,8 @@ export interface WorkspacePane {
 	owner?: string;
 	/** Spawns only under the sandbox runtime: a sandboxed coordinator's worker. */
 	sandboxed?: boolean;
+	/** Its session is told about its branch's PR (`pr`, once there is one). */
+	prWatch?: { pr?: number };
 	terminalId: string | null;
 	status: PaneStatus;
 	title: string | null;
@@ -126,6 +128,7 @@ export type WorkspaceCommand =
 	| { type: 'moveTab'; tabId: string; toTabId: string }
 	| { type: 'moveWorkspace'; workspaceId: string; toWorkspaceId: string }
 	| { type: 'trustFolder'; paneId: string }
+	| { type: 'watchPr'; paneId: string; on: boolean }
 	| { type: 'updateProject'; projectPath: string; newPath: string; projectName: string };
 
 /** `POST /workspace/commands`: what the command opened or found, at the `rev` that shows it. */

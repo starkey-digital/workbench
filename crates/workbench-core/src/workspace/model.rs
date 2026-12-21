@@ -84,6 +84,37 @@ pub struct Pane {
     /// sandboxed coordinator, which must not get out of it through one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sandboxed: bool,
+    /// The person has its session told about its branch's pull request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_watch: Option<PrWatch>,
+}
+
+/// What a watching session was last told about its PR (`crate::pr_watch`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PrWatch {
+    /// The PR being followed, once its branch has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pr: Option<u64>,
+    /// The failed checks it was told about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks: Option<String>,
+    /// The head commit whose conflict it was told about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<String>,
+    /// Feedback newer than this (RFC 3339, UTC) is news.
+    pub feedback_after: String,
+    /// Prompts sent for this PR.
+    pub rounds: u32,
+}
+
+impl PrWatch {
+    pub fn since(feedback_after: String) -> Self {
+        Self {
+            feedback_after,
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

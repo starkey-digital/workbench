@@ -9,7 +9,7 @@ use super::{
 };
 use crate::workspace::command::{Effect, Target};
 use crate::workspace::model::{
-    same_path, CodexMode, Model, Pane, PaneKind, Renderer, SplitDirection, Tab, Workspace,
+    same_path, CodexMode, Model, Pane, PaneKind, PrWatch, Renderer, SplitDirection, Tab, Workspace,
 };
 
 pub(super) struct NewPane {
@@ -127,6 +127,34 @@ pub(super) fn account_moved(model: &mut Model, pane_id: &str, account_id: String
     vec![Effect::Persist]
 }
 
+/// Feedback counts from now: what the PR already has, the person has seen.
+pub(super) fn watch_pr(model: &mut Model, pane_id: &str, on: bool) -> Result<Vec<Effect>> {
+    let (w, t, p) = pane_index(model, pane_id)?;
+    let pane = &mut model.workspaces[w].tabs[t].panes[p];
+    if on && !pane.kind.is_ai() {
+        bail!("Only a Claude or Codex session can watch a PR");
+    }
+    if on == pane.pr_watch.is_some() {
+        return Ok(vec![]);
+    }
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    pane.pr_watch = on.then(|| PrWatch::since(now));
+    Ok(vec![Effect::Persist])
+}
+
+/// A fold-in: a pane closed, or its watch turned off, meanwhile is left alone.
+pub(super) fn pr_watched(model: &mut Model, pane_id: &str, watch: Option<PrWatch>) -> Vec<Effect> {
+    let Some((w, t, p)) = model.pane_at(pane_id) else {
+        return vec![];
+    };
+    let pane = &mut model.workspaces[w].tabs[t].panes[p];
+    if pane.pr_watch.is_none() || pane.pr_watch == watch {
+        return vec![];
+    }
+    pane.pr_watch = watch;
+    vec![Effect::Persist]
+}
+
 pub(super) fn new_session(model: &mut Model, target: Target, new: NewPane) -> Result<Vec<Effect>> {
     if new.kind == PaneKind::Shell && (new.resume.is_some() || new.prompt.is_some()) {
         bail!("A shell has no session to resume or prompt");
@@ -202,6 +230,7 @@ pub(super) fn new_session(model: &mut Model, target: Target, new: NewPane) -> Re
         codex_mode: (new.kind == PaneKind::Codex).then(|| new.codex_mode.unwrap_or_default()),
         owner: new.owner,
         sandboxed: new.sandboxed,
+        pr_watch: None,
     };
     let (spawned, _) = spawn(ws.cwd(), ws.renderer, &mut pane, new.resume.is_some());
     let tab_id = new_id();
