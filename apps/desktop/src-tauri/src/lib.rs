@@ -286,6 +286,7 @@ pub fn run() {
                 native_notification_commands::is_native_notification_available,
                 native_notification_commands::send_native_notification,
                 native_notification_commands::remove_native_notification,
+                native_notification_commands::open_notification_settings,
             ));
     }
 

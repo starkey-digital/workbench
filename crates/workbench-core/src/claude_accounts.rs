@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -181,6 +181,16 @@ pub fn claude_binary() -> PathBuf {
         "claude"
     };
     paths::find_binary("WORKBENCH_CLAUDE_BIN", &[name])
+}
+
+/// When the `claude` CLI was last installed or updated: the newer of its file and
+/// the link to it, which an update moves to another version's file.
+pub fn cli_changed_at() -> Option<SystemTime> {
+    let bin = claude_binary();
+    [std::fs::metadata(&bin), std::fs::symlink_metadata(&bin)]
+        .into_iter()
+        .filter_map(|m| m.ok()?.modified().ok())
+        .max()
 }
 
 /// `claude` with `account_id`'s config dir exported.

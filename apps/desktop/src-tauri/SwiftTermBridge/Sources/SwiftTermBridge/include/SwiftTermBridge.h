@@ -61,6 +61,6 @@ bool wb_notifications_available(void);
 bool wb_notifications_init(WBNotificationActionCallback callback, void *context);
 
 // Post a notification. `identifier` is the replace key and is returned on click.
-bool wb_notification_send(const char *identifier, const char *title, const char *body);
+int32_t wb_notification_send(const char *identifier, const char *title, const char *body);
 
 #endif

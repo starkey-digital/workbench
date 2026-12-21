@@ -484,3 +484,22 @@ fn subject_matches_git_format_subject() {
     assert_eq!(git_read::subject(b"only"), "only");
     assert_eq!(git_read::subject(b""), "");
 }
+
+#[test]
+fn only_a_folder_outside_any_repository_counts_as_no_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    assert!(git_read::is_no_repository(
+        &git_read::git_info(path).unwrap_err()
+    ));
+    // What the desktop's git store looks for, in any language git speaks.
+    let said = git::git_info(path).unwrap_err().to_string();
+    assert!(said.starts_with("not a git repository: "), "{said}");
+
+    git_in(dir.path(), None, &["init"]);
+    std::fs::write(dir.path().join(".git/HEAD"), "garbage").unwrap();
+    if let Err(e) = git_read::git_info(path) {
+        assert!(!git_read::is_no_repository(&e), "{e:#}");
+    }
+    assert!(!git_read::is_no_repository(&anyhow::anyhow!("other")));
+}
