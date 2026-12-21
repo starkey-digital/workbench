@@ -40,22 +40,23 @@ fn script(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-fn git(dir: &Path, args: &[&str]) {
+fn git(dir: &Path, args: &[&str]) -> String {
     let done = std::process::Command::new("git")
         .args(args)
         .current_dir(dir)
         .output()
         .unwrap();
     assert!(done.status.success(), "git {args:?}: {done:?}");
+    String::from_utf8(done.stdout).unwrap().trim().to_string()
 }
 
 /// The PR as `gh api graphql` answers, its one check failed at `ended`.
-fn failed_at(ended: &str) -> String {
+fn failed_at(head: &str, ended: &str) -> String {
     json!({ "data": {
         "viewer": { "login": "me" },
         "repository": { "pullRequests": { "nodes": [{
             "number": 7, "url": "https://github.com/me/app/pull/7", "state": "OPEN",
-            "headRefOid": "abcdef0123", "baseRefName": "main", "mergeable": "MERGEABLE",
+            "headRefOid": head, "own": { "nodes": [{ "commit": { "oid": head } }] }, "baseRefName": "main", "mergeable": "MERGEABLE",
             "headRepositoryOwner": { "login": "me" },
             "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": { "nodes": [{
                 "__typename": "CheckRun", "name": "rust", "status": "COMPLETED",
@@ -74,7 +75,6 @@ async fn a_watching_chat_is_told_once_about_a_failed_check() {
     let bin = tmp.path().join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let answer = tmp.path().join("gh.json");
-    std::fs::write(&answer, failed_at("2026-12-20T11:00:00Z")).unwrap();
     script(
         &bin.join("gh"),
         &format!("#!/bin/sh\ncat '{}'\n", answer.display()),
@@ -82,6 +82,16 @@ async fn a_watching_chat_is_told_once_about_a_failed_check() {
     let project = tmp.path().join("project");
     std::fs::create_dir(&project).unwrap();
     git(&project, &["init", "-b", "feat/x"]);
+    let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    let empty = [
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "x",
+    ];
+    git(&project, &[&who[..], &empty[..]].concat());
     git(
         &project,
         &["remote", "add", "origin", "git@github.com:me/app.git"],
@@ -91,6 +101,8 @@ async fn a_watching_chat_is_told_once_about_a_failed_check() {
         json!({ "projects": [{ "name": "test", "path": project }] }).to_string(),
     )
     .unwrap();
+    let head = git(&project, &["rev-parse", "HEAD"]);
+    std::fs::write(&answer, failed_at(&head, "2026-12-20T11:00:00Z")).unwrap();
     let log = tmp.path().join("prompts.log");
     std::env::set_var("HOME", tmp.path());
     std::env::set_var("WORKBENCH_FAKE_CLAUDE", &fake);
@@ -117,7 +129,8 @@ async fn a_watching_chat_is_told_once_about_a_failed_check() {
     };
     let told = || {
         let panes = managers.workspace.panes(|p| p.id == pane);
-        panes[0].pane.pr_watch.clone().unwrap_or_default().rounds
+        let watch = panes[0].pane.pr_watch.clone().unwrap_or_default();
+        watch.told.get(&7).map_or(0, |t| t.rounds)
     };
 
     watch(true).await;
@@ -140,7 +153,7 @@ async fn a_watching_chat_is_told_once_about_a_failed_check() {
 
     // Off: a new failure, and a client's own fold-in, change nothing.
     watch(false).await;
-    std::fs::write(&answer, failed_at("2026-12-20T11:30:00Z")).unwrap();
+    std::fs::write(&answer, failed_at(&head, "2026-12-20T11:30:00Z")).unwrap();
     let forged = reqwest::Client::new()
         .post(format!("{base}/workspace/commands"))
         .bearer_auth(support::TOKEN)

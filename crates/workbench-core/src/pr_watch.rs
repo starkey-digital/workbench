@@ -3,13 +3,15 @@
 //! decides what is news since the last time and words the prompt. The server
 //! (`workbench_server::workspace::pr_watch`) polls and sends it.
 
+use std::collections::HashSet;
+
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use crate::github::{self, GitRemote, GH_READ_TIMEOUT};
 use crate::types::GitHubCheckDetail;
-use crate::workspace::PrWatch;
+use crate::workspace::{PrTold, PrWatch};
 
 /// Prompts one PR may cause before the watch turns itself off, so a check that
 /// can't be fixed, or a bot reviewing every push, doesn't spend tokens forever.
@@ -18,11 +20,13 @@ pub const MAX_ROUNDS: u32 = 10;
 /// than this: some statuses stay pending until the merge.
 const HOLD_MINUTES: i64 = 10;
 const LISTED_CHECKS: usize = 10;
+/// How far back a checkout's commits are compared with a PR's.
+const RECENT_COMMITS: &str = "-n100";
 
 const QUERY: &str = r#"query($owner: String!, $name: String!, $head: String!, $number: Int!, $hasNumber: Boolean!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
-    pullRequests(headRefName: $head, states: OPEN, first: 10, orderBy: {field: CREATED_AT, direction: DESC}) {
+    pullRequests(headRefName: $head, states: OPEN, first: 10, orderBy: {field: CREATED_AT, direction: ASC}) {
       nodes { ...pr }
     }
     pullRequest(number: $number) @include(if: $hasNumber) { ...pr }
@@ -33,6 +37,7 @@ fragment pr on PullRequest {
   headRepositoryOwner { login }
   reviews(last: 30) { nodes { state body submittedAt authorAssociation author { __typename login } comments { totalCount } } }
   comments(last: 30) { nodes { createdAt authorAssociation author { __typename login } } }
+  own: commits(last: 50) { nodes { commit { oid } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
     __typename
     ... on StatusContext { context state targetUrl createdAt }
@@ -82,10 +87,18 @@ fn fetch(cwd: &str, known: Option<u64>) -> Result<Option<PrState>> {
         ],
         cwd,
     )?;
-    let owners = head_owners(
-        &crate::git::git_output(&["remote", "-v"], cwd)?,
-        push.trim(),
-    );
+    let checkout = Checkout {
+        owners: owners(
+            &crate::git::git_output(&["remote", "-v"], cwd)?,
+            push.trim(),
+        ),
+        // Nothing committed yet: no PR is this checkout's.
+        commits: crate::git::git_output(&["rev-list", RECENT_COMMITS, "HEAD"], cwd)
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect(),
+    };
     let Some(target) = crate::github_api::api_remote(cwd, &remotes).or_else(|| base(&remotes))
     else {
         return Ok(None);
@@ -113,25 +126,43 @@ fn fetch(cwd: &str, known: Option<u64>) -> Result<Option<PrState>> {
         GH_READ_TIMEOUT,
     )?;
     let body = serde_json::from_str(&out).context("unexpected answer from gh")?;
-    Ok(pick(&body, &owners))
+    Ok(pick(&body, &checkout))
 }
 
-/// Whose repository the branch may be pushed to, likeliest first: that of
-/// `push` (a remote's name, or a URL after `gh pr checkout` of a fork's PR),
-/// then `origin`'s. Git reports the remote a branch was started from when
-/// nothing else is set, so the first alone may be the wrong one.
-fn head_owners(remote_v: &str, push: &str) -> Vec<String> {
-    let push_url = |name: &str| {
-        remote_v.lines().find_map(|line| {
-            let (remote, rest) = line.split_once(char::is_whitespace)?;
-            (remote == name).then_some(())?;
-            Some(rest.trim().strip_suffix("(push)")?.trim())
-        })
-    };
-    [Some(push_url(push).unwrap_or(push)), push_url("origin")]
-        .into_iter()
-        .flatten()
-        .filter_map(|url| Some(github::parse_remote(url)?.owner))
+/// What tells a checkout's own PR from others with a branch of the same name.
+#[derive(Default)]
+struct Checkout {
+    /// Whose repositories it fetches from and pushes to, lower case.
+    owners: HashSet<String>,
+    /// Its newest commits.
+    commits: HashSet<String>,
+}
+
+impl Checkout {
+    /// The PR comes from one of its repositories and holds a commit of its own.
+    /// Which remote a branch is pushed to can't be read from git reliably, so
+    /// that alone isn't asked.
+    fn owns(&self, pr: &Value) -> bool {
+        let owner = pr["headRepositoryOwner"]["login"].as_str().unwrap_or("");
+        self.owners.contains(&owner.to_ascii_lowercase())
+            && pr["own"]["nodes"].as_array().is_some_and(|commits| {
+                commits.iter().any(|c| {
+                    c["commit"]["oid"]
+                        .as_str()
+                        .is_some_and(|oid| self.commits.contains(oid))
+                })
+            })
+    }
+}
+
+/// `push`: the branch's push remote, which is a URL after `gh pr checkout` of
+/// a fork's PR.
+fn owners(remote_v: &str, push: &str) -> HashSet<String> {
+    remote_v
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .chain([push])
+        .filter_map(|url| Some(github::parse_remote(url)?.owner.to_ascii_lowercase()))
         .collect()
 }
 
@@ -144,23 +175,20 @@ fn base(remotes: &[GitRemote]) -> Option<GitRemote> {
         .cloned()
 }
 
-/// `owners`: whose repositories the branch may be pushed to. Another fork may
-/// have opened a PR from a branch of the same name.
-fn pick(body: &Value, owners: &[String]) -> Option<PrState> {
+fn pick(body: &Value, checkout: &Checkout) -> Option<PrState> {
     let viewer = body["data"]["viewer"]["login"].as_str().unwrap_or("");
     let repo = &body["data"]["repository"];
-    let open = repo["pullRequests"]["nodes"].as_array();
-    let own = owners.iter().find_map(|owner| {
-        open?.iter().find(|pr| {
-            pr["headRepositoryOwner"]["login"]
-                .as_str()
-                .is_some_and(|o| o.eq_ignore_ascii_case(owner))
-        })
-    });
     let known = Some(&repo["pullRequest"]).filter(|pr| pr.is_object());
+    let own = || {
+        let open = repo["pullRequests"]["nodes"].as_array()?;
+        // Followed already: its commits may since have been rewritten here.
+        open.iter()
+            .find(|pr| known.is_some_and(|k| k["number"] == pr["number"]))
+            .or_else(|| open.iter().find(|pr| checkout.owns(pr)))
+    };
     known
         .filter(|pr| pr["state"] != "OPEN")
-        .or(own)
+        .or_else(own)
         .or(known)
         .and_then(|pr| parse(pr, viewer))
 }
@@ -241,12 +269,11 @@ pub fn look(cwd: &str, watch: &PrWatch) -> Result<Option<Step>> {
 
 fn step(watch: &PrWatch, pr: &PrState, now: DateTime<Utc>) -> Step {
     let mut next = watch.clone();
-    if watch.pr != Some(pr.number) {
-        next = PrWatch {
-            pr: Some(pr.number),
-            ..watch.afresh()
-        };
-    }
+    next.pr = Some(pr.number);
+    let mut told = next.told.remove(&pr.number).unwrap_or_else(|| PrTold {
+        feedback_after: watch.feedback_after.clone(),
+        ..PrTold::default()
+    });
     let name = format!("PR #{} ({})", pr.number, pr.url);
     if pr.state != "OPEN" {
         let prompt = (pr.state == "MERGED").then(|| {
@@ -255,40 +282,43 @@ fn step(watch: &PrWatch, pr: &PrState, now: DateTime<Utc>) -> Step {
                  the merge, such as cleaning up, do that now. Otherwise just say it merged."
             )
         });
+        next.pr = None;
         return Step {
-            watch: Some(next.afresh()),
+            watch: Some(next),
             prompt,
         };
     }
 
     let mut news = Vec::new();
-    let failed = new_failures(pr, &next.checks, now);
+    let failed = new_failures(pr, &told.checks, now);
     if !failed.is_empty() {
         news.push(failed_line(pr, &failed));
-        next.checks.extend(failed.iter().map(|c| run_key(pr, c)));
+        told.checks.extend(failed.iter().map(|c| run_key(pr, c)));
     }
-    if pr.conflicts && !next.conflicts.contains(&pr.head) {
+    if pr.conflicts && !told.conflicts.contains(&pr.head) {
         news.push(format!("It conflicts with its base branch, {}.", pr.base));
-        next.conflicts.push(pr.head.clone());
+        told.conflicts.push(pr.head.clone());
     }
     let new: Vec<&Feedback> = pr
         .feedback
         .iter()
-        .filter(|f| f.at > next.feedback_after)
+        .filter(|f| f.at > told.feedback_after)
         .collect();
     if let Some(last) = new.last() {
         news.push(format!("New review feedback from {}.", authors(&new)));
-        next.feedback_after = last.at.clone();
+        told.feedback_after = last.at.clone();
     }
     if news.is_empty() {
+        next.told.insert(pr.number, told);
         return Step {
             watch: Some(next),
             prompt: None,
         };
     }
 
-    next.rounds += 1;
-    let over = next.rounds >= MAX_ROUNDS;
+    told.rounds += 1;
+    let over = told.rounds >= MAX_ROUNDS;
+    next.told.insert(pr.number, told);
     let mut prompt = format!("[Workbench PR watch] {name} needs attention:\n");
     for line in &news {
         prompt.push_str(&format!("- {line}\n"));

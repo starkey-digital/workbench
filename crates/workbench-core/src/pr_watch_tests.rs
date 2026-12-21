@@ -15,6 +15,10 @@ fn watch() -> PrWatch {
     }
 }
 
+fn rounds(watch: &PrWatch) -> u32 {
+    watch.told[&7].rounds
+}
+
 fn check(name: &str, bucket: &str, ended: &str) -> GitHubCheckDetail {
     GitHubCheckDetail {
         name: name.into(),
@@ -57,7 +61,7 @@ fn quiet(watch: &PrWatch, pr: &PrState) -> PrWatch {
 #[test]
 fn a_healthy_pr_is_followed_quietly() {
     let next = quiet(&watch(), &open_pr());
-    assert_eq!((next.pr, next.rounds), (Some(7), 0));
+    assert_eq!((next.pr, rounds(&next)), (Some(7), 0));
 }
 
 #[test]
@@ -73,7 +77,7 @@ fn a_failure_is_told_once_until_it_fails_again() {
     quiet(&next, &pr);
     pr.checks[1].completed_at = Some("2026-12-20T11:30:00Z".into());
     let (next, _) = told(&next, &pr);
-    assert_eq!(next.rounds, 2);
+    assert_eq!(rounds(&next), 2);
 }
 
 #[test]
@@ -153,10 +157,7 @@ fn only_feedback_since_the_watch_began_is_news() {
 #[test]
 fn a_merge_is_told_and_the_next_pr_starts_afresh() {
     let mut pr = open_pr();
-    let following = PrWatch {
-        rounds: 4,
-        ..quiet(&watch(), &pr)
-    };
+    let following = quiet(&watch(), &pr);
     pr.state = "MERGED".into();
     let (next, prompt) = told(&following, &pr);
     assert!(prompt.contains("was merged"));
@@ -170,10 +171,8 @@ fn a_merge_is_told_and_the_next_pr_starts_afresh() {
 fn the_last_round_ends_the_watch() {
     let mut pr = open_pr();
     pr.checks = vec![check("rust", "fail", "2026-12-20T11:00:00Z")];
-    let last = PrWatch {
-        rounds: MAX_ROUNDS - 1,
-        ..quiet(&watch(), &open_pr())
-    };
+    let mut last = quiet(&watch(), &open_pr());
+    last.told.get_mut(&7).unwrap().rounds = MAX_ROUNDS - 1;
     let step = step(&last, &pr, now());
     assert_eq!(step.watch, None);
     assert!(step.prompt.unwrap().contains("stopped watching"));
@@ -194,32 +193,75 @@ fn answer(open: Value, known: Value) -> Value {
     }})
 }
 
+/// A checkout of `me/app` whose newest commit is `c1`.
+fn checkout() -> Checkout {
+    Checkout {
+        owners: ["me", "org"].map(String::from).into(),
+        commits: ["c1", "c0"].map(String::from).into(),
+    }
+}
+
+fn holding(mut pr: Value, commits: &[&str]) -> Value {
+    pr["own"]["nodes"] = commits
+        .iter()
+        .map(|oid| json!({ "commit": { "oid": oid } }))
+        .collect();
+    pr
+}
+
 #[test]
-fn a_forks_pr_from_a_branch_of_the_same_name_is_not_ours() {
-    let number = |body| pick(&body, &["Me".into()]).map(|pr| pr.number);
-    assert_eq!(
-        number(answer(
-            json!([node(2, "stranger"), node(1, "me")]),
-            json!(null)
-        )),
-        Some(1)
-    );
-    assert_eq!(
-        number(answer(json!([node(2, "stranger")]), json!(null))),
-        None
-    );
-    assert_eq!(
-        number(answer(json!([node(2, "stranger")]), node(5, "me"))),
-        Some(5)
-    );
+fn a_pr_is_the_checkouts_when_it_holds_its_commits() {
+    let mine = || holding(node(3, "Me"), &["c1", "merged-main"]);
+    let number = |open, known| pick(&answer(open, known), &checkout()).map(|pr| pr.number);
+    // Another PR into the same repository from a branch of the same name.
+    let theirs = || holding(node(2, "org"), &["x1"]);
+    assert_eq!(number(json!([theirs(), mine()]), json!(null)), Some(3));
+    assert_eq!(number(json!([theirs()]), json!(null)), None);
+    // A stranger's fork that took the branch's commits.
+    let copied = holding(node(1, "stranger"), &["c1", "x2"]);
+    assert_eq!(number(json!([copied]), json!(null)), None);
+    // Followed, and rebased here since.
+    let rebased = || holding(node(3, "me"), &["old"]);
+    assert_eq!(number(json!([theirs(), rebased()]), rebased()), Some(3));
+    assert_eq!(number(json!([theirs()]), node(5, "me")), Some(5));
+}
+
+#[test]
+fn owners_are_every_remotes_and_the_push_urls() {
+    let v = "github\tgit@github.com:Me/app.git (fetch)\n\
+             github\tgit@github.com:pusher/app.git (push)\n";
+    let found = |push| owners(v, push);
+    assert_eq!(found(""), ["me", "pusher"].map(String::from).into());
+    let url = "https://github.com/ann/app.git";
+    assert_eq!(found(url), ["me", "pusher", "ann"].map(String::from).into());
+}
+
+#[test]
+fn a_pr_keeps_what_was_told_while_another_is_followed() {
+    let mut pr = open_pr();
+    pr.checks = vec![check("rust", "fail", "2026-12-20T11:00:00Z")];
+    let (next, _) = told(&watch(), &pr);
+    let other = PrState {
+        number: 8,
+        ..open_pr()
+    };
+    let next = quiet(&next, &other);
+    assert_eq!(next.pr, Some(8));
+    let next = quiet(&next, &pr);
+    assert_eq!((next.pr, rounds(&next)), (Some(7), 1));
 }
 
 #[test]
 fn the_followed_prs_merge_comes_before_the_new_branchs_pr() {
     let mut merged = node(7, "me");
     merged["state"] = json!("MERGED");
-    let next =
-        |known| pick(&answer(json!([node(8, "me")]), known), &["me".into()]).map(|pr| pr.number);
+    let next = |known| {
+        pick(
+            &answer(json!([holding(node(8, "me"), &["c1"])]), known),
+            &checkout(),
+        )
+        .map(|pr| pr.number)
+    };
     assert_eq!(next(merged), Some(7));
     assert_eq!(next(node(7, "me")), Some(8));
 }
@@ -234,37 +276,6 @@ fn a_forks_prs_are_looked_up_where_gh_would() {
     let fork = [remote("origin", "me"), remote("upstream", "org")];
     assert_eq!(base(&fork).unwrap().remote.owner, "org");
     assert_eq!(base(&[]), None);
-}
-
-#[test]
-fn a_branchs_pr_may_come_from_its_push_repository_or_origins() {
-    let v = |remotes: &[(&str, &str, &str)]| -> String {
-        remotes
-            .iter()
-            .map(|(name, fetch, push)| {
-                format!(
-                    "{name}\tgit@github.com:{fetch}/app.git (fetch)\n\
-                     {name}\tgit@github.com:{push}/app.git (push)\n"
-                )
-            })
-            .collect()
-    };
-    let fork = v(&[("origin", "me", "me"), ("upstream", "org", "org")]);
-    // Started from `upstream/main`, pushed to origin.
-    assert_eq!(head_owners(&fork, "upstream"), ["org", "me"]);
-    assert_eq!(head_owners(&fork, ""), ["me"]);
-    let reverse = v(&[("origin", "org", "org"), ("mine", "me", "me")]);
-    assert_eq!(head_owners(&reverse, "mine"), ["me", "org"]);
-    let push_url = v(&[("origin", "org", "me")]);
-    assert_eq!(head_owners(&push_url, "origin"), ["me", "me"]);
-    let url = "https://github.com/ann/app.git";
-    assert_eq!(head_owners(&fork, url), ["ann", "me"]);
-    assert!(head_owners("", "").is_empty());
-
-    let body = answer(json!([node(1, "org"), node(2, "me")]), json!(null));
-    let number = |owners: &[String]| pick(&body, owners).map(|pr| pr.number);
-    assert_eq!(number(&["me".into(), "org".into()]), Some(2));
-    assert_eq!(number(&["ann".into(), "org".into()]), Some(1));
 }
 
 #[test]
@@ -295,7 +306,7 @@ fn strangers_the_agent_itself_and_empty_reviews_are_no_feedback() {
             "author": { "__typename": kind, "login": login },
         })
     };
-    let mut pr = node(1, "me");
+    let mut pr = holding(node(1, "me"), &["c1"]);
     pr["reviews"]["nodes"] = json!([
         review("ann", "User", "MEMBER", "CHANGES_REQUESTED", ""),
         review("bot", "Bot", "NONE", "COMMENTED", "Found a bug"),
@@ -308,7 +319,7 @@ fn strangers_the_agent_itself_and_empty_reviews_are_no_feedback() {
         comment("noise", "Bot", "NONE"),
         comment("passerby", "User", "CONTRIBUTOR"),
     ]);
-    let pr = pick(&answer(json!([pr]), json!(null)), &["me".into()]).unwrap();
+    let pr = pick(&answer(json!([pr]), json!(null)), &checkout()).unwrap();
     let who: Vec<_> = pr.feedback.iter().map(|f| f.author.as_str()).collect();
     assert_eq!(who, ["ann", "bot", "dan"]);
     assert!(pr.feedback[0].changes_requested);
