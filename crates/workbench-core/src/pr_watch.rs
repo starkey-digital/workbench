@@ -82,9 +82,10 @@ fn fetch(cwd: &str, known: Option<u64>) -> Result<Option<PrState>> {
         ],
         cwd,
     )?;
-    let Some(owner) = head_owner(&remotes, push.trim()) else {
-        return Ok(None);
-    };
+    let owners = head_owners(
+        &crate::git::git_output(&["remote", "-v"], cwd)?,
+        push.trim(),
+    );
     let Some(target) = crate::github_api::api_remote(cwd, &remotes).or_else(|| base(&remotes))
     else {
         return Ok(None);
@@ -112,17 +113,26 @@ fn fetch(cwd: &str, known: Option<u64>) -> Result<Option<PrState>> {
         GH_READ_TIMEOUT,
     )?;
     let body = serde_json::from_str(&out).context("unexpected answer from gh")?;
-    Ok(pick(&body, &owner))
+    Ok(pick(&body, &owners))
 }
 
-/// Whose repository the branch is pushed to: `push` is a remote's name, or a
-/// URL (`gh pr checkout` of a fork's PR).
-fn head_owner(remotes: &[GitRemote], push: &str) -> Option<String> {
-    let named = |name: &str| remotes.iter().find(|r| r.name == name);
-    named(push)
-        .map(|r| r.remote.owner.clone())
-        .or_else(|| github::parse_remote(push).map(|r| r.owner))
-        .or_else(|| Some(named("origin").or(remotes.first())?.remote.owner.clone()))
+/// Whose repository the branch may be pushed to, likeliest first: that of
+/// `push` (a remote's name, or a URL after `gh pr checkout` of a fork's PR),
+/// then `origin`'s. Git reports the remote a branch was started from when
+/// nothing else is set, so the first alone may be the wrong one.
+fn head_owners(remote_v: &str, push: &str) -> Vec<String> {
+    let push_url = |name: &str| {
+        remote_v.lines().find_map(|line| {
+            let (remote, rest) = line.split_once(char::is_whitespace)?;
+            (remote == name).then_some(())?;
+            Some(rest.trim().strip_suffix("(push)")?.trim())
+        })
+    };
+    [Some(push_url(push).unwrap_or(push)), push_url("origin")]
+        .into_iter()
+        .flatten()
+        .filter_map(|url| Some(github::parse_remote(url)?.owner))
+        .collect()
 }
 
 /// Where PRs are opened when nothing says: a fork's `upstream` first, as `gh` has it.
@@ -134,20 +144,19 @@ fn base(remotes: &[GitRemote]) -> Option<GitRemote> {
         .cloned()
 }
 
-/// `owner` is whose repository the branch is pushed to: a fork may have opened
-/// a PR from a branch of the same name.
-fn pick(body: &Value, owner: &str) -> Option<PrState> {
+/// `owners`: whose repositories the branch may be pushed to. Another fork may
+/// have opened a PR from a branch of the same name.
+fn pick(body: &Value, owners: &[String]) -> Option<PrState> {
     let viewer = body["data"]["viewer"]["login"].as_str().unwrap_or("");
     let repo = &body["data"]["repository"];
-    let own = repo["pullRequests"]["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|pr| {
+    let open = repo["pullRequests"]["nodes"].as_array();
+    let own = owners.iter().find_map(|owner| {
+        open?.iter().find(|pr| {
             pr["headRepositoryOwner"]["login"]
                 .as_str()
                 .is_some_and(|o| o.eq_ignore_ascii_case(owner))
-        });
+        })
+    });
     let known = Some(&repo["pullRequest"]).filter(|pr| pr.is_object());
     known
         .filter(|pr| pr["state"] != "OPEN")
@@ -235,7 +244,7 @@ fn step(watch: &PrWatch, pr: &PrState, now: DateTime<Utc>) -> Step {
     if watch.pr != Some(pr.number) {
         next = PrWatch {
             pr: Some(pr.number),
-            ..PrWatch::since(watch.feedback_after.clone())
+            ..watch.afresh()
         };
     }
     let name = format!("PR #{} ({})", pr.number, pr.url);
@@ -247,7 +256,7 @@ fn step(watch: &PrWatch, pr: &PrState, now: DateTime<Utc>) -> Step {
             )
         });
         return Step {
-            watch: Some(PrWatch::since(next.feedback_after)),
+            watch: Some(next.afresh()),
             prompt,
         };
     }
@@ -256,12 +265,11 @@ fn step(watch: &PrWatch, pr: &PrState, now: DateTime<Utc>) -> Step {
     let failed = new_failures(pr, &next.checks, now);
     if !failed.is_empty() {
         news.push(failed_line(pr, &failed));
-        next.checks.retain(|told| told.starts_with(&pr.head));
         next.checks.extend(failed.iter().map(|c| run_key(pr, c)));
     }
-    if pr.conflicts && next.conflict.as_ref() != Some(&pr.head) {
+    if pr.conflicts && !next.conflicts.contains(&pr.head) {
         news.push(format!("It conflicts with its base branch, {}.", pr.base));
-        next.conflict = Some(pr.head.clone());
+        next.conflicts.push(pr.head.clone());
     }
     let new: Vec<&Feedback> = pr
         .feedback

@@ -8,7 +8,11 @@ fn now() -> DateTime<Utc> {
 }
 
 fn watch() -> PrWatch {
-    PrWatch::since(AFTER.into())
+    PrWatch {
+        id: "w".into(),
+        feedback_after: AFTER.into(),
+        ..PrWatch::default()
+    }
 }
 
 fn check(name: &str, bucket: &str, ended: &str) -> GitHubCheckDetail {
@@ -192,7 +196,7 @@ fn answer(open: Value, known: Value) -> Value {
 
 #[test]
 fn a_forks_pr_from_a_branch_of_the_same_name_is_not_ours() {
-    let number = |body| pick(&body, "Me").map(|pr| pr.number);
+    let number = |body| pick(&body, &["Me".into()]).map(|pr| pr.number);
     assert_eq!(
         number(answer(
             json!([node(2, "stranger"), node(1, "me")]),
@@ -214,7 +218,8 @@ fn a_forks_pr_from_a_branch_of_the_same_name_is_not_ours() {
 fn the_followed_prs_merge_comes_before_the_new_branchs_pr() {
     let mut merged = node(7, "me");
     merged["state"] = json!("MERGED");
-    let next = |known| pick(&answer(json!([node(8, "me")]), known), "me").map(|pr| pr.number);
+    let next =
+        |known| pick(&answer(json!([node(8, "me")]), known), &["me".into()]).map(|pr| pr.number);
     assert_eq!(next(merged), Some(7));
     assert_eq!(next(node(7, "me")), Some(8));
 }
@@ -228,15 +233,51 @@ fn a_forks_prs_are_looked_up_where_gh_would() {
     };
     let fork = [remote("origin", "me"), remote("upstream", "org")];
     assert_eq!(base(&fork).unwrap().remote.owner, "org");
-    assert_eq!(head_owner(&fork, "origin").unwrap(), "me");
-    assert_eq!(head_owner(&fork, "").unwrap(), "me");
+    assert_eq!(base(&[]), None);
+}
 
-    let reverse = [remote("origin", "org"), remote("mine", "me")];
-    assert_eq!(base(&reverse).unwrap().remote.owner, "org");
-    assert_eq!(head_owner(&reverse, "mine").unwrap(), "me");
+#[test]
+fn a_branchs_pr_may_come_from_its_push_repository_or_origins() {
+    let v = |remotes: &[(&str, &str, &str)]| -> String {
+        remotes
+            .iter()
+            .map(|(name, fetch, push)| {
+                format!(
+                    "{name}\tgit@github.com:{fetch}/app.git (fetch)\n\
+                     {name}\tgit@github.com:{push}/app.git (push)\n"
+                )
+            })
+            .collect()
+    };
+    let fork = v(&[("origin", "me", "me"), ("upstream", "org", "org")]);
+    // Started from `upstream/main`, pushed to origin.
+    assert_eq!(head_owners(&fork, "upstream"), ["org", "me"]);
+    assert_eq!(head_owners(&fork, ""), ["me"]);
+    let reverse = v(&[("origin", "org", "org"), ("mine", "me", "me")]);
+    assert_eq!(head_owners(&reverse, "mine"), ["me", "org"]);
+    let push_url = v(&[("origin", "org", "me")]);
+    assert_eq!(head_owners(&push_url, "origin"), ["me", "me"]);
     let url = "https://github.com/ann/app.git";
-    assert_eq!(head_owner(&reverse, url).unwrap(), "ann");
-    assert_eq!(head_owner(&[], ""), None);
+    assert_eq!(head_owners(&fork, url), ["ann", "me"]);
+    assert!(head_owners("", "").is_empty());
+
+    let body = answer(json!([node(1, "org"), node(2, "me")]), json!(null));
+    let number = |owners: &[String]| pick(&body, owners).map(|pr| pr.number);
+    assert_eq!(number(&["me".into(), "org".into()]), Some(2));
+    assert_eq!(number(&["ann".into(), "org".into()]), Some(1));
+}
+
+#[test]
+fn going_back_to_an_earlier_head_tells_nothing_again() {
+    let mut pr = open_pr();
+    pr.conflicts = true;
+    pr.checks = vec![check("rust", "fail", "2026-12-20T11:00:00Z")];
+    let (next, _) = told(&watch(), &pr);
+    let mut pushed = pr.clone();
+    pushed.head = "fedcba".into();
+    pushed.checks = vec![check("rust", "fail", "2026-12-20T11:20:00Z")];
+    let (next, _) = told(&next, &pushed);
+    quiet(&next, &pr);
 }
 
 #[test]
@@ -267,7 +308,7 @@ fn strangers_the_agent_itself_and_empty_reviews_are_no_feedback() {
         comment("noise", "Bot", "NONE"),
         comment("passerby", "User", "CONTRIBUTOR"),
     ]);
-    let pr = pick(&answer(json!([pr]), json!(null)), "me").unwrap();
+    let pr = pick(&answer(json!([pr]), json!(null)), &["me".into()]).unwrap();
     let who: Vec<_> = pr.feedback.iter().map(|f| f.author.as_str()).collect();
     assert_eq!(who, ["ann", "bot", "dan"]);
     assert!(pr.feedback[0].changes_requested);

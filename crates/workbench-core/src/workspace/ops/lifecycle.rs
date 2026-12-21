@@ -138,7 +138,11 @@ pub(super) fn watch_pr(model: &mut Model, pane_id: &str, on: bool) -> Result<Vec
         return Ok(vec![]);
     }
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    pane.pr_watch = on.then(|| PrWatch::since(now));
+    pane.pr_watch = on.then(|| PrWatch {
+        id: new_id(),
+        feedback_after: now,
+        ..PrWatch::default()
+    });
     Ok(vec![Effect::Persist])
 }
 

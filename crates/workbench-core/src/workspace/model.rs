@@ -93,15 +93,17 @@ pub struct Pane {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PrWatch {
+    /// Tells this turning-on from the next.
+    pub id: String,
     /// The PR being followed, once its branch has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pr: Option<u64>,
-    /// The failed runs of its head commit's checks it was told about.
+    /// The failed check runs it was told about.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
-    /// The head commit whose conflict it was told about.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub conflict: Option<String>,
+    /// The head commits whose conflict it was told about.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
     /// Feedback newer than this (RFC 3339, UTC) is news.
     pub feedback_after: String,
     /// Prompts sent for this PR.
@@ -109,9 +111,11 @@ pub struct PrWatch {
 }
 
 impl PrWatch {
-    pub fn since(feedback_after: String) -> Self {
+    /// The same watch, with no PR yet.
+    pub fn afresh(&self) -> Self {
         Self {
-            feedback_after,
+            id: self.id.clone(),
+            feedback_after: self.feedback_after.clone(),
             ..Self::default()
         }
     }
