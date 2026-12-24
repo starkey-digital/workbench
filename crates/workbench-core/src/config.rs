@@ -52,6 +52,7 @@ mod tests {
                     command: "cargo build".into(),
                 }],
                 claude_account_id: None,
+                sentry_projects: vec![],
             }],
         };
         let json = serde_json::to_string(&projects).unwrap();
@@ -89,6 +90,7 @@ mod tests {
             startup_command: Some("npm start".into()),
             tasks: vec![],
             claude_account_id: None,
+            sentry_projects: vec![],
         };
         let json = serde_json::to_string(&config).unwrap();
         assert!(json.contains("startupCommand"));
@@ -107,6 +109,7 @@ mod tests {
             startup_command: None,
             tasks: vec![],
             claude_account_id: None,
+            sentry_projects: vec![],
         };
         let json = serde_json::to_string(&config).unwrap();
         assert!(!json.contains("tasks"));

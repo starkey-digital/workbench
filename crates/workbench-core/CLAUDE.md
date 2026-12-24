@@ -20,6 +20,7 @@ Pure, non-Tauri logic reused by desktop and server. All `Serialize`/`Deserialize
 - `settings.rs` — Claude Code settings CRUD, plugin/skill/hook discovery
 - `github.rs` — GitHub CLI wrappers
 - `package_scripts.rs` — root `package.json` reader for the Scripts tab: package manager from `packageManager`, then lockfile, then npm; scripts in file order (custom visitor, since `serde_json` maps sort); script names with shell-special characters are dropped because they're typed into a shell as `<pm> run <name>`
+- `sentry/` — the desktop's Sentry page: `config.rs` (accounts and tokens in `<config dir>/sentry/`, unreadable to sandboxed sessions), `api.rs` (async client over Sentry's web API: overview of every org, issue detail, status), `brief.rs` (writes an issue to `<config dir>/sentry-issues/` for "Fix with Claude" and returns the prompt)
 - `trello/` + `trello_automation.rs` — Trello API integration (async; uses a self-built Tokio runtime, no Tauri)
 - `files.rs` — the editor's file access below one checkout: `list`, `read`, `write` (a save names the `version` it read; a changed file is `files::Conflict`, 409; written through `paths::atomic_write` onto the symlink's target, permissions kept), `search` (`git grep`). `inside` is the one path check: only plain components, and the canonical path must stay under the canonical root, so neither `..` nor a symlink leaves it.
 - `chat_attachment.rs` (a dropped chat file → image / PDF / text attachment; limits shared with the server), `project_files.rs` (the `@` mention file list)

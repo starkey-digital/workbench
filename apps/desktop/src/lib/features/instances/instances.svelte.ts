@@ -57,6 +57,11 @@ export class RemoteInstance {
 		return this.config.url.replace(/\/$/, '');
 	}
 
+	/** `WorkspaceStore.visits` of its workspaces. */
+	get visits(): number {
+		return this.remoteSession?.session.workspaces.visits ?? 0;
+	}
+
 	/** Its workspaces, made on first use. */
 	session(deps: RemoteSessionDeps): RemoteSession {
 		if (!this.remoteSession) {

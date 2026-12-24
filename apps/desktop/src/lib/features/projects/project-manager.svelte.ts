@@ -59,7 +59,8 @@ export class ProjectManagerStore {
 			path: project.path,
 			group: project.group || '',
 			shell: project.shell || '',
-			...(project.claudeAccountId !== undefined && { claudeAccountId: project.claudeAccountId })
+			...(project.claudeAccountId !== undefined && { claudeAccountId: project.claudeAccountId }),
+			...(project.sentryProjects && { sentryProjects: project.sentryProjects })
 		};
 		this.formError = '';
 		this.dialogOpen = true;
@@ -102,7 +103,8 @@ export class ProjectManagerStore {
 			path: nextPath,
 			group: this.form.group.trim() || undefined,
 			shell: this.form.shell.trim() || undefined,
-			claudeAccountId: this.form.claudeAccountId
+			claudeAccountId: this.form.claudeAccountId,
+			sentryProjects: this.form.sentryProjects?.length ? this.form.sentryProjects : undefined
 		};
 
 		if (this.dialogMode === 'create') {

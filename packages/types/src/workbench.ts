@@ -1,3 +1,4 @@
+import type { SentryProjectRef } from './sentry.ts';
 import type { PaneStatus } from './workspace.ts';
 
 export type SplitDirection = 'horizontal' | 'vertical';
@@ -27,6 +28,8 @@ export interface ProjectConfig {
 	 * one (`''`: the default login). The host resolves it at launch.
 	 */
 	claudeAccountId?: string;
+	/** The Sentry projects its errors are reported to; each belongs to one project at most. */
+	sentryProjects?: SentryProjectRef[];
 }
 
 /**
@@ -615,6 +618,7 @@ export interface ProjectFormState {
 	shell: string;
 	/** `ProjectConfig.claudeAccountId`; absent follows the active account. */
 	claudeAccountId?: string;
+	sentryProjects?: SentryProjectRef[];
 }
 
 /** Which CLI a chat session runs. */

@@ -212,6 +212,16 @@ describe('WorkspaceStore', () => {
 		});
 	});
 
+	it('counts a visit when the shown workspace or tab is picked again', async () => {
+		await loaded(snap(1, [ws('w1', [tab('t1', [pane('p1')])])]));
+		store.selectedId = 'w1';
+		store.setActiveTab('w1', 't1');
+		const before = store.visits;
+		store.selectedId = 'w1';
+		store.setActiveTab('w1', 't1');
+		expect(store.visits).toBe(before + 2);
+	});
+
 	describe('local state', () => {
 		it('keeps selection, active tab and Claude view per id in localStorage', async () => {
 			const two = [

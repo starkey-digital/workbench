@@ -15,6 +15,8 @@
 	import { EditorStore } from '$features/editor/editor.svelte';
 	import RightSidebar from '$features/sidebar/RightSidebar.svelte';
 	import RemoteRightSidebar from '$features/instances/RemoteRightSidebar.svelte';
+	import SentryPage from '$features/sentry/SentryPage.svelte';
+	import { SentryStore } from '$features/sentry/sentry.svelte';
 	import WorkspaceArea from '$features/workspaces/WorkspaceArea.svelte';
 	import WorktreeManager from '$features/worktrees/WorktreeManager.svelte';
 	import { WorktreeManagerStore } from '$features/worktrees/worktree-manager.svelte';
@@ -33,6 +35,7 @@
 		setInstancesStore,
 		setProjectManager,
 		setProjectStore,
+		setSentryStore,
 		setSidebarStore,
 		setTrelloStore,
 		setUpdaterStore,
@@ -80,11 +83,21 @@
 	);
 	const sidebarStore = setSidebarStore(new SidebarStore());
 	const instancesStore = setInstancesStore(new InstancesStore());
+	const sentryStore = setSentryStore(
+		new SentryStore({
+			projects: projectStore,
+			workspaces: workspaceStore,
+			instances: instancesStore,
+			sessions: claudeSessionStore
+		})
+	);
 	setWorkbenchServer(loopbackWorkbench);
 	setEditorStore(new EditorStore(loopbackWorkbench.address, 'workbench.editor', workspaceStore));
 	/** The remote server the main area shows, or none for this machine's. */
 	const remote = $derived(instancesStore.activeIsLocal ? undefined : instancesStore.activeRemote);
-	const showRightSidebar = $derived(!!remote || workspaceStore.workspaces.length > 0);
+	const showRightSidebar = $derived(
+		!sentryStore.open && (!!remote || workspaceStore.workspaces.length > 0)
+	);
 	new NotificationStore(workspaceStore, claudeSessionStore);
 
 	let sidebarCollapsed = $state(false);
@@ -211,7 +224,10 @@
 	});
 
 	// The workspaces are the server's model: a session opened on any device is a tab here.
-	onDestroy(() => workspaceStore.dispose());
+	onDestroy(() => {
+		workspaceStore.dispose();
+		sentryStore.dispose();
+	});
 
 	// Watch the git state of every open project (worktrees resolve to theirs in Rust).
 	// Derived, so an unchanged list doesn't re-sync on every workspace snapshot.
@@ -251,6 +267,7 @@
 		void githubStore.initForProjects(projectStore.projects.map((p) => p.path));
 		void sidebarStore.init();
 		await attempt('load Trello', loadTrello);
+		void attempt('load Sentry', () => sentryStore.load());
 		if (workbenchSettingsStore.serverMode) {
 			try {
 				await startServer(
@@ -315,17 +332,24 @@
 					<Resizable.Handle withHandle class="cursor-col-resize" />
 					<Resizable.Pane defaultSize={83} minSize={50} class="h-full">
 						<main class="flex h-full min-w-0 flex-1 flex-col">
-							<!-- Hidden, not unmounted: local terminals stay attached while a remote is shown. -->
-							<div class={['flex min-h-0 flex-1 flex-col', { hidden: !!remote }]}>
+							{#if sentryStore.open}
+								<div class="min-h-0 flex-1">
+									<SentryPage />
+								</div>
+							{/if}
+							<!-- Hidden, not unmounted: terminals stay attached while a remote or Sentry is shown. -->
+							<div
+								class={['flex min-h-0 flex-1 flex-col', { hidden: !!remote || sentryStore.open }]}
+							>
 								<WorkspaceArea
 									projectFor={(ws) => projectStore.getByPath(ws.projectPath)}
-									shown={!remote}
+									shown={!remote && !sentryStore.open}
 								/>
 							</div>
 							{#if remote}
 								{#key remote}
-									<div class="flex min-h-0 flex-1 flex-col">
-										<RemoteWorkspaceArea instance={remote} />
+									<div class={['flex min-h-0 flex-1 flex-col', { hidden: sentryStore.open }]}>
+										<RemoteWorkspaceArea instance={remote} shown={!sentryStore.open} />
 									</div>
 								{/key}
 							{/if}

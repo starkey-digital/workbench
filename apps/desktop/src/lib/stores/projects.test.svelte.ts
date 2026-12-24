@@ -57,6 +57,20 @@ describe('ProjectStore', () => {
 		});
 	});
 
+	it('linkSentry adds a Sentry project once and takes it off its last owner', async () => {
+		const ref = { server: 'https://sentry.io', org: 'acme', project: 'web' };
+		mockInvoke('list_projects', () => [
+			makeProject({ path: '/a', sentryProjects: [ref] }),
+			makeProject({ path: '/b' })
+		]);
+		await store.load();
+
+		await store.linkSentry('/b', ref);
+		await store.linkSentry('/b', { ...ref });
+
+		expect(store.projects.map((p) => p.sentryProjects)).toEqual([undefined, [ref]]);
+	});
+
 	describe('persist', () => {
 		it('saves current projects to backend', async () => {
 			const projects = [makeProject({ name: 'A', path: '/a' })];
