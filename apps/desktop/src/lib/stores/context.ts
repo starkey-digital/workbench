@@ -14,6 +14,7 @@ import type { SidebarStore } from './sidebar.svelte';
 import type { WorkbenchSettingsStore } from './workbench-settings.svelte';
 import type { InstancesStore } from '$features/instances/instances.svelte';
 import type { WorkbenchServer } from '$features/chat/agent-api';
+import type { SentryStore } from '$features/sentry/sentry.svelte';
 import type { EditorStore } from '$features/editor/editor.svelte';
 
 export const [getProjectStore, setProjectStore] = createContext<ProjectStore>();
@@ -29,6 +30,7 @@ export const [getUpdaterStore, setUpdaterStore] = createContext<UpdaterStore>();
 export const [getWorkbenchSettingsStore, setWorkbenchSettingsStore] =
 	createContext<WorkbenchSettingsStore>();
 export const [getTrelloStore, setTrelloStore] = createContext<TrelloStore>();
+export const [getSentryStore, setSentryStore] = createContext<SentryStore>();
 export const [getIntegrationApprovalStore, setIntegrationApprovalStore] =
 	createContext<IntegrationApprovalStore>();
 export const [getSidebarStore, setSidebarStore] = createContext<SidebarStore>();

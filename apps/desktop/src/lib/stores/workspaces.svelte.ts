@@ -209,6 +209,7 @@ export class WorkspaceStore {
 	private async sendAndFocus(cmd: WorkspaceCommand): Promise<WorkspaceCommandResult | null> {
 		const result = await this.send(cmd);
 		if (result?.workspaceId) {
+			this.visits += 1;
 			const tabs = result.tabId
 				? { ...this.ui.activeTabs, [result.workspaceId]: result.tabId }
 				: this.ui.activeTabs;
@@ -226,6 +227,7 @@ export class WorkspaceStore {
 	}
 
 	set selectedId(id: string | null) {
+		this.visits += 1;
 		const prevProject = this.activeProjectPath;
 		this.setUi({ ...this.ui, selectedId: id });
 		this.notifySwitch(prevProject);
@@ -266,12 +268,19 @@ export class WorkspaceStore {
 	 */
 	tabPicks = $state<Record<string, number>>({});
 
+	/**
+	 * Counts each time the person goes to a workspace or tab, the shown one
+	 * again included: a view over the workspaces stays only until then.
+	 */
+	visits = $state(0);
+
 	get activeTerminalTab(): TerminalTabState | null {
 		const ws = this.activeWorkspace;
 		return ws?.terminalTabs.find((t) => t.id === ws.activeTerminalTabId) ?? null;
 	}
 
 	setActiveTab(workspaceId: string, tabId: string): void {
+		this.visits += 1;
 		this.tabPicks[workspaceId] = (this.tabPicks[workspaceId] ?? 0) + 1;
 		if (this.ui.activeTabs[workspaceId] === tabId) return;
 		this.setUi({ ...this.ui, activeTabs: { ...this.ui.activeTabs, [workspaceId]: tabId } });

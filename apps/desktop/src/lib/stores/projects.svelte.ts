@@ -2,6 +2,8 @@ import { groupProjects } from '@workbench/control-plane-ui';
 import { SvelteSet } from 'svelte/reactivity';
 import { invoke } from '$lib/transport';
 import type { ProjectConfig } from '$types/workbench';
+import type { SentryProjectRef } from '$types/sentry';
+import { claimSentryLinks, sameSentryProject } from '$features/sentry/sentry-view';
 import type { WorkspaceStore } from './workspaces.svelte';
 import { log } from '$lib/log';
 
@@ -65,7 +67,7 @@ export class ProjectStore {
 	}
 
 	async add(project: ProjectConfig) {
-		this.projects = [...this.projects, project];
+		this.projects = claimSentryLinks([...this.projects, project], project);
 		await this.persist();
 	}
 
@@ -75,7 +77,10 @@ export class ProjectStore {
 			this.saveFavourites();
 		}
 		const before = this.getByPath(previousPath);
-		this.projects = this.projects.map((p) => (p.path === previousPath ? project : p));
+		this.projects = claimSentryLinks(
+			this.projects.map((p) => (p.path === previousPath ? project : p)),
+			project
+		);
 		await this.persist();
 		// Open workspaces follow a moved or renamed project, on every device.
 		if (before && (before.path !== project.path || before.name !== project.name))
@@ -129,6 +134,14 @@ export class ProjectStore {
 			p.path === projectPath ? { ...p, group: group || undefined } : p
 		);
 		await this.persist();
+	}
+
+	/** Link a Sentry project here, moving it from any project that had it. */
+	async linkSentry(projectPath: string, ref: SentryProjectRef) {
+		const project = this.getByPath(projectPath);
+		if (!project) return;
+		const links = (project.sentryProjects ?? []).filter((r) => !sameSentryProject(r, ref));
+		await this.update(projectPath, { ...project, sentryProjects: [...links, ref] });
 	}
 
 	/** Open a project workspace (find by path, then open in workspace store) */

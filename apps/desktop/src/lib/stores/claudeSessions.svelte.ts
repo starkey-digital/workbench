@@ -176,7 +176,7 @@ export class ClaudeSessionStore {
 	/** Start an agent action for a project (opens project/workspace if needed). */
 	async startAgentActionByProject(
 		projectPath: string,
-		action: AgentAction,
+		action: Pick<AgentAction, 'name' | 'prompt'>,
 		type: 'claude' | 'codex'
 	) {
 		const project = this.projects.getByPath(projectPath);

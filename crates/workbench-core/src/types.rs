@@ -26,6 +26,9 @@ pub struct ProjectConfig {
     /// over the active one (`""`: the default login); see `claude_accounts::for_launch`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_account_id: Option<String>,
+    /// The Sentry projects its errors are reported to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sentry_projects: Vec<crate::sentry::types::SentryProjectRef>,
 }
 
 /// A client's add or edit of one project (`projects::add`/`update`). `path`
@@ -788,6 +791,7 @@ mod tests {
                 command: "cargo build".to_string(),
             }],
             claude_account_id: None,
+            sentry_projects: vec![],
         };
         let json = serde_json::to_string(&config).unwrap();
         let deserialized: ProjectConfig = serde_json::from_str(&json).unwrap();
@@ -809,6 +813,7 @@ mod tests {
             startup_command: Some("ls".to_string()),
             tasks: vec![],
             claude_account_id: None,
+            sentry_projects: vec![],
         };
         let json = serde_json::to_string(&config).unwrap();
         assert!(json.contains("\"startupCommand\""));
@@ -825,6 +830,7 @@ mod tests {
             startup_command: None,
             tasks: vec![],
             claude_account_id: None,
+            sentry_projects: vec![],
         };
         let json = serde_json::to_string(&config).unwrap();
         // skip_serializing_if = "Option::is_none" should omit group, shell and startupCommand
@@ -861,6 +867,7 @@ mod tests {
                 },
             ],
             claude_account_id: None,
+            sentry_projects: vec![],
         };
         let json = serde_json::to_string(&config).unwrap();
         let val: serde_json::Value = serde_json::from_str(&json).unwrap();

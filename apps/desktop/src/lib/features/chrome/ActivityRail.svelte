@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BugIcon from '@lucide/svelte/icons/bug';
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import GithubIcon from '@lucide/svelte/icons/git-pull-request';
@@ -9,6 +10,7 @@
 	import {
 		getGitHubStore,
 		getGitStore,
+		getSentryStore,
 		getSidebarStore,
 		getUpdaterStore,
 		getWorkspaceStore,
@@ -28,6 +30,14 @@
 	const sidebarStore = getSidebarStore();
 	const worktreeManager = getWorktreeManager();
 	const updaterStore = getUpdaterStore();
+	const sentryStore = getSentryStore();
+
+	/** Sentry hides the sidebar: leaving it must show the sidebar, not toggle it unseen. */
+	function openRightSidebar() {
+		const covered = sentryStore.open;
+		if (covered) sentryStore.toggle();
+		if (!covered || !sidebarStore.open) void sidebarStore.toggle();
+	}
 
 	const projectPath = $derived(workspaceStore.activeProjectPath);
 	const worktreeCount = $derived(
@@ -79,7 +89,13 @@
 <nav
 	class="flex w-11 flex-shrink-0 flex-col items-center gap-0.5 border-r border-wb-hair bg-wb-rail py-2"
 >
-	{@render railButton('Projects', true, undefined, onToggleSidebar, FolderIcon)}
+	{@render railButton(
+		'Projects',
+		!sentryStore.open,
+		undefined,
+		() => (sentryStore.open ? sentryStore.toggle() : onToggleSidebar()),
+		FolderIcon
+	)}
 	{@render railButton(
 		'New worktree',
 		false,
@@ -89,10 +105,17 @@
 	)}
 	{@render railButton(
 		'GitHub',
-		sidebarStore.open,
+		sidebarStore.open && !sentryStore.open,
 		openPrCount || undefined,
-		() => void sidebarStore.toggle(),
+		openRightSidebar,
 		GithubIcon
+	)}
+	{@render railButton(
+		'Sentry',
+		sentryStore.open,
+		Math.min(sentryStore.problemCount, 99) || undefined,
+		() => sentryStore.toggle(),
+		BugIcon
 	)}
 	{@render railButton('Remote server', false, undefined, onOpenRemote, ServerIcon)}
 

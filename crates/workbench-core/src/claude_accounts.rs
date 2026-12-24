@@ -533,6 +533,7 @@ mod tests {
             startup_command: None,
             tasks: Vec::new(),
             claude_account_id: default.map(String::from),
+            sentry_projects: vec![],
         }]
     }
 

@@ -5,7 +5,8 @@
 	import * as Select from '@workbench/ui/select';
 	import type { ProjectFormState } from '$types/workbench';
 	import { accountChoices } from '@workbench/chat-ui';
-	import { getWorkbenchSettingsStore } from '$stores/context';
+	import SentryProjectLinks from '$features/sentry/SentryProjectLinks.svelte';
+	import { getSentryStore, getWorkbenchSettingsStore } from '$stores/context';
 
 	let {
 		open = $bindable(),
@@ -24,6 +25,7 @@
 	} = $props();
 
 	const settings = getWorkbenchSettingsStore();
+	const sentry = getSentryStore();
 	/** Follows the active account; the other options are `accountChoices` keys. */
 	const ACTIVE = 'active';
 	const choices = $derived(accountChoices(settings.claudeAccounts, settings.defaultAccountName));
@@ -97,6 +99,13 @@
 						New Claude sessions in this project start under it.
 					</p>
 				</div>
+			{/if}
+
+			{#if sentry.accounts.length > 0}
+				<SentryProjectLinks
+					links={form.sentryProjects ?? []}
+					onChange={(sentryProjects) => (form = { ...form, sentryProjects })}
+				/>
 			{/if}
 
 			{#if error}

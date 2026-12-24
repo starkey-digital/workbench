@@ -164,7 +164,7 @@ const CONFIG_DIRS: &[&str] = &[".workbench", ".workbench-dev"];
 /// Credential folders in a config dir, denied whole: that covers the temp file
 /// of a save, and on Linux (where srt masks only what exists at launch) a file
 /// saved while a session runs.
-const CONFIG_SECRET_DIRS: &[&str] = &["trello"];
+const CONFIG_SECRET_DIRS: &[&str] = &["trello", "sentry"];
 
 pub fn default_allowed_domains() -> Vec<String> {
     DEFAULT_ALLOWED_DOMAINS
@@ -550,6 +550,7 @@ mod tests {
             startup_command: None,
             tasks: Vec::new(),
             claude_account_id: None,
+            sentry_projects: vec![],
         }
     }
 
@@ -896,7 +897,7 @@ mod tests {
     fn workbench_secrets_are_unreadable() {
         let cfg = build(&[], &[], None);
         for dir in [".workbench", ".workbench-dev"] {
-            for name in ["settings.json", "trello"] {
+            for name in ["settings.json", "trello", "sentry"] {
                 assert_contains(
                     &cfg.filesystem.deny_read,
                     &format!("/wb-test-home/u/{dir}/{name}"),

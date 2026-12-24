@@ -35,6 +35,7 @@ pub mod pr_watch;
 pub mod projects;
 pub mod pty;
 pub mod sandbox_runtime;
+pub mod sentry;
 pub mod session_utils;
 pub mod settings;
 pub mod shell;

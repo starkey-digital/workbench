@@ -200,6 +200,19 @@ pub fn atomic_write(path: &Path, content: &str) -> Result<()> {
     Ok(())
 }
 
+/// Make `dir` if need be, open to this user only.
+pub fn private_dir(dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir).with_context(|| format!("couldn't create {}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = fs::set_permissions(dir, fs::Permissions::from_mode(0o700)) {
+            log::warn!("[paths] couldn't restrict {}: {e}", dir.display());
+        }
+    }
+    Ok(())
+}
+
 /// Copy a file, creating parent directories as needed.
 pub fn copy_file(src: &Path, dst: &Path) -> Result<()> {
     if let Some(parent) = dst.parent() {

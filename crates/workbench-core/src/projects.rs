@@ -123,6 +123,7 @@ fn add_to(
         startup_command: None,
         tasks: vec![],
         claude_account_id: None,
+        sentry_projects: vec![],
     };
     let project = apply(project, settings, edit)?;
     projects.push(project.clone());
@@ -308,6 +309,11 @@ mod tests {
             startup_command: Some("make".into()),
             tasks: vec![],
             claude_account_id: None,
+            sentry_projects: vec![crate::sentry::types::SentryProjectRef {
+                server: "https://sentry.io".into(),
+                org: "acme".into(),
+                project: "web".into(),
+            }],
         }];
         let mut change = edit(tmp.path(), " new ");
         change.group = Some(" ".into());
@@ -319,6 +325,7 @@ mod tests {
         assert_eq!(after.claude_account_id.as_deref(), Some("work"));
         assert_eq!(after.shell.as_deref(), Some("/bin/zsh"));
         assert_eq!(after.startup_command.as_deref(), Some("make"));
+        assert_eq!(after.sentry_projects, before.sentry_projects);
         assert_eq!(projects[0].name, "new");
     }
 

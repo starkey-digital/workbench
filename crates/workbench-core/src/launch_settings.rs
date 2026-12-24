@@ -40,8 +40,7 @@ fn base(dev: bool) -> Value {
 /// can guess, and return its path for `claude --settings`.
 pub fn write(dev: bool, tools_key: &str) -> Result<PathBuf> {
     let dir = dir();
-    fs::create_dir_all(&dir).with_context(|| format!("couldn't create {}", dir.display()))?;
-    restrict(&dir, 0o700);
+    paths::private_dir(&dir)?;
     purge(&dir);
     let mut settings = base(dev);
     settings["env"] = json!({ TOOLS_KEY_ENV: tools_key });
@@ -108,20 +107,6 @@ fn purge(dir: &Path) {
         }
     }
 }
-
-#[cfg(unix)]
-fn restrict(path: &Path, mode: u32) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Err(e) = fs::set_permissions(path, fs::Permissions::from_mode(mode)) {
-        log::warn!(
-            "[launch_settings] couldn't restrict {}: {e}",
-            path.display()
-        );
-    }
-}
-
-#[cfg(not(unix))]
-fn restrict(_path: &Path, _mode: u32) {}
 
 #[cfg(test)]
 mod tests {

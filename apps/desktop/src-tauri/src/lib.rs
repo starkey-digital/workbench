@@ -33,6 +33,7 @@ mod native_terminal;
 mod native_terminal_commands;
 mod observability;
 mod refresh_dispatcher;
+mod sentry_commands;
 mod server_control;
 mod transfer_commands;
 mod trello_commands;
@@ -130,6 +131,13 @@ macro_rules! build_invoke_handler {
             git_commands::git_create_branch,
             git_commands::git_commit_amend,
             transfer_commands::copy_project_to_server,
+            sentry_commands::sentry_accounts,
+            sentry_commands::sentry_put_account,
+            sentry_commands::sentry_remove_account,
+            sentry_commands::sentry_overview,
+            sentry_commands::sentry_issue,
+            sentry_commands::sentry_set_status,
+            sentry_commands::sentry_fix_prompt,
             trello_commands::trello_validate_auth,
             trello_commands::trello_list_boards,
             trello_commands::trello_fetch_board_data,

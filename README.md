@@ -45,6 +45,7 @@ Claude Code installs the organization's copy itself as it starts, so the first C
 - **Codex integration** — start and resume Codex sessions alongside Claude, with full session discovery
 - **Git worktree support** — create and manage worktrees with isolated workspaces per branch
 - **Startup commands** — auto-run commands when opening a project
+- **Sentry dashboard** — every unresolved issue across your Sentry accounts, organizations and projects on one page; link them to projects and start a Claude session on an issue
 - **VS Code integration** — open any project or worktree in VS Code
 - **Claude Code settings** — view and edit Claude settings (user, project, local scopes) directly from Workbench
 - **Persistent config** — projects and workspaces saved to `~/.workbench/`

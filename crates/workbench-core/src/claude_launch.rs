@@ -493,6 +493,7 @@ mod tests {
             startup_command: None,
             tasks: Vec::new(),
             claude_account_id: None,
+            sentry_projects: vec![],
         }];
         let file = config.join("sandbox-runtime.json");
         let _ = std::fs::remove_file(&file);

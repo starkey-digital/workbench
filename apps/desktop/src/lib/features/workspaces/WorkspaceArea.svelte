@@ -19,7 +19,7 @@
 		shown = true
 	}: {
 		projectFor: (ws: ProjectWorkspace) => ProjectConfig | undefined;
-		/** False while hidden behind another server's area: its shortcuts and dialogs are off. */
+		/** False while hidden behind another view: its terminals, shortcuts and dialogs are off. */
 		shown?: boolean;
 	} = $props();
 
@@ -54,7 +54,7 @@
 					{#each ws.terminalTabs as tab (tab.id)}
 						{@const isActiveTab = tab.id === ws.activeTerminalTabId}
 						{@const inSplit = split?.tabs.some((t) => t.id === tab.id) ?? false}
-						{@const isShown = (isActiveTab || inSplit) && isActiveWs && !editorShown}
+						{@const isShown = (isActiveTab || inSplit) && isActiveWs && !editorShown && shown}
 						<!-- Clicking into a split half makes its tab the active one. -->
 						<div
 							class={[
