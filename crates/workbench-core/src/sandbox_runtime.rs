@@ -157,8 +157,14 @@ const HOME_DENY_READ: &[&str] = &[
     ".kube",
 ];
 
-/// Below Workbench's config dir: the server token, and the Trello credentials.
-const CONFIG_DENY_READ: &[&str] = &["settings.json", "trello/credentials.json"];
+/// Workbench config dirs under home: the installed app's and `tauri dev`'s.
+/// Each instance's sessions are kept out of the other's secrets too.
+const CONFIG_DIRS: &[&str] = &[".workbench", ".workbench-dev"];
+
+/// Credential folders in a config dir, denied whole: that covers the temp file
+/// of a save, and on Linux (where srt masks only what exists at launch) a file
+/// saved while a session runs.
+const CONFIG_SECRET_DIRS: &[&str] = &["trello"];
 
 pub fn default_allowed_domains() -> Vec<String> {
     DEFAULT_ALLOWED_DOMAINS
@@ -360,11 +366,12 @@ pub fn build_config(
         .iter()
         .map(|p| resolved(&home.join(p)))
         .collect();
-    deny_read.extend(
-        CONFIG_DENY_READ
-            .iter()
-            .map(|p| resolved(&config_dir.join(p))),
-    );
+    let config_dirs = CONFIG_DIRS.iter().map(|d| home.join(d));
+    for dir in std::iter::once(config_dir.to_path_buf()).chain(config_dirs) {
+        // Holds the server token.
+        deny_read.push(resolved(&dir.join("settings.json")));
+        deny_read.extend(CONFIG_SECRET_DIRS.iter().map(|d| resolved(&dir.join(d))));
+    }
     dedupe(&mut deny_read);
 
     let mut allowed_domains = default_allowed_domains();
@@ -417,6 +424,9 @@ fn write_settings_to(
     projects: &[ProjectConfig],
     hook_socket: Option<&str>,
 ) -> Result<PathBuf> {
+    for dir in CONFIG_SECRET_DIRS {
+        std::fs::create_dir_all(config_dir.join(dir))?;
+    }
     let config = build_config(settings, projects, hook_socket, home, config_dir);
     let path = config_dir.join(SETTINGS_FILE);
     paths::atomic_write(&path, &serde_json::to_string_pretty(&config)?)?;
@@ -885,12 +895,14 @@ mod tests {
     #[test]
     fn workbench_secrets_are_unreadable() {
         let cfg = build(&[], &[], None);
-        for name in ["settings.json", "trello/credentials.json"] {
-            assert_contains(
-                &cfg.filesystem.deny_read,
-                &format!("/wb-test-home/u/.workbench/{name}"),
-                "denyRead",
-            );
+        for dir in [".workbench", ".workbench-dev"] {
+            for name in ["settings.json", "trello"] {
+                assert_contains(
+                    &cfg.filesystem.deny_read,
+                    &format!("/wb-test-home/u/{dir}/{name}"),
+                    "denyRead",
+                );
+            }
         }
     }
 
@@ -1075,6 +1087,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(path, dir.path().join(SETTINGS_FILE));
+        assert!(
+            dir.path().join("trello").is_dir(),
+            "srt on Linux only masks what exists"
+        );
         let written: SandboxRuntimeConfig =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_contains(
