@@ -64,7 +64,9 @@ export function keepUnread(last: SentryOverview, next: SentryOverview): SentryOv
 	const unread = (item: SentryProjectRef & { accountId: string }) =>
 		!read.has(sentryKey(item)) &&
 		next.failures.some((f) => f.accountId === item.accountId && (!f.org || f.org === item.org));
-	const issues = last.issues.filter(unread);
+	// By key too: an issue keeps its id when its project's slug changes.
+	const listed = new Set(next.issues.map(issueKey));
+	const issues = last.issues.filter((i) => unread(i) && !listed.has(issueKey(i)));
 	const capped = last.truncated.filter((org) => issues.some((i) => i.org === org));
 	return {
 		...next,

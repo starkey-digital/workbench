@@ -40,6 +40,7 @@ const NO_FILTER: IssueFilter = { org: null, row: null, kind: 'all' };
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const target = (issue: SentryIssue) => ({
 	accountId: issue.accountId,
+	server: issue.server,
 	org: issue.org,
 	issueId: issue.id
 });

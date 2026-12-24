@@ -19,6 +19,16 @@ pub fn load_accounts() -> Result<Vec<SentryAccount>> {
     paths::load_json_strict(&accounts_dir().join("accounts.json"), vec![])
 }
 
+/// The account to act on one of `server`'s issues with. One since moved to another
+/// server is refused: the same ids name other issues there.
+pub fn account_on(id: &str, server: &str) -> Result<SentryAccount> {
+    let account = account(id)?;
+    if account.server != server {
+        bail!("This account has moved to another server: refresh the page");
+    }
+    Ok(account)
+}
+
 pub fn account(id: &str) -> Result<SentryAccount> {
     load_accounts()?
         .into_iter()
@@ -154,5 +164,7 @@ mod tests {
         let added = draft(edit(None, "sentry.io", "tok")).unwrap();
         put_account(added.clone()).unwrap();
         assert!(draft(edit(Some(&added.id), "evil.example", "")).is_err());
+        assert!(account_on(&added.id, "https://sentry.io").is_ok());
+        assert!(account_on(&added.id, "https://evil.example").is_err());
     }
 }

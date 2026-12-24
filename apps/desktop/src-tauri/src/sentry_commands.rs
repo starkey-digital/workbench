@@ -1,7 +1,7 @@
 use workbench_core::sentry::{api, brief, config, types::*};
 
-async fn account(id: String) -> Result<SentryAccount, String> {
-    crate::blocking(move || config::account(&id).map_err(|e| format!("{e:#}"))).await
+async fn account(id: String, server: String) -> Result<SentryAccount, String> {
+    crate::blocking(move || config::account_on(&id, &server).map_err(|e| format!("{e:#}"))).await
 }
 
 /// The saved accounts, without their tokens.
@@ -54,10 +54,11 @@ pub async fn sentry_overview(
 #[tauri::command]
 pub async fn sentry_issue(
     account_id: String,
+    server: String,
     org: String,
     issue_id: String,
 ) -> Result<SentryIssueDetail, String> {
-    api::issue_detail(&account(account_id).await?, &org, &issue_id)
+    api::issue_detail(&account(account_id, server).await?, &org, &issue_id)
         .await
         .map_err(|e| format!("{e:#}"))
 }
@@ -65,11 +66,12 @@ pub async fn sentry_issue(
 #[tauri::command]
 pub async fn sentry_set_status(
     account_id: String,
+    server: String,
     org: String,
     issue_id: String,
     status: SentryStatus,
 ) -> Result<(), String> {
-    api::set_status(&account(account_id).await?, &org, &issue_id, status)
+    api::set_status(&account(account_id, server).await?, &org, &issue_id, status)
         .await
         .map_err(|e| format!("{e:#}"))
 }
@@ -78,9 +80,10 @@ pub async fn sentry_set_status(
 #[tauri::command]
 pub async fn sentry_fix_prompt(
     account_id: String,
+    server: String,
     org: String,
     issue_id: String,
 ) -> Result<String, String> {
-    let issue = sentry_issue(account_id, org, issue_id).await?;
+    let issue = sentry_issue(account_id, server, org, issue_id).await?;
     crate::blocking(move || brief::write(&issue).map_err(|e| format!("{e:#}"))).await
 }

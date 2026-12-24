@@ -151,6 +151,17 @@ describe('keepUnread', () => {
 		}
 	});
 
+	it('lists an issue once when its project was renamed', () => {
+		const next = {
+			projects: [source('frontend')],
+			issues: [issue('1', 'frontend', { accountId: 'b' })],
+			truncated: [],
+			failures: [{ accountId: 'a', org: null, message: '' }]
+		};
+		const kept = keepUnread(last, next).issues.filter((i) => i.id === '1');
+		expect(kept.map((i) => i.project)).toEqual(['frontend']);
+	});
+
 	it('drops what was read and is gone', () => {
 		expect(after('acme').issues.map((i) => i.id)).toEqual(['1']);
 		expect(after(null, 'other').issues.map((i) => i.id)).toEqual(['1']);

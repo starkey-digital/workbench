@@ -64,7 +64,10 @@ fn raw_issue(id: &str) -> Value {
 }
 
 fn projects() -> Value {
-    json!([{ "slug": "web", "name": "Web", "platform": "", "environments": ["production"] }])
+    json!([
+        { "slug": "web", "name": "Web", "platform": "", "environments": ["production"], "hasAccess": true },
+        { "slug": "closed", "name": "Closed", "hasAccess": false }
+    ])
 }
 
 #[tokio::test]

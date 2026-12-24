@@ -27,11 +27,13 @@ struct RawOrg {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawProject {
     slug: String,
     name: String,
     platform: Option<String>,
     environments: Option<Vec<String>>,
+    has_access: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -260,6 +262,8 @@ async fn organization(
     .await?;
     let projects: Vec<SentryProject> = projects
         .into_iter()
+        // Listed all the same, but without its issues: it would look like it has none.
+        .filter(|p| p.has_access != Some(false))
         .map(|p| SentryProject {
             account_id: account.id.clone(),
             server: account.server.clone(),

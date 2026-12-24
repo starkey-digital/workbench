@@ -197,6 +197,7 @@ describe('SentryStore', () => {
 		await flush();
 		expect(invokeSpy).toHaveBeenCalledWith('sentry_set_status', {
 			accountId: 'a',
+			server,
 			org: 'acme',
 			issueId: '1',
 			status: 'unresolved'
