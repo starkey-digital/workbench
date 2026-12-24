@@ -150,6 +150,7 @@ export class SentryStore {
 			const overview = asked === this.shownFor ? keepUnread(this.overview, read) : read;
 			this.overview = { ...overview, issues: overview.issues.filter((i) => !this.isSettled(i)) };
 			this.shownFor = asked;
+			this.followSelected();
 			this.fetchedAt = this.now = Date.now();
 			this.error = '';
 		} catch (e) {
@@ -159,6 +160,13 @@ export class SentryStore {
 		} finally {
 			if (run === this.run) this.loading = false;
 		}
+	}
+
+	/** The open issue may now come from another account, which is then the one to act with. */
+	private followSelected(): void {
+		const open = this.selected;
+		const now = open && this.overview.issues.find((i) => issueKey(i) === issueKey(open));
+		if (now && now.accountId !== open.accountId) this.select(now);
 	}
 
 	setPeriod(period: SentryPeriod): void {
@@ -178,7 +186,9 @@ export class SentryStore {
 	/** Checks the token, then saves; throws why it didn't. */
 	async putAccount(edit: SentryAccountEdit): Promise<void> {
 		const saved = await invoke<SentryAccountInfo>('sentry_put_account', { edit });
-		this.accounts = this.accounts.some((a) => a.id === saved.id)
+		const old = this.accounts.find((a) => a.id === saved.id);
+		if (old && old.server !== saved.server) this.forget(saved.id);
+		this.accounts = old
 			? this.accounts.map((a) => (a.id === saved.id ? saved : a))
 			: [...this.accounts, saved];
 		void this.refresh();
@@ -189,8 +199,19 @@ export class SentryStore {
 		this.accounts = this.accounts.filter((a) => a.id !== id);
 		this.filter = NO_FILTER;
 		this.environment = null;
-		if (this.selected?.accountId === id) this.select(null);
+		this.forget(id);
 		void this.refresh();
+	}
+
+	/** Drop what an account read: its issues' ids mean nothing on another server. */
+	private forget(accountId: string): void {
+		const others = (item: { accountId: string }) => item.accountId !== accountId;
+		this.overview = {
+			...this.overview,
+			projects: this.overview.projects.filter(others),
+			issues: this.overview.issues.filter(others)
+		};
+		if (this.selected?.accountId === accountId) this.select(null);
 	}
 
 	select(issue: SentryIssue | null): void {

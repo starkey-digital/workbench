@@ -127,8 +127,8 @@ describe('filterIssues', () => {
 describe('keepUnread', () => {
 	const last = {
 		projects: [source('web'), source('shop', 'beta')],
-		issues: [issue('1', 'web'), issue('2', 'shop', { org: 'beta' })],
-		truncated: [],
+		issues: [issue('1', 'web'), issue('2', 'shop', { org: 'beta' }), issue('gone', 'web')],
+		truncated: ['acme', 'beta'],
 		failures: []
 	};
 	const after = (org: string | null, accountId = 'a') =>
@@ -139,8 +139,10 @@ describe('keepUnread', () => {
 			failures: [{ accountId, org, message: '' }]
 		});
 
+	// 'gone' is dropped in both: its project was read, whichever account it came from.
 	it('keeps what was last read of an organization or account that failed', () => {
 		for (const org of ['beta', null]) {
+			expect(after(org).truncated).toEqual(['beta']);
 			expect(after(org).projects.map((p) => p.project)).toEqual(['web', 'shop']);
 			expect(after(org).issues.map((i) => [i.id, i.events])).toEqual([
 				['1', 9],

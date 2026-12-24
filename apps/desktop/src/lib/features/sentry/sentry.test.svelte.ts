@@ -163,6 +163,30 @@ describe('SentryStore', () => {
 		expect(ids()).toEqual([]);
 	});
 
+	it('acts on the open issue with the account that reads it now', async () => {
+		store.select(store.issues[0]);
+		mockInvoke('sentry_overview', () => ({
+			...overview(),
+			issues: [{ ...issue('1'), accountId: 'b' }]
+		}));
+		await store.refresh();
+		expect(store.selected?.accountId).toBe('b');
+	});
+
+	it('forgets what an account read once it points to another server', async () => {
+		store.select(store.issues[0]);
+		mockInvoke('sentry_put_account', () => ({ ...account, server: 'https://other.example' }));
+		mockInvoke('sentry_overview', () => ({
+			...overview(),
+			projects: [],
+			failures: [{ accountId: 'a', org: 'acme', message: 'limited' }]
+		}));
+		await store.putAccount({ id: 'a', name: 'Work', server: 'https://other.example', token: 't' });
+		await flush();
+		expect(ids()).toEqual([]);
+		expect(store.selected).toBeNull();
+	});
+
 	it('hides a resolved issue Sentry still lists, and Undo brings it back', async () => {
 		await store.settle(store.issues[0], 'resolved');
 		await store.refresh();

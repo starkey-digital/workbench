@@ -55,19 +55,22 @@ export function issueKey(issue: Pick<SentryIssue, 'server' | 'id'>): string {
 	return `${issue.server}/${issue.id}`;
 }
 
-/** `next`, with what was last read of the accounts and organizations it couldn't read. */
+/**
+ * `next`, with what was last read of the accounts and organizations it couldn't
+ * read. A project another account did read is as `next` says.
+ */
 export function keepUnread(last: SentryOverview, next: SentryOverview): SentryOverview {
-	const unread = (item: { accountId: string; org: string }) =>
+	const read = new Set(next.projects.map(sentryKey));
+	const unread = (item: SentryProjectRef & { accountId: string }) =>
+		!read.has(sentryKey(item)) &&
 		next.failures.some((f) => f.accountId === item.accountId && (!f.org || f.org === item.org));
-	const projects = new Set(next.projects.map(sentryKey));
-	const issues = new Set(next.issues.map(issueKey));
+	const issues = last.issues.filter(unread);
+	const capped = last.truncated.filter((org) => issues.some((i) => i.org === org));
 	return {
 		...next,
-		projects: [
-			...next.projects,
-			...last.projects.filter((p) => unread(p) && !projects.has(sentryKey(p)))
-		],
-		issues: [...next.issues, ...last.issues.filter((i) => unread(i) && !issues.has(issueKey(i)))]
+		projects: [...next.projects, ...last.projects.filter(unread)],
+		issues: [...next.issues, ...issues],
+		truncated: [...new Set([...next.truncated, ...capped])]
 	};
 }
 
