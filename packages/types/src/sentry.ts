@@ -25,6 +25,8 @@ export type SentryPeriod = '24h' | '14d';
 export type SentryStatus = 'resolved' | 'ignored' | 'unresolved';
 
 export interface SentryProject extends SentryProjectRef {
+	/** An account that can read it. */
+	accountId: string;
 	name: string;
 	platform: string | null;
 	environments: string[];

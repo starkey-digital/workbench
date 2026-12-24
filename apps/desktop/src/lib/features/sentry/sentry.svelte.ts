@@ -17,6 +17,8 @@ import type {
 } from '$types/sentry';
 import {
 	filterIssues,
+	issueKey,
+	keepUnread,
 	linkedProject,
 	names,
 	problemOf,
@@ -45,7 +47,7 @@ const target = (issue: SentryIssue) => ({
 type Deps = {
 	projects: Pick<ProjectStore, 'projects' | 'linkSentry'>;
 	workspaces: Pick<WorkspaceStore, 'visits'>;
-	instances: Pick<InstancesStore, 'activeId' | 'activeRemote' | 'localId' | 'setActive'>;
+	instances: Pick<InstancesStore, 'visits' | 'activeId' | 'activeRemote' | 'localId' | 'setActive'>;
 	sessions: Pick<ClaudeSessionStore, 'startAgentActionByProject'>;
 };
 
@@ -78,7 +80,7 @@ export class SentryStore {
 	private openedAt = $state<string | null>(null);
 	private readonly place = $derived.by(() => {
 		const { instances, workspaces } = this.deps;
-		return `${instances.activeId}:${instances.activeRemote?.visits ?? workspaces.visits}`;
+		return `${instances.visits}:${instances.activeRemote?.visits ?? workspaces.visits}`;
 	});
 	readonly open = $derived(this.openedAt === this.place);
 
@@ -95,7 +97,9 @@ export class SentryStore {
 
 	private run = 0;
 	private timer: ReturnType<typeof setInterval> | null = null;
-	/** When each issue was resolved or ignored here, by `accountId:id`. */
+	/** The period and environment of the overview shown. */
+	private shownFor = '';
+	/** When each issue was resolved or ignored here, by `issueKey`. */
 	private settled: Record<string, number> = {};
 
 	constructor(deps: Deps) {
@@ -136,13 +140,16 @@ export class SentryStore {
 			return;
 		}
 		this.loading = true;
+		const asked = `${this.period}/${this.environment}`;
 		try {
-			const overview = await invoke<SentryOverview>('sentry_overview', {
+			const read = await invoke<SentryOverview>('sentry_overview', {
 				period: this.period,
 				environment: this.environment
 			});
 			if (run !== this.run) return;
+			const overview = asked === this.shownFor ? keepUnread(this.overview, read) : read;
 			this.overview = { ...overview, issues: overview.issues.filter((i) => !this.isSettled(i)) };
+			this.shownFor = asked;
 			this.fetchedAt = this.now = Date.now();
 			this.error = '';
 		} catch (e) {
@@ -202,17 +209,13 @@ export class SentryStore {
 		}
 	}
 
-	private settledKey(issue: SentryIssue): string {
-		return `${issue.accountId}:${issue.id}`;
-	}
-
 	private isSettled(issue: SentryIssue): boolean {
-		return Date.now() - (this.settled[this.settledKey(issue)] ?? 0) < SETTLED_MS;
+		return Date.now() - (this.settled[issueKey(issue)] ?? 0) < SETTLED_MS;
 	}
 
 	/** Resolve or ignore an issue: it leaves the list now, and comes back if Sentry refuses. */
 	async settle(issue: SentryIssue, status: Exclude<SentryStatus, 'unresolved'>): Promise<void> {
-		this.settled[this.settledKey(issue)] = Date.now();
+		this.settled[issueKey(issue)] = Date.now();
 		this.overview = {
 			...this.overview,
 			issues: this.overview.issues.filter((i) => i !== issue && !this.isSettled(i))
@@ -239,10 +242,8 @@ export class SentryStore {
 	}
 
 	private restore(issue: SentryIssue): void {
-		delete this.settled[this.settledKey(issue)];
-		const others = this.overview.issues.filter(
-			(i) => this.settledKey(i) !== this.settledKey(issue)
-		);
+		delete this.settled[issueKey(issue)];
+		const others = this.overview.issues.filter((i) => issueKey(i) !== issueKey(issue));
 		this.overview = { ...this.overview, issues: [...others, issue] };
 	}
 

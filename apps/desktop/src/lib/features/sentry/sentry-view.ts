@@ -50,6 +50,27 @@ export function sameSentryProject(a: SentryProjectRef, b: SentryProjectRef): boo
 	return sentryKey(a) === sentryKey(b);
 }
 
+/** An issue whichever account reads it. */
+export function issueKey(issue: Pick<SentryIssue, 'server' | 'id'>): string {
+	return `${issue.server}/${issue.id}`;
+}
+
+/** `next`, with what was last read of the accounts and organizations it couldn't read. */
+export function keepUnread(last: SentryOverview, next: SentryOverview): SentryOverview {
+	const unread = (item: { accountId: string; org: string }) =>
+		next.failures.some((f) => f.accountId === item.accountId && (!f.org || f.org === item.org));
+	const projects = new Set(next.projects.map(sentryKey));
+	const issues = new Set(next.issues.map(issueKey));
+	return {
+		...next,
+		projects: [
+			...next.projects,
+			...last.projects.filter((p) => unread(p) && !projects.has(sentryKey(p)))
+		],
+		issues: [...next.issues, ...last.issues.filter((i) => unread(i) && !issues.has(issueKey(i)))]
+	};
+}
+
 /** `owner`'s Sentry projects taken off every other project: each has one owner at most. */
 export function claimSentryLinks(projects: ProjectConfig[], owner: ProjectConfig): ProjectConfig[] {
 	const claimed = new Set(owner.sentryProjects?.map(sentryKey));

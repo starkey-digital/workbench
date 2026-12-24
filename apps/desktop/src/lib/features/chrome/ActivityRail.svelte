@@ -32,6 +32,13 @@
 	const updaterStore = getUpdaterStore();
 	const sentryStore = getSentryStore();
 
+	/** Sentry hides the sidebar: leaving it must show the sidebar, not toggle it unseen. */
+	function openRightSidebar() {
+		const covered = sentryStore.open;
+		if (covered) sentryStore.toggle();
+		if (!covered || !sidebarStore.open) void sidebarStore.toggle();
+	}
+
 	const projectPath = $derived(workspaceStore.activeProjectPath);
 	const worktreeCount = $derived(
 		projectPath ? (gitStore.worktreesByProject[projectPath]?.length ?? 0) : 0
@@ -100,7 +107,7 @@
 		'GitHub',
 		sidebarStore.open && !sentryStore.open,
 		openPrCount || undefined,
-		() => void sidebarStore.toggle(),
+		openRightSidebar,
 		GithubIcon
 	)}
 	{@render railButton(

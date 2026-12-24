@@ -89,10 +89,10 @@ async fn reads_every_org_and_page_and_reports_the_one_that_fails() {
     })
     .await;
 
-    let overview = overview(&[account.clone(), account], SentryPeriod::Day, None).await;
+    let overview = overview(&[account], SentryPeriod::Day, None).await;
 
     let ids: Vec<_> = overview.issues.iter().map(|i| i.id.as_str()).collect();
-    assert_eq!(ids, ["1", "2"], "both pages, and a shared org once");
+    assert_eq!(ids, ["1", "2"]);
     let issue = &overview.issues[0];
     assert_eq!((issue.events, issue.users), (150, 3));
     assert_eq!(issue.trend, [(1, 4), (2, 6)]);
@@ -109,6 +109,50 @@ async fn reads_every_org_and_page_and_reports_the_one_that_fails() {
     assert!(requests
         .iter()
         .all(|r| r.to_lowercase().contains("authorization: bearer s3cret")));
+}
+
+#[tokio::test]
+async fn accounts_sharing_an_org_add_up_without_repeats() {
+    let (first, _) = sentry(|request| {
+        // The second account also sees a project the first can't.
+        let second = request.to_lowercase().contains("bearer second");
+        if request.starts_with("GET /api/0/organizations/?") {
+            return ok(json!([{ "slug": "acme" }]));
+        }
+        if request.contains("/projects/") {
+            let mut all = projects().as_array().unwrap().clone();
+            if second {
+                all.push(json!({ "slug": "api", "name": "Api" }));
+            }
+            return ok(json!(all));
+        }
+        ok(if second {
+            json!([raw_issue("1"), raw_issue("2")])
+        } else {
+            json!([raw_issue("1")])
+        })
+    })
+    .await;
+    let second = SentryAccount {
+        id: "second".into(),
+        token: "second".into(),
+        ..first.clone()
+    };
+
+    let overview = overview(&[first, second], SentryPeriod::Day, None).await;
+
+    let projects: Vec<_> = overview
+        .projects
+        .iter()
+        .map(|p| p.project.as_str())
+        .collect();
+    assert_eq!(projects, ["web", "api"]);
+    let issues: Vec<_> = overview
+        .issues
+        .iter()
+        .map(|i| (i.id.as_str(), i.account_id.as_str()))
+        .collect();
+    assert_eq!(issues, [("1", "acc"), ("2", "second")]);
 }
 
 #[tokio::test]

@@ -2,7 +2,7 @@
 	import UsersIcon from '@lucide/svelte/icons/users';
 	import { formatRelativeTime, plural } from '$lib/utils/format';
 	import { getSentryStore } from '$stores/context';
-	import { compact, PROBLEM_TONE, problemOf } from './sentry-view';
+	import { compact, issueKey, PROBLEM_TONE, problemOf } from './sentry-view';
 	import SentryFixButton from './SentryFixButton.svelte';
 	import Sparkline from './Sparkline.svelte';
 
@@ -20,9 +20,9 @@
 </script>
 
 <ul aria-label="Issues">
-	{#each sentry.issues.slice(0, shown) as issue (`${issue.accountId}:${issue.id}`)}
+	{#each sentry.issues.slice(0, shown) as issue (issueKey(issue))}
 		{@const problem = problemOf(issue)}
-		{@const picked = sentry.selected?.id === issue.id && sentry.selected.server === issue.server}
+		{@const picked = !!sentry.selected && issueKey(sentry.selected) === issueKey(issue)}
 		<li
 			class={[
 				'group relative border-b border-wb-hair-soft',
@@ -84,7 +84,9 @@
 		</li>
 	{:else}
 		<li class="px-3 py-8 text-center text-xs text-wb-ink-soft">
-			{sentry.fetchedAt ? 'No unresolved issues here.' : 'Reading issues…'}
+			{sentry.failures.length > 0
+				? 'Nothing here in what could be read.'
+				: 'No unresolved issues here.'}
 		</li>
 	{/each}
 </ul>

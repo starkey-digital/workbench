@@ -71,6 +71,8 @@ impl SentryPeriod {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SentryProject {
+    /// An account that can read it.
+    pub account_id: String,
     pub server: String,
     pub org: String,
     pub project: String,

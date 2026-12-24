@@ -145,9 +145,20 @@ export class InstancesStore {
 	readonly localId = 'local';
 	localName = $state('This Mac');
 	remotes = $state<RemoteInstance[]>([]);
-	activeId = $state<string>('local');
+	private active = $state<string>('local');
+	/** Counts each time a server is made the active one, the active one again included. */
+	visits = $state(0);
 
 	private pollHandle: ReturnType<typeof setInterval> | null = null;
+
+	get activeId(): string {
+		return this.active;
+	}
+
+	set activeId(id: string) {
+		this.visits += 1;
+		this.active = id;
+	}
 
 	get activeIsLocal(): boolean {
 		return this.activeId === this.localId;

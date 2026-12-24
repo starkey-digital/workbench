@@ -4,6 +4,7 @@ import type { SentryIssue, SentryProject } from '$types/sentry';
 import {
 	claimSentryLinks,
 	filterIssues,
+	keepUnread,
 	names,
 	projectRows,
 	sentryKey,
@@ -13,7 +14,15 @@ import {
 const server = 'https://sentry.io';
 
 function source(project: string, org = 'acme'): SentryProject {
-	return { server, org, project, name: project, platform: null, environments: [] };
+	return {
+		accountId: 'a',
+		server,
+		org,
+		project,
+		name: project,
+		platform: null,
+		environments: []
+	};
 }
 
 function issue(id: string, project: string, change: Partial<SentryIssue> = {}): SentryIssue {
@@ -112,6 +121,37 @@ describe('filterIssues', () => {
 		expect(ids({})).toEqual(['fresh', 'other', 'old']);
 		expect(ids({}, 'events')[0]).toBe('old');
 		expect(ids({}, 'users')[0]).toBe('fresh');
+	});
+});
+
+describe('keepUnread', () => {
+	const last = {
+		projects: [source('web'), source('shop', 'beta')],
+		issues: [issue('1', 'web'), issue('2', 'shop', { org: 'beta' })],
+		truncated: [],
+		failures: []
+	};
+	const after = (org: string | null, accountId = 'a') =>
+		keepUnread(last, {
+			projects: [source('web')],
+			issues: [issue('1', 'web', { events: 9 })],
+			truncated: [],
+			failures: [{ accountId, org, message: '' }]
+		});
+
+	it('keeps what was last read of an organization or account that failed', () => {
+		for (const org of ['beta', null]) {
+			expect(after(org).projects.map((p) => p.project)).toEqual(['web', 'shop']);
+			expect(after(org).issues.map((i) => [i.id, i.events])).toEqual([
+				['1', 9],
+				['2', 1]
+			]);
+		}
+	});
+
+	it('drops what was read and is gone', () => {
+		expect(after('acme').issues.map((i) => i.id)).toEqual(['1']);
+		expect(after(null, 'other').issues.map((i) => i.id)).toEqual(['1']);
 	});
 });
 

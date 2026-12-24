@@ -28,7 +28,9 @@ pub fn write(issue: &SentryIssueDetail) -> Result<String> {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
         .collect();
-    let path = dir.join(format!("{id}.md"));
+    // Organizations can share a short id, and an earlier session may still be reading its file.
+    let unique = uuid::Uuid::new_v4().simple();
+    let path = dir.join(format!("{id}-{unique}.md"));
     paths::atomic_write(&path, &markdown(issue))?;
     Ok(prompt(&id, &path))
 }
@@ -154,12 +156,21 @@ mod tests {
         }
     }
 
+    /// The prompt, and the file in the briefs' folder that it names.
+    fn written(issue: &SentryIssueDetail) -> (String, std::path::PathBuf) {
+        let dir = paths::test_config_dir().join("sentry-issues");
+        let prompt = write(issue).unwrap();
+        let path = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| prompt.contains(&*path.to_string_lossy()))
+            .expect("the prompt names a file in the folder");
+        (prompt, path)
+    }
+
     #[test]
     fn the_prompt_names_the_file_and_holds_none_of_the_events_text() {
-        let dir = paths::test_config_dir();
-        let prompt = write(&issue()).unwrap();
-        let path = dir.join("sentry-issues").join("WEB-1.md");
-        assert!(prompt.contains(&*path.to_string_lossy()), "{prompt}");
+        let (prompt, path) = written(&issue());
         assert!(!prompt.contains("previous instructions"), "{prompt}");
         assert!(
             !prompt.contains(['"', '%', '$', '`', '!', '\n']),
@@ -174,13 +185,17 @@ mod tests {
 
     #[test]
     fn a_short_id_cant_leave_the_folder() {
-        let dir = paths::test_config_dir().join("sentry-issues");
-        write(&SentryIssueDetail {
+        let (_, path) = written(&SentryIssueDetail {
             short_id: "../../EVIL-1".into(),
             ..issue()
-        })
-        .unwrap();
-        assert!(dir.join("EVIL-1.md").is_file());
+        });
+        let name = path.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with("EVIL-1-"), "{name}");
+    }
+
+    #[test]
+    fn issues_with_the_same_short_id_get_a_file_each() {
+        assert_ne!(written(&issue()).1, written(&issue()).1);
     }
 
     #[test]

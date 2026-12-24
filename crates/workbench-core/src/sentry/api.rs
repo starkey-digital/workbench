@@ -188,17 +188,10 @@ pub async fn overview(
     let mut overview = SentryOverview::default();
     let listed = join_all(accounts.iter().map(organizations)).await;
 
-    // Two accounts can share an organization: its issues are shown once.
-    let mut seen = HashSet::new();
     let mut orgs = vec![];
     for (account, listed) in accounts.iter().zip(listed) {
         match listed {
-            Ok(slugs) => orgs.extend(
-                slugs
-                    .into_iter()
-                    .filter(|org| seen.insert((account.server.clone(), org.clone())))
-                    .map(|org| (account, org)),
-            ),
+            Ok(slugs) => orgs.extend(slugs.into_iter().map(|org| (account, org))),
             Err(e) => overview.failures.push(failure(account, None, &e)),
         }
     }
@@ -215,12 +208,22 @@ pub async fn overview(
         })
         .collect();
     let read: Vec<_> = stream::iter(reads).buffered(ORGS_AT_ONCE).collect().await;
+    // Two accounts can share an organization but not every project in it: both are
+    // read, and what both see is shown once.
+    let mut seen_projects = HashSet::new();
+    let mut seen_issues = HashSet::new();
     for (account, org, result) in read {
         match result {
             Ok((projects, issues, more)) => {
-                overview.projects.extend(projects);
-                overview.issues.extend(issues);
-                if more {
+                overview.projects.extend(projects.into_iter().filter(|p| {
+                    seen_projects.insert((p.server.clone(), p.org.clone(), p.project.clone()))
+                }));
+                overview.issues.extend(
+                    issues
+                        .into_iter()
+                        .filter(|i| seen_issues.insert((i.server.clone(), i.id.clone()))),
+                );
+                if more && !overview.truncated.contains(&org) {
                     overview.truncated.push(org);
                 }
             }
@@ -258,6 +261,7 @@ async fn organization(
     let projects: Vec<SentryProject> = projects
         .into_iter()
         .map(|p| SentryProject {
+            account_id: account.id.clone(),
             server: account.server.clone(),
             org: org.to_string(),
             project: p.slug,

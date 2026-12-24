@@ -34,7 +34,15 @@ function issue(id: string): SentryIssue {
 function overview(...ids: string[]): SentryOverview {
 	return {
 		projects: [
-			{ server, org: 'acme', project: 'web', name: 'Web', platform: null, environments: [] }
+			{
+				accountId: 'a',
+				server,
+				org: 'acme',
+				project: 'web',
+				name: 'Web',
+				platform: null,
+				environments: []
+			}
 		],
 		issues: ids.map(issue),
 		truncated: [],
@@ -55,10 +63,14 @@ describe('SentryStore', () => {
 	let projects = $state<ProjectConfig[]>([]);
 	const workspaces = $state({ visits: 0 });
 	const instances = $state({
+		visits: 0,
 		activeId: 'local',
 		activeRemote: undefined,
 		localId: 'local' as const,
-		setActive: (id: string) => void (instances.activeId = id)
+		setActive: (id: string) => {
+			instances.visits += 1;
+			instances.activeId = id;
+		}
 	});
 	const startSession = vi.fn();
 	let store: SentryStore;
@@ -109,7 +121,9 @@ describe('SentryStore', () => {
 		expect(store.open).toBe(false);
 
 		store.toggle();
-		instances.activeId = 'remote';
+		instances.setActive('remote');
+		expect(store.open).toBe(false);
+		instances.setActive('local');
 		expect(store.open).toBe(false);
 	});
 
@@ -131,6 +145,22 @@ describe('SentryStore', () => {
 		await store.refresh();
 		expect(store.error).toBe('offline');
 		expect(ids()).toEqual(['1', '2']);
+	});
+
+	it('keeps the issues of an organization it could not read, for the same question only', async () => {
+		const failed = {
+			...overview(),
+			projects: [],
+			failures: [{ accountId: 'a', org: 'acme', message: 'limited' }]
+		};
+		mockInvoke('sentry_overview', () => failed);
+		await store.refresh();
+		expect(ids()).toEqual(['1', '2']);
+		expect(store.failures).toHaveLength(1);
+
+		store.setPeriod('14d');
+		await flush();
+		expect(ids()).toEqual([]);
 	});
 
 	it('hides a resolved issue Sentry still lists, and Undo brings it back', async () => {
