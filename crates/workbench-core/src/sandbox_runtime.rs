@@ -157,6 +157,9 @@ const HOME_DENY_READ: &[&str] = &[
     ".kube",
 ];
 
+/// Below Workbench's config dir: the server token, and the Trello credentials.
+const CONFIG_DENY_READ: &[&str] = &["settings.json", "trello/credentials.json"];
+
 pub fn default_allowed_domains() -> Vec<String> {
     DEFAULT_ALLOWED_DOMAINS
         .iter()
@@ -357,8 +360,11 @@ pub fn build_config(
         .iter()
         .map(|p| resolved(&home.join(p)))
         .collect();
-    // Holds the Trello API token.
-    deny_read.push(resolved(&config_dir.join("settings.json")));
+    deny_read.extend(
+        CONFIG_DENY_READ
+            .iter()
+            .map(|p| resolved(&config_dir.join(p))),
+    );
     dedupe(&mut deny_read);
 
     let mut allowed_domains = default_allowed_domains();
@@ -876,15 +882,16 @@ mod tests {
         }
     }
 
-    /// Holds the Trello API token.
     #[test]
-    fn workbench_settings_file_is_unreadable() {
+    fn workbench_secrets_are_unreadable() {
         let cfg = build(&[], &[], None);
-        assert_contains(
-            &cfg.filesystem.deny_read,
-            "/wb-test-home/u/.workbench/settings.json",
-            "denyRead",
-        );
+        for name in ["settings.json", "trello/credentials.json"] {
+            assert_contains(
+                &cfg.filesystem.deny_read,
+                &format!("/wb-test-home/u/.workbench/{name}"),
+                "denyRead",
+            );
+        }
     }
 
     /// Claude cannot authenticate without its own OAuth token.
