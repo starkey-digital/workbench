@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use workbench_core::projects::{self, new_project};
 use workbench_core::types::{CloneProjectRequest, CreateFolderRequest, ProjectConfig, ProjectEdit};
 
-use super::{text, Located, Tools};
+use super::{given, text, Located, Tools};
 
 pub(super) fn specs() -> [Value; 4] {
     let parent = json!({ "type": "string", "description": "Absolute path of the folder to put it in. Defaults to the host's clone folder, else home." });
@@ -145,10 +145,7 @@ impl Tools {
         me: &Located,
         path: Option<&str>,
     ) -> Result<Option<ProjectConfig>> {
-        let Some(path) = path
-            .map(str::trim)
-            .filter(|p| !p.is_empty() && !projects::same_folder(p, &me.project_path))
-        else {
+        let Some(path) = given(path).filter(|p| !projects::same_folder(p, &me.project_path)) else {
             return Ok(None);
         };
         if self.sandboxed {

@@ -205,6 +205,11 @@ fn args<T: serde::de::DeserializeOwned>(arguments: Value) -> Result<T> {
     serde_json::from_value(arguments).context("invalid arguments")
 }
 
+/// An optional argument, unless blank.
+fn given(argument: Option<&str>) -> Option<&str> {
+    argument.map(str::trim).filter(|a| !a.is_empty())
+}
+
 fn text(value: &impl Serialize) -> Result<String> {
     Ok(serde_json::to_string_pretty(value)?)
 }
@@ -337,17 +342,16 @@ impl Tools {
         if kind == PaneKind::Claude && launchable.is_none() {
             bail!("on this host a Claude worker's first prompt can't hold a line break or any of \" % $ ` !: start it with a short one-line task, then send the rest with message_worker");
         }
-        // Where it runs unless told otherwise: the coordinator's folder, or
-        // another project's own.
-        let (project_path, project_name, home) =
-            match self.other_project(&me, a.project_path.as_deref())? {
-                Some(p) => (p.path, Some(p.name), None),
-                None => (me.project_path, None, me.worktree_path),
-            };
-        let own = home.as_deref().unwrap_or(&project_path);
-        let (worktree_path, branch) = match a.worktree_path.as_deref().map(str::trim) {
-            None | Some("") => (home, None),
-            Some(path) if workbench_core::workspace::same_path(path, own) => (home, None),
+        let own = me.worktree_path.as_deref().unwrap_or(&me.project_path);
+        let other = self.other_project(&me, a.project_path.as_deref())?;
+        let project_path = other.as_ref().map_or(&me.project_path, |p| &p.path).clone();
+        // A project named alone means its folder, even from a worktree of it.
+        let folder = given(a.worktree_path.as_deref()).or(given(a.project_path.as_deref()));
+        let (worktree_path, branch) = match folder {
+            None => (me.worktree_path.clone(), None),
+            Some(path) if other.is_none() && workbench_core::workspace::same_path(path, own) => {
+                (me.worktree_path.clone(), None)
+            }
             // On Linux the sandbox's limits are fixed at launch: a worktree
             // made since may have git files this chat can write, which host
             // git in a worker's folder would then trust.
@@ -364,7 +368,7 @@ impl Tools {
             target: Target::Location {
                 project_path,
                 worktree_path,
-                project_name,
+                project_name: other.map(|p| p.name),
                 branch,
             },
             kind,

@@ -174,3 +174,49 @@ async fn a_sandboxed_coordinator_adds_no_project_and_stays_in_its_own() {
     assert!(format!("{codex:#}").contains("Codex"), "{codex:#}");
     assert!(workspace.panes(|p| p.owner.is_some()).is_empty());
 }
+
+#[tokio::test]
+async fn naming_its_own_project_from_a_worktree_means_the_projects_folder() {
+    use workbench_core::workspace::{Command, PaneKind, Target};
+    let workspace = crate::workspace::WorkspaceService::default();
+    let applied = workspace
+        .command(Command::NewSession {
+            target: Target::Location {
+                project_path: "/p".into(),
+                worktree_path: Some("/p-feat".into()),
+                project_name: None,
+                branch: Some("feat".into()),
+            },
+            kind: PaneKind::Shell,
+            resume: None,
+            prompt: None,
+            account_id: None,
+            label: None,
+            command: None,
+            codex_mode: None,
+            owner: None,
+            sandboxed: false,
+        })
+        .unwrap();
+    let tools = super::Tools {
+        workspace: workspace.clone(),
+        agents: crate::agent::AgentManager::default(),
+        projects: crate::changes::Changes::default(),
+        coordinator: applied.pane_id.unwrap(),
+        sandboxed: false,
+    };
+    for (project_path, worktree) in [(None, Some("/p-feat")), (Some("/p"), None)] {
+        let answer = tools
+            .clone()
+            .call(
+                "start_worker",
+                json!({ "agent": "codex", "prompt": "go", "project_path": project_path }),
+            )
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        let worker = workspace.panes(|p| answer["id"] == p.id).remove(0);
+        assert_eq!(worker.project_path, "/p");
+        assert_eq!(worker.worktree_path.as_deref(), worktree);
+    }
+}
