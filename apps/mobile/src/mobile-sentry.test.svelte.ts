@@ -242,6 +242,11 @@ describe('MobileSentry', () => {
 		expect(sentry.unresolved).toHaveLength(1);
 		expect(ids()).toEqual([]);
 		expect(sentry.pickedName).toBe('web');
+		// Linked meanwhile, but still not read.
+		store.projects = [{ name: 'App', path: '/app/', sentryProjects: [link] }];
+		expect(sentry.pickedName).toBe('App');
+		store.projects = [{ name: '', path: '/app/', sentryProjects: [link] }];
+		expect(sentry.pickedName).toBe('app');
 	});
 
 	it('stops asking for a project once its issue is left', async () => {

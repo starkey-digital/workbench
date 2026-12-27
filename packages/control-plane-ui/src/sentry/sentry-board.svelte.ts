@@ -1,4 +1,5 @@
 import type { ControlPlaneTransport } from '@workbench/transport';
+import { baseName } from '@workbench/types';
 import type {
 	ProjectConfig,
 	SentryAccountInfo,
@@ -77,15 +78,16 @@ export class SentryBoard {
 	);
 	/** Every unresolved issue read, whatever the filter. */
 	readonly unresolved = $derived(this.overview.issues);
+	private readonly pickedKey = $derived.by(
+		() => this.filter.row && currentRow(this.workbenchProjects(), this.filter.row)
+	);
 	/** The row whose issues are picked; undefined for none, or one with no Sentry project read. */
-	readonly pickedRow = $derived.by(() => {
-		const key = this.filter.row && currentRow(this.workbenchProjects(), this.filter.row);
-		return this.rows.find((r) => r.key === key);
-	});
+	readonly pickedRow = $derived.by(() => this.rows.find((r) => r.key === this.pickedKey));
 	/** What to call the picked row, also while it has nothing to show; null for none. */
 	readonly pickedName = $derived.by(() => {
-		const { row } = this.filter;
-		return row && (this.pickedRow?.name ?? row.split(/[\\/]/).pop() ?? row);
+		const key = this.pickedKey;
+		const project = this.workbenchProjects().find((p) => p.path === key);
+		return key && (this.pickedRow?.name || project?.name || baseName(key));
 	});
 	readonly issues = $derived.by(() =>
 		filterIssues(this.unresolved, this.workbenchProjects(), this.filter, this.sort)
