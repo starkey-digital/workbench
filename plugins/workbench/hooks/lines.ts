@@ -273,15 +273,33 @@ export function taskNotification(
 
 const ENTITIES: Record<string, string> = { apos: "'", quot: '"', lt: '<', gt: '>', amp: '&' };
 
+const JOB_CHARS = 80;
+
+/** A message's first line as a job's label, for one sent without a summary; not a protocol message (JSON). */
+export function jobIn(message: string): string | undefined {
+	const line = message.trim().split('\n', 1)[0]?.trim();
+	if (!line || line.startsWith('{')) return undefined;
+	const chars = [...line];
+	return chars.length > JOB_CHARS ? `${chars.slice(0, JOB_CHARS - 1).join('')}…` : line;
+}
+
 /**
  * What a teammate's turn is for, when the lead's messages started it: the newest
- * one's summary. The CLI keeps the first job's description; the chat's list shows this.
+ * one's summary, else its first line. The CLI keeps the first job's description;
+ * the chat's list shows this.
  */
 export function leadsJob(text: string): string | undefined {
-	const sent = /^<teammate-message teammate_id="team-lead"[^>]*? summary="([^"]+)"/gm;
+	const sent = /^<teammate-message teammate_id="team-lead"([^>]*)>\n?([^\n]*)/gm;
 	return [...text.matchAll(sent)]
-		.at(-1)?.[1]
-		?.replace(/&(apos|quot|lt|gt|amp);/g, (_, name: string) => ENTITIES[name] ?? '');
+		.map(
+			([, attributes = '', body = '']) =>
+				/ summary="([^"]+)"/
+					.exec(attributes)?.[1]
+					?.replace(/&(apos|quot|lt|gt|amp);/g, (_, name: string) => ENTITIES[name] ?? '') ??
+				jobIn(body)
+		)
+		.filter((job) => job !== undefined)
+		.at(-1);
 }
 
 /** The keyword that raises a turn's effort (CLI 2.1.311+), as the TUI matches it: a word, not quoted or in a path. */

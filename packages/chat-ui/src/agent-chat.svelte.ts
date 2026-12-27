@@ -531,10 +531,16 @@ export class AgentChat {
 		this.meta = meta;
 	}
 
-	/** A finished agent woken with a new job is timed from then. */
+	/**
+	 * A finished agent woken with a new job is timed from then. Its end and its
+	 * waking can come in one update, which shows only the job changed.
+	 */
 	private restartTimers(tasks: TaskInfo[]): void {
-		const ended = this.tasks.filter((t) => !isRunning(t));
-		const woken = tasks.filter((t) => isRunning(t) && ended.some((e) => e.id === t.id));
+		const before = this.tasks;
+		const woken = tasks.filter((t) => {
+			const was = before.find((b) => b.id === t.id);
+			return was && isRunning(t) && (!isRunning(was) || was.description !== t.description);
+		});
 		if (woken.length === 0) return;
 		const now = Date.now();
 		this.seenAt = { ...this.seenAt, ...Object.fromEntries(woken.map((t) => [t.id, now])) };

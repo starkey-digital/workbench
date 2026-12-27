@@ -25,6 +25,7 @@ import {
 	commandRowOutput,
 	deniedLine,
 	feedbackDraftLine,
+	jobIn,
 	KEEPALIVE_PROMPT,
 	leadsJob,
 	modelOption,
@@ -1082,7 +1083,7 @@ export const register: Register = (on) => {
 						: e.reason === 'answer'
 							? 'completed'
 							: 'failed',
-				uuid: teammate ? `wbmod-done-${task}-${load}-${++askSeq}` : `wbmod-done-${task}`
+				uuid: `wbmod-done-${task}-${load}-${++askSeq}`
 			});
 		}
 		// A call denied in the terminal's dialog never reaches `tool.call`.
@@ -1528,7 +1529,11 @@ export const register: Register = (on) => {
 		// progress on the task of the agent that spawned it (its own loop shows in
 		// that agent's conversation).
 		const parentTask = e.parentAgentId ? agentTasks.get(e.parentAgentId) : undefined;
-		if (parentTask && result.agentId) agentTasks.set(result.agentId, parentTask);
+		// One woken by a message has its own task if the main thread started it or wakes it.
+		const woken =
+			e.resume &&
+			(!e.parentAgentId || endedAgents.has(e.resume.agentId) || teammates.has(e.resume.agentId));
+		if (parentTask && result.agentId && !woken) agentTasks.set(result.agentId, parentTask);
 		// The spawn names its Agent call; only the main thread's calls are tasks.
 		const task = runningAgents.has(e.tool_use_id) ? e.tool_use_id : undefined;
 		if (server.current() && task && result.agentId) {
@@ -1543,9 +1548,8 @@ export const register: Register = (on) => {
 				uuid: `wbmod-task-out-${task}`
 			});
 		}
-		// A message woke an agent that had finished: its task (the server finds it by
-		// the agent's id) runs again, on the job the message gives it.
-		if (server.current() && e.resume && !e.parentAgentId && result.agentId) {
+		// The server finds its task by the agent's id: it runs again, on the job the message gives it.
+		if (server.current() && woken && result.agentId) {
 			linkAgent(result.agentId, result.agentId);
 			asyncAgents.add(result.agentId);
 			if (e.isTeammate) teammates.add(result.agentId);
@@ -1558,7 +1562,7 @@ export const register: Register = (on) => {
 				name: e.name,
 				patch: {
 					status: 'running',
-					description: sentSummaries.get(e.tool_use_id) ?? e.description,
+					description: sentSummaries.get(e.tool_use_id) ?? jobIn(e.prompt),
 					// A teammate may never end, as a dev server.
 					...(!e.isTeammate && { is_backgrounded: true })
 				},

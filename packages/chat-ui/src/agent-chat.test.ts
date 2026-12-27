@@ -224,7 +224,9 @@ describe('AgentChat', () => {
 		vi.setSystemTime(60_000);
 		show('running', 'Sand the floor');
 		expect(chat.seenAt.t1).toBe(60_000);
-		expect(chat.tasks[0].description).toBe('Sand the floor');
+		vi.setSystemTime(90_000);
+		show('running', 'Varnish the door');
+		expect(chat.seenAt.t1).toBe(90_000);
 		chat.dispose();
 	});
 

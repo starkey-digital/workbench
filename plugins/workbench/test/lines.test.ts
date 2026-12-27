@@ -5,6 +5,7 @@ import {
 	commandRowOutput,
 	deniedLine,
 	feedbackDraftLine,
+	jobIn,
 	leadsJob,
 	promptCacheLine,
 	queuedPrompt,
@@ -114,9 +115,19 @@ test("a teammate's turn is for the newest thing the lead asked", () => {
 	).toBe('Varnish');
 });
 
+test('a message sent without a summary is labelled by its first line', () => {
+	expect(leadsJob('<teammate-message teammate_id="team-lead">\nSand it.\nThen sweep.')).toBe(
+		'Sand it.'
+	);
+	expect(jobIn('\n Sand it. \nThen sweep.')).toBe('Sand it.');
+	expect(jobIn('x'.repeat(100))).toBe('x'.repeat(79) + '…');
+	expect(jobIn('  ')).toBeUndefined();
+});
+
 test('a turn the lead gave no new job keeps the old one', () => {
 	expect(leadsJob('<teammate-message teammate_id="land" summary="Hi">\nHi')).toBeUndefined();
-	expect(leadsJob('<teammate-message teammate_id="team-lead">\nGo on')).toBeUndefined();
+	const plan = '{"type":"plan_approval_response","approve":true}';
+	expect(leadsJob(`<teammate-message teammate_id="team-lead">\n${plan}`)).toBeUndefined();
 	expect(leadsJob('Reply with just: painted')).toBeUndefined();
 });
 

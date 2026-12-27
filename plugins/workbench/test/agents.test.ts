@@ -59,7 +59,7 @@ test('a message that wakes a finished subagent runs its task again, on the new j
 			'tool.call',
 			{ tool: 'SendMessage', tool_use_id: id, to: agentId, summary, message: 'Go' },
 			{ result: { success: true, resumedAgentId: agentId } },
-			() => spawn({ tool_use_id: id, description, resume: { agentId } }, agentId)
+			() => spawn({ tool_use_id: id, description, prompt: 'Go', resume: { agentId } }, agentId)
 		);
 	for (const [id, job] of [
 		['toolu_2', 'New job: name two colours'],
@@ -107,7 +107,22 @@ test('a teammate woken by the lead shows its name and new job', async () => {
 	]);
 });
 
-test("an agent a subagent wakes stays part of that subagent's task", async () => {
-	await spawn({ tool_use_id: 'x', parentAgentId: 'a1', resume: { agentId: 'a2' } }, 'a2');
+test('a message without a summary names the job by its first line', async () => {
+	const wake = { tool_use_id: 'x', prompt: 'Varnish the door\nTwice.', resume: { agentId: 'a9' } };
+	await spawn(wake, 'a9');
+	expect(tasks()[0]).toMatchObject({ patch: { description: 'Varnish the door' } });
+	await raise('turn.complete', { agentId: 'a9', reason: 'answer' });
+	tasks();
+
+	// Another agent wakes it: it has a task of its own.
+	await spawn({ ...wake, prompt: 'Oil the hinge', parentAgentId: 'a1' }, 'a9');
+	expect(tasks()).toMatchObject([
+		{ task_id: 'a9', patch: { status: 'running', description: 'Oil the hinge' } }
+	]);
+});
+
+test("an agent a subagent started and wakes stays part of that subagent's task", async () => {
+	const resume = { agentId: 'a2' };
+	await spawn({ tool_use_id: 'x', prompt: 'Go', parentAgentId: 'a1', resume }, 'a2');
 	expect(tasks()).toEqual([]);
 });
