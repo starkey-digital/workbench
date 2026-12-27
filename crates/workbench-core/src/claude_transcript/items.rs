@@ -235,6 +235,10 @@ pub struct TaskInfo {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subagent_type: Option<String>,
+    /// What messages address the agent by, when it was given a name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Its job now: a message that wakes a finished agent gives it a new one.
     pub description: String,
     /// `pending` | `running` | `completed` | `failed` | `stopped` | `killed` | `paused`.
     pub status: String,

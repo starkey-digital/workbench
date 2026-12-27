@@ -271,6 +271,40 @@ export function taskNotification(
 	return id && status ? { id, status: taskStatus(status), summary: tag('summary') } : undefined;
 }
 
+const ENTITIES: Record<string, string> = { apos: "'", quot: '"', lt: '<', gt: '>', amp: '&' };
+
+const JOB_CHARS = 80;
+// The CLI's wrappers around what it delivers itself.
+const WRAPPER =
+	/^<\/?(teammate-message|agent-message|cross-session-message|task-notification|system-reminder|system-note|wake|relay)[\s>]/;
+
+/** A message's first line as a job's label, for one sent without a summary; not a protocol message. */
+export function jobIn(message: string): string | undefined {
+	const line = message.trim().split('\n', 1)[0]?.trim();
+	if (!line || line.startsWith('{') || WRAPPER.test(line)) return undefined;
+	const chars = [...line];
+	return chars.length > JOB_CHARS ? `${chars.slice(0, JOB_CHARS - 1).join('')}…` : line;
+}
+
+/**
+ * What a teammate's turn is for, when the lead's messages started it: the newest
+ * one's summary, else its first line. The CLI keeps the first job's description;
+ * the chat's list shows this.
+ */
+export function leadsJob(text: string): string | undefined {
+	const sent = /^<teammate-message teammate_id="team-lead"([^>]*)>\s*([^\n]*)/gm;
+	return [...text.matchAll(sent)]
+		.map(
+			([, attributes = '', body = '']) =>
+				/ summary="([^"]+)"/
+					.exec(attributes)?.[1]
+					?.replace(/&(apos|quot|lt|gt|amp);/g, (_, name: string) => ENTITIES[name] ?? '') ??
+				jobIn(body)
+		)
+		.filter((job) => job !== undefined)
+		.at(-1);
+}
+
 /** The keyword that raises a turn's effort (CLI 2.1.311+), as the TUI matches it: a word, not quoted or in a path. */
 export function raisesEffort(text: string): boolean {
 	return /(^|[\s(])ultrathink(?=$|[\s.,!?;:)])/i.test(text);

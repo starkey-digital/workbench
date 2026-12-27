@@ -25,7 +25,9 @@ import {
 	commandRowOutput,
 	deniedLine,
 	feedbackDraftLine,
+	jobIn,
 	KEEPALIVE_PROMPT,
+	leadsJob,
 	modelOption,
 	promptText,
 	queuedPrompt,
@@ -121,6 +123,9 @@ const asyncAgents = new Set<string>();
 // Teammates (a named Agent call) idle after each turn until a message wakes
 // them: each turn's end ends the task, and the next turn's start resumes it.
 const teammates = new Set<string>();
+// SendMessage calls still running, by id: the message's summary, which names the
+// new job of an agent it wakes (`agent.spawn` with `resume`).
+const sentSummaries = new Map<string, string>();
 // Agents whose task this load ended itself: their notification, which comes
 // after, isn't reported again (the oldest are forgotten).
 const endedAgents = new Set<string>();
@@ -853,7 +858,7 @@ export const register: Register = (on) => {
 					type: 'system',
 					subtype: 'task_updated',
 					task_id: task,
-					patch: { status: 'running' },
+					patch: { status: 'running', description: leadsJob(e.text) },
 					uuid: `wbmod-task-wake-${load}-${++askSeq}`
 				});
 			return next(e);
@@ -1078,7 +1083,7 @@ export const register: Register = (on) => {
 						: e.reason === 'answer'
 							? 'completed'
 							: 'failed',
-				uuid: teammate ? `wbmod-done-${task}-${load}-${++askSeq}` : `wbmod-done-${task}`
+				uuid: `wbmod-done-${task}-${load}-${++askSeq}`
 			});
 		}
 		// A call denied in the terminal's dialog never reaches `tool.call`.
@@ -1412,6 +1417,8 @@ export const register: Register = (on) => {
 		}
 		const main = id && !e.agentId ? id : undefined;
 		if (main) callsRunning.add(main);
+		const { summary } = e as unknown as { summary?: string };
+		if (e.tool === 'SendMessage' && id && summary) sentSummaries.set(id, summary);
 		let result: Awaited<ReturnType<typeof next>>;
 		try {
 			result = await next(e);
@@ -1437,6 +1444,8 @@ export const register: Register = (on) => {
 				toolRows.delete(main);
 			}
 			throw err;
+		} finally {
+			if (id) sentSummaries.delete(id);
 		}
 		const launched = result.result as
 			{ status?: string; agentId?: string; success?: boolean; background?: boolean } | undefined;
@@ -1520,7 +1529,11 @@ export const register: Register = (on) => {
 		// progress on the task of the agent that spawned it (its own loop shows in
 		// that agent's conversation).
 		const parentTask = e.parentAgentId ? agentTasks.get(e.parentAgentId) : undefined;
-		if (parentTask && result.agentId) agentTasks.set(result.agentId, parentTask);
+		// One woken by a message has its own task if the main thread started it or wakes it.
+		const known =
+			!!e.resume && (endedAgents.has(e.resume.agentId) || teammates.has(e.resume.agentId));
+		const woken = e.resume && (!e.parentAgentId || known);
+		if (parentTask && result.agentId && !woken) agentTasks.set(result.agentId, parentTask);
 		// The spawn names its Agent call; only the main thread's calls are tasks.
 		const task = runningAgents.has(e.tool_use_id) ? e.tool_use_id : undefined;
 		if (server.current() && task && result.agentId) {
@@ -1531,7 +1544,36 @@ export const register: Register = (on) => {
 				subtype: 'task_updated',
 				task_id: task,
 				output_id: result.agentId,
+				name: result.teammateId?.split('@')[0] ?? e.name,
 				uuid: `wbmod-task-out-${task}`
+			});
+		}
+		// The server finds its task by the agent's id: it runs again, on the job the message gives it.
+		if (server.current() && woken && result.agentId) {
+			linkAgent(result.agentId, result.agentId);
+			asyncAgents.add(result.agentId);
+			if (e.isTeammate) teammates.add(result.agentId);
+			emit({
+				type: 'system',
+				subtype: 'task_updated',
+				task_id: result.agentId,
+				output_id: result.agentId,
+				subagent_type: e.subagentType,
+				name: e.name,
+				patch: {
+					status: 'running',
+					// A peer's message gives a teammate no new job (`leadsJob`).
+					description:
+						e.isTeammate && e.parentAgentId
+							? undefined
+							: (sentSummaries.get(e.tool_use_id) ??
+								jobIn(e.prompt) ??
+								(known ? undefined : e.description)),
+					// It outlives the turn, so its asks and Stop must too, whoever woke it. A
+					// teammate may never end, as a dev server.
+					is_backgrounded: !e.isTeammate
+				},
+				uuid: `wbmod-task-wake-${load}-${++askSeq}`
 			});
 		}
 		return result;

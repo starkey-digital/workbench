@@ -17,6 +17,7 @@ import type {
 	SlashCommand,
 	TaskTranscript,
 	TranscriptItem,
+	TaskInfo,
 	TranscriptMeta,
 	WorkspacePane
 } from '@workbench/types';
@@ -526,7 +527,23 @@ export class AgentChat {
 		if (!meta.busy) this.busySince = null;
 		this.monitor.watchBusy(meta.busy);
 		this.markSeen(meta.tasks.map((t) => t.id));
+		this.restartTimers(meta.tasks);
 		this.meta = meta;
+	}
+
+	/**
+	 * A finished agent woken with a new job is timed from then. Its end and its
+	 * waking can come in one update, which shows only the job changed.
+	 */
+	private restartTimers(tasks: TaskInfo[]): void {
+		const before = this.tasks;
+		const woken = tasks.filter((t) => {
+			const was = before.find((b) => b.id === t.id);
+			return was && isRunning(t) && (!isRunning(was) || was.description !== t.description);
+		});
+		if (woken.length === 0) return;
+		const now = Date.now();
+		this.seenAt = { ...this.seenAt, ...Object.fromEntries(woken.map((t) => [t.id, now])) };
 	}
 
 	private markSeen(ids: string[]): void {

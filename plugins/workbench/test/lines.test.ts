@@ -5,6 +5,8 @@ import {
 	commandRowOutput,
 	deniedLine,
 	feedbackDraftLine,
+	jobIn,
+	leadsJob,
 	promptCacheLine,
 	queuedPrompt,
 	withoutAttachments
@@ -93,6 +95,45 @@ test('a prompt folded into a running turn reads as sent, in either frame', () =>
 	expect(
 		withoutAttachments('look\n\nAttached files (read each with the Read tool):\n- /tmp/a.png')
 	).toBe('look');
+});
+
+test("a teammate's turn is for the newest thing the lead asked", () => {
+	const from = (who: string, summary: string, body = 'Do it.') =>
+		`<teammate-message teammate_id="${who}"${summary && ` summary="${summary}"`}>\n${body}\n</teammate-message>`;
+	expect(leadsJob(from('team-lead', 'New job: sand the floor'))).toBe('New job: sand the floor');
+	expect(
+		leadsJob(
+			[
+				from('team-lead', 'Yours is live'),
+				from('team-lead', 'Fix the crystal&apos;s &lt;b&gt; &amp;amp; &quot;ring&quot;'),
+				from('land', 'Two lines for you')
+			].join('\n\n')
+		)
+	).toBe('Fix the crystal\'s <b> &amp; "ring"');
+	expect(
+		leadsJob('<teammate-message teammate_id="team-lead" color="blue" summary="Varnish">\nGo')
+	).toBe('Varnish');
+});
+
+test('a message sent without a summary is labelled by its first line', () => {
+	expect(leadsJob('<teammate-message teammate_id="team-lead">\n\nSand it.\nThen sweep.')).toBe(
+		'Sand it.'
+	);
+	expect(jobIn('\n Sand it. \nThen sweep.')).toBe('Sand it.');
+	expect(jobIn('x'.repeat(100))).toBe('x'.repeat(79) + '…');
+	expect(jobIn('<Button> loses focus')).toBe('<Button> loses focus');
+	expect(jobIn('<task-notification>\n<task-id>b1</task-id>')).toBeUndefined();
+	expect(jobIn('<agent-message from="a1">\nDone')).toBeUndefined();
+	expect(jobIn('  ')).toBeUndefined();
+});
+
+test('a turn the lead gave no new job keeps the old one', () => {
+	expect(leadsJob('<teammate-message teammate_id="land" summary="Hi">\nHi')).toBeUndefined();
+	const empty = '<teammate-message teammate_id="team-lead">\n\n</teammate-message>';
+	expect(leadsJob(empty)).toBeUndefined();
+	const plan = '{"type":"plan_approval_response","approve":true}';
+	expect(leadsJob(`<teammate-message teammate_id="team-lead">\n${plan}`)).toBeUndefined();
+	expect(leadsJob('Reply with just: painted')).toBeUndefined();
 });
 
 test('the prompt cache is told with its lifetime in seconds, and no expiry once cold', () => {

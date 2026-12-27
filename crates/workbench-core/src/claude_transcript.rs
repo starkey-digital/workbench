@@ -492,6 +492,9 @@ impl Transcript {
         if let Some(t) = text("subagent_type") {
             task.subagent_type = Some(t);
         }
+        if let Some(t) = text("name") {
+            task.name = Some(t);
+        }
         if let Some(t) = text("task_type") {
             task.kind = if t.contains("agent") {
                 "agent".into()
@@ -523,7 +526,13 @@ impl Transcript {
         }
         if let Some(patch) = obj.get("patch") {
             if let Some(status) = str_at(patch, "status") {
+                let was_running = task.is_running();
                 task.status = status.to_string();
+                if !was_running && task.is_running() {
+                    // Both tell of the run that ended.
+                    task.summary = None;
+                    task.last_tool = None;
+                }
             }
             if let Some(d) = str_at(patch, "description") {
                 task.description = d.to_string();

@@ -140,6 +140,7 @@ mod tests {
             tool_use_id: None,
             kind: kind.into(),
             subagent_type: None,
+            name: None,
             description: String::new(),
             status: status.into(),
             background: true,

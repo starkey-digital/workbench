@@ -1282,6 +1282,32 @@ fn a_woken_teammate_runs_again() {
     t.apply(&json!({"type":"system","subtype":"task_updated","task_id":"toolu_1","patch":{"status":"running"}}));
     assert_eq!(t.meta().tasks.len(), 1);
     assert!(t.meta().tasks[0].is_running());
+    assert_eq!(t.meta().tasks[0].description, "PVP", "no new job named");
+}
+
+/// A message to a finished agent wakes it on a new job: the plugin names the
+/// agent, not the call that first started it, and the job replaces the label.
+#[test]
+fn a_finished_agent_woken_with_a_new_job_shows_that_job() {
+    let mut t = Transcript::default();
+    t.apply(&json!({"type":"system","subtype":"task_started","task_id":"toolu_1","description":"Paint the wall","task_type":"local_agent"}));
+    t.apply(&json!({"type":"system","subtype":"task_updated","task_id":"toolu_1","output_id":"a6ee299a623b37fc4","name":"painter"}));
+    t.apply(&json!({"type":"system","subtype":"task_progress","task_id":"toolu_1","last_tool_name":"Bash"}));
+    t.apply(&json!({"type":"system","subtype":"task_notification","task_id":"toolu_1","status":"completed","summary":"Painted"}));
+    t.apply(&json!({"type":"system","subtype":"task_updated","task_id":"a6ee299a623b37fc4","output_id":"a6ee299a623b37fc4",
+        "patch":{"status":"running","description":"Sand the floor","is_backgrounded":true}}));
+    let [task] = &t.meta().tasks[..] else {
+        panic!("{:?}", t.meta().tasks);
+    };
+    assert_eq!(task.id, "toolu_1");
+    assert_eq!(task.name.as_deref(), Some("painter"));
+    assert_eq!(task.description, "Sand the floor");
+    assert!(task.wakes_parent());
+    assert_eq!((&task.summary, &task.last_tool), (&None, &None));
+
+    t.apply(&json!({"type":"system","subtype":"task_notification","task_id":"a6ee299a623b37fc4","status":"completed"}));
+    assert_eq!(t.meta().tasks.len(), 1);
+    assert_eq!(t.meta().tasks[0].status, "completed");
 }
 
 #[test]
