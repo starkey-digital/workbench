@@ -146,7 +146,7 @@ async fn another_host_copies_a_project_and_claude_config_here() {
                     .unwrap()
                     .filter(|e| {
                         let name = e.as_ref().unwrap().file_name();
-                        name.to_string_lossy().contains("workbench-import")
+                        name.to_string_lossy().contains(".workbench-")
                     })
                     .count()
             };

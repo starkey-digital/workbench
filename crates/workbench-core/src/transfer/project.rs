@@ -11,7 +11,7 @@ use anyhow::{bail, Result};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 
 use crate::projects::new_project;
-use crate::types::{ProjectConfig, ProjectEdit};
+use crate::types::ProjectConfig;
 
 /// Left out when git ignores them (a tracked `build/` is source), or always in
 /// a folder that isn't a repo.
@@ -201,36 +201,12 @@ pub fn import(
     archive: impl Read,
 ) -> Result<ProjectConfig> {
     let parent = new_project::parent_folder(parent)?;
-    // Refused before reading the upload, not after unpacking all of it.
-    let dest = new_project::new_child(&parent, folder)?;
-    fs::create_dir_all(&parent)?;
-    // Its own per import, so two copies of one folder never share it.
-    let staging = parent.join(format!(
-        ".{folder}.workbench-import-{}",
-        uuid::Uuid::new_v4()
-    ));
-    // A rename onto a folder that appeared meanwhile fails rather than merging.
-    if let Err(e) = unpack(archive, &staging).and_then(|()| Ok(fs::rename(&staging, &dest)?)) {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(e);
-    }
-    let path = dest.to_string_lossy().into_owned();
+    let dest = new_project::staged(&parent, folder, |staging| unpack(archive, staging))?;
     if dest.join(".git").is_dir() {
         // The source's other worktrees didn't come along.
-        let _ = crate::git::git_output(&["worktree", "prune"], &path);
+        let _ = crate::git::git_output(&["worktree", "prune"], &dest.to_string_lossy());
     }
-    let added = crate::projects::add(ProjectEdit {
-        path,
-        name: name.to_string(),
-        group: None,
-        claude_account_id: None,
-    });
-    if added.is_err() {
-        // Made by this import a moment ago, so nothing of the user's is lost,
-        // and a retry isn't refused as "already exists".
-        let _ = fs::remove_dir_all(&dest);
-    }
-    added
+    new_project::register(&dest, name.to_string())
 }
 
 fn unpack(archive: impl Read, dest: &Path) -> Result<()> {

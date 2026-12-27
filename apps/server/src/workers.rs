@@ -1,10 +1,11 @@
 //! The Workbench tools an agent drives other agents with (`GET /mod/tools`,
 //! `POST /mod/tools/call`). A coordinator, the pane whose terminal token
-//! calls, makes worktrees of its project and starts Claude or Codex workers
-//! in them, then reads, prompts, waits on and stops them. It reaches only the
-//! workers it started (`Pane::owner`, saved with the workspace), a worker
-//! starts none of its own, and every worker launches as one the person opened
-//! would: the saved permission mode and sandbox, never the coordinator's.
+//! calls, makes worktrees of its project (or of another registered one, which
+//! it may add: `projects.rs`) and starts Claude or Codex workers in them, then
+//! reads, prompts, waits on and stops them. It reaches only the workers it
+//! started (`Pane::owner`, saved with the workspace), a worker starts none of
+//! its own, and every worker launches as one the person opened would: the
+//! saved permission mode and sandbox, never the coordinator's.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,7 +18,10 @@ use workbench_core::types::CreateWorktreeRequest;
 use workbench_core::workspace::{CodexMode, Command, PaneKind, Target};
 
 use crate::agent::{AgentManager, AgentSession, AgentSummary};
+use crate::changes::Changes;
 use crate::workspace::{Located, Status, WorkspaceService};
+
+mod projects;
 
 /// Workers one coordinator may have open at once.
 pub const MAX_WORKERS: usize = 8;
@@ -34,7 +38,13 @@ const TOOL_CHARS: usize = 300;
 /// The tools as MCP lists them: `name`, `description`, `inputSchema`.
 pub fn specs() -> Value {
     let id = json!({ "type": "string", "description": "The worker's id, from start_worker or list_workers." });
+    let project = json!({ "type": "string", "description": "Another project's path, from list_projects or the tool that added it. Defaults to yours." });
+    let [list, create, add, clone] = projects::specs();
     json!([
+        list,
+        create,
+        add,
+        clone,
         {
             "name": "create_worktree",
             "description": "Create a git worktree of your project on a branch (a new branch unless it exists), \
@@ -43,7 +53,8 @@ pub fn specs() -> Value {
                 "type": "object",
                 "properties": {
                     "branch": { "type": "string", "description": "Branch name, e.g. feat/search." },
-                    "base": { "type": "string", "description": "For a new branch: what it starts from. Defaults to the host's worktree setting (usually origin's default branch)." }
+                    "base": { "type": "string", "description": "For a new branch: what it starts from. Defaults to the host's worktree setting (usually origin's default branch)." },
+                    "project_path": project
                 },
                 "required": ["branch"],
                 "additionalProperties": false
@@ -52,7 +63,8 @@ pub fn specs() -> Value {
         {
             "name": "start_worker",
             "description": "Start a Claude or Codex session (a worker) in a Workbench tab with a first prompt, \
-                in one of your project's worktrees (create_worktree) or, by default, your own folder. \
+                in one of your project's worktrees (create_worktree) or, by default, your own folder; \
+                with project_path, in that project's folder or one of its worktrees. \
                 It runs on its own: check on it with wait_for_workers, list_workers or read_worker. \
                 The person sees it in Workbench and answers its permission prompts there. \
                 Returns its id.",
@@ -61,7 +73,8 @@ pub fn specs() -> Value {
                 "properties": {
                     "agent": { "type": "string", "enum": ["claude", "codex"] },
                     "prompt": { "type": "string", "description": "The task, complete: the worker sees nothing of your conversation." },
-                    "worktree_path": { "type": "string", "description": "A worktree of your project, as create_worktree returned it." },
+                    "project_path": project,
+                    "worktree_path": { "type": "string", "description": "A worktree of the project, as create_worktree returned it." },
                     "label": { "type": "string", "description": "Its tab's name." }
                 },
                 "required": ["agent", "prompt"],
@@ -148,12 +161,14 @@ pub struct Worker {
 struct Worktree {
     branch: String,
     base: Option<String>,
+    project_path: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Start {
     agent: String,
     prompt: String,
+    project_path: Option<String>,
     worktree_path: Option<String>,
     label: Option<String>,
 }
@@ -190,6 +205,11 @@ fn args<T: serde::de::DeserializeOwned>(arguments: Value) -> Result<T> {
     serde_json::from_value(arguments).context("invalid arguments")
 }
 
+/// An optional argument, unless blank.
+fn given(argument: Option<&str>) -> Option<&str> {
+    argument.map(str::trim).filter(|a| !a.is_empty())
+}
+
 fn text(value: &impl Serialize) -> Result<String> {
     Ok(serde_json::to_string_pretty(value)?)
 }
@@ -202,6 +222,8 @@ type Live = (AgentSummary, Arc<AgentSession>);
 pub struct Tools {
     pub workspace: WorkspaceService,
     pub agents: AgentManager,
+    /// Bumped when a tool adds a project (`Managers::projects`).
+    pub projects: Changes,
     /// The calling pane.
     pub coordinator: String,
     /// Its `claude` runs under the sandbox runtime.
@@ -224,6 +246,10 @@ impl Tools {
         }
         let name = name.to_string();
         tokio::task::spawn_blocking(move || match name.as_str() {
+            "list_projects" => self.list_projects(),
+            "create_project" => self.create_project(args(arguments)?),
+            "add_project" => self.add_project(args(arguments)?),
+            "clone_project" => self.clone_project(args(arguments)?),
             "create_worktree" => self.create_worktree(args(arguments)?),
             "start_worker" => self.start(args(arguments)?),
             "list_workers" => text(&self.list()),
@@ -265,11 +291,14 @@ impl Tools {
             bail!("this chat runs in Workbench's sandbox, which keeps it from making worktrees: ask the person to create one in Workbench, then start a worker in it");
         }
         let me = self.me()?;
-        let exists = workbench_core::git::list_branches(&me.project_path)?
+        let repo_path = self
+            .other_project(&me, a.project_path.as_deref())?
+            .map_or(me.project_path, |p| p.path);
+        let exists = workbench_core::git::list_branches(&repo_path)?
             .iter()
             .any(|b| !b.is_remote && b.name == branch);
         let path = workbench_core::worktrees::create(CreateWorktreeRequest {
-            repo_path: me.project_path,
+            repo_path,
             branch: branch.to_string(),
             new_branch: !exists,
             copy_options: None,
@@ -314,9 +343,13 @@ impl Tools {
             bail!("on this host a Claude worker's first prompt can't hold a line break or any of \" % $ ` !: start it with a short one-line task, then send the rest with message_worker");
         }
         let own = me.worktree_path.as_deref().unwrap_or(&me.project_path);
-        let (worktree_path, branch) = match a.worktree_path.as_deref().map(str::trim) {
-            None | Some("") => (me.worktree_path.clone(), None),
-            Some(path) if workbench_core::workspace::same_path(path, own) => {
+        let other = self.other_project(&me, a.project_path.as_deref())?;
+        let project_path = other.as_ref().map_or(&me.project_path, |p| &p.path).clone();
+        // A project named alone means its folder, even from a worktree of it.
+        let folder = given(a.worktree_path.as_deref()).or(given(a.project_path.as_deref()));
+        let (worktree_path, branch) = match folder {
+            None => (me.worktree_path.clone(), None),
+            Some(path) if other.is_none() && workbench_core::projects::same_folder(path, own) => {
                 (me.worktree_path.clone(), None)
             }
             // On Linux the sandbox's limits are fixed at launch: a worktree
@@ -325,7 +358,7 @@ impl Tools {
             Some(_) if self.sandboxed => {
                 bail!("this chat runs in Workbench's sandbox, so its workers run in its own folder")
             }
-            Some(path) => worktree_of(&me.project_path, path)?,
+            Some(path) => worktree_of(&project_path, path)?,
         };
         let _starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
         if self.mine().len() >= MAX_WORKERS {
@@ -333,9 +366,9 @@ impl Tools {
         }
         let applied = self.workspace.command(Command::NewSession {
             target: Target::Location {
-                project_path: me.project_path,
+                project_path,
                 worktree_path,
-                project_name: None,
+                project_name: other.map(|p| p.name),
                 branch,
             },
             kind,
@@ -481,13 +514,13 @@ impl Tools {
 /// project's own folder. Git's main checkout is a worktree too when the
 /// project is one of its linked checkouts.
 fn worktree_of(project: &str, path: &str) -> Result<(Option<String>, Option<String>)> {
-    if workbench_core::workspace::same_path(project, path) {
+    if workbench_core::projects::same_folder(project, path) {
         return Ok((None, None));
     }
     let found = workbench_core::git::list_worktrees(project)?
         .into_iter()
-        .find(|w| workbench_core::workspace::same_path(&w.path, path))
-        .with_context(|| format!("{path} is not a worktree of your project"))?;
+        .find(|w| workbench_core::projects::same_folder(&w.path, path))
+        .with_context(|| format!("{path} is not a worktree of {project}"))?;
     Ok((
         Some(found.path),
         Some(found.branch).filter(|b| !b.is_empty()),
