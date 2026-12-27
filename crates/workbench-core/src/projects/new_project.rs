@@ -54,18 +54,35 @@ pub fn create_folder(req: CreateFolderRequest) -> Result<String> {
             parent.display()
         ));
     }
-    let dest = new_child(&parent, req.name.trim())?;
-    // Not `create_dir_all`: a folder that appeared meanwhile is an error, not reused.
-    fs::create_dir(&dest)?;
-    let path = dest.to_string_lossy().into_owned();
-    if req.git_init {
-        if let Err(e) = crate::git::git_output(&["init"], &path) {
-            // Ours, made a moment ago: leave nothing that blocks a retry.
-            let _ = fs::remove_dir_all(&dest);
-            return Err(e);
+    let dest = staged(&parent, req.name.trim(), |staging| {
+        if req.git_init {
+            crate::git::git_output(&["init"], &staging.to_string_lossy())?;
         }
+        Ok(())
+    })?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+/// Makes `parent/folder`: `fill` gets it empty, under a hidden name beside its
+/// own, and it moves into place once whole. So no one can register or work in
+/// a half-made one, a failure deletes only what this made, and a folder that
+/// appeared meanwhile is an error, unless empty, and never deleted.
+pub(crate) fn staged(
+    parent: &Path,
+    folder: &str,
+    fill: impl FnOnce(&Path) -> Result<()>,
+) -> Result<PathBuf> {
+    let dest = new_child(parent, folder)?;
+    fs::create_dir_all(parent)?;
+    // Short: a checkout inside it must stay under Windows' path limit.
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let staging = parent.join(format!(".{folder}.workbench-{}", &id[..8]));
+    fs::create_dir(&staging)?;
+    if let Err(e) = fill(&staging).and_then(|()| Ok(fs::rename(&staging, &dest)?)) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(e);
     }
-    Ok(path)
+    Ok(dest)
 }
 
 /// `create_folder`, then registers it as a project named after it.
@@ -74,19 +91,15 @@ pub fn create(req: CreateFolderRequest) -> Result<ProjectConfig> {
     register(&dest, String::new())
 }
 
-/// Registers `dest`, a folder made a moment ago: a failed add leaves nothing
-/// behind to block a retry.
-fn register(dest: &Path, name: String) -> Result<ProjectConfig> {
-    let added = add(ProjectEdit {
+/// Registers `dest`, a folder [`staged`] made. It stays when that fails:
+/// someone else may have registered it, and be working in it, since.
+pub(crate) fn register(dest: &Path, name: String) -> Result<ProjectConfig> {
+    add(ProjectEdit {
         path: dest.to_string_lossy().into_owned(),
         name,
         group: None,
         claude_account_id: None,
-    });
-    if added.is_err() {
-        let _ = fs::remove_dir_all(dest);
-    }
-    added
+    })
 }
 
 /// The folder a clone of `url` gets by default, as `git clone` names it.
@@ -124,13 +137,9 @@ pub fn clone(req: CloneProjectRequest) -> Result<ProjectConfig> {
         .map(str::trim)
         .filter(|f| !f.is_empty())
         .unwrap_or_else(|| repo_folder(url));
-    let dest = new_child(&parent, folder)?;
-    fs::create_dir_all(&parent)?;
-    if let Err(e) = crate::git::clone_repo(url, &dest.to_string_lossy()) {
-        // `dest` didn't exist before: a killed clone leaves nothing behind either.
-        let _ = fs::remove_dir_all(&dest);
-        return Err(e);
-    }
+    let dest = staged(&parent, folder, |staging| {
+        crate::git::clone_repo(url, &staging.to_string_lossy())
+    })?;
     register(&dest, req.name.unwrap_or_default())
 }
 
@@ -179,6 +188,33 @@ mod tests {
             new_child(parent.path(), "fresh").unwrap(),
             parent.path().join("fresh")
         );
+    }
+
+    #[test]
+    fn a_folder_that_appears_meanwhile_is_left_alone() {
+        let parent = tempfile::tempdir().unwrap();
+        let theirs = parent.path().join("app");
+        let made = staged(parent.path(), "app", |staging| {
+            fs::write(staging.join("ours"), "")?;
+            fs::create_dir(&theirs)?;
+            Ok(fs::write(theirs.join("theirs"), "")?)
+        });
+        assert!(made.is_err());
+        assert!(theirs.join("theirs").exists());
+        assert!(!theirs.join("ours").exists());
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_failed_registration_keeps_the_folder() {
+        crate::paths::test_config_dir();
+        let parent = tempfile::tempdir().unwrap();
+        let dest = staged(parent.path(), "app", |_| Ok(())).unwrap();
+        register(&dest, String::new()).unwrap();
+        fs::write(dest.join("work"), "").unwrap();
+        let err = register(&dest, String::new()).unwrap_err();
+        assert!(err.to_string().contains("already a project"), "{err}");
+        assert!(dest.join("work").exists());
     }
 
     #[test]
