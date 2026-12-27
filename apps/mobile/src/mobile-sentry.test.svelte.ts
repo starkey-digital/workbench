@@ -176,6 +176,7 @@ describe('MobileSentry', () => {
 		});
 		transport.mockInvoke('link_sentry_project', linked);
 		const first = sentry.issues.find((i) => i.id === '1')!;
+		sentry.showProject(sentry.rows[0].key);
 		sentry.select(first);
 		await sentry.fix(first);
 		expect(start).not.toHaveBeenCalled();
@@ -185,6 +186,7 @@ describe('MobileSentry', () => {
 		expect(linked).toHaveBeenCalledWith({ path: '/app', link });
 		expect(sentry.linking).toBeNull();
 		expect(start).toHaveBeenLastCalledWith('/app', 'WEB-1', 'Fix it');
+		expect(sentry.pickedName).toBe('App');
 
 		await sentry.fix(sentry.issues.find((i) => i.id === '2')!);
 		expect(start).toHaveBeenLastCalledWith('/app', 'WEB-2', 'Fix it');
@@ -239,6 +241,7 @@ describe('MobileSentry', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(sentry.unresolved).toHaveLength(1);
 		expect(ids()).toEqual([]);
+		expect(sentry.pickedName).toBe('web');
 	});
 
 	it('stops asking for a project once its issue is left', async () => {

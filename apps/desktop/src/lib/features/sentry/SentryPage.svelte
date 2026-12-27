@@ -220,14 +220,14 @@
 					>
 						<h2 class={sectionLabel}>Issues</h2>
 						<span class="font-mono text-[11px] text-wb-ink-soft">{sentry.issues.length}</span>
-						{#if sentry.pickedRow}
+						{#if sentry.pickedName}
 							<button
 								type="button"
 								class={outlineButton}
 								aria-label="Show every project's issues"
 								onclick={() => sentry.setFilter({ row: null })}
 							>
-								{sentry.pickedRow.name}
+								{sentry.pickedName}
 								<XIcon class="size-3" />
 							</button>
 						{/if}

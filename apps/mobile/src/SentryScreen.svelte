@@ -195,14 +195,14 @@
 						</MenuGroup>
 					{/if}
 				{:else}
-					{#if sentry.pickedRow}
+					{#if sentry.pickedName}
 						<button
 							type="button"
 							class="{secondaryButton} shrink-0 self-start"
-							aria-label="Show every project's issues, not only {sentry.pickedRow.name}"
+							aria-label="Show every project's issues, not only {sentry.pickedName}"
 							onclick={() => sentry.setFilter({ row: null })}
 						>
-							<span class="truncate">{sentry.pickedRow.name}</span>
+							<span class="truncate">{sentry.pickedName}</span>
 							<XIcon class="size-4.5 shrink-0" />
 						</button>
 					{/if}

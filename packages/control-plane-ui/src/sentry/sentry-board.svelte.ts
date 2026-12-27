@@ -77,10 +77,15 @@ export class SentryBoard {
 	);
 	/** Every unresolved issue read, whatever the filter. */
 	readonly unresolved = $derived(this.overview.issues);
-	/** The row whose issues are picked; undefined for none, or one that couldn't be read. */
+	/** The row whose issues are picked; undefined for none, or one with no Sentry project read. */
 	readonly pickedRow = $derived.by(() => {
 		const key = this.filter.row && currentRow(this.workbenchProjects(), this.filter.row);
 		return this.rows.find((r) => r.key === key);
+	});
+	/** What to call the picked row, also while it has nothing to show; null for none. */
+	readonly pickedName = $derived.by(() => {
+		const { row } = this.filter;
+		return row && (this.pickedRow?.name ?? row.split(/[\\/]/).pop() ?? row);
 	});
 	readonly issues = $derived.by(() =>
 		filterIssues(this.unresolved, this.workbenchProjects(), this.filter, this.sort)

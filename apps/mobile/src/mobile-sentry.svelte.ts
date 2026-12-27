@@ -141,8 +141,6 @@ export class MobileSentry extends SentryBoard {
 			this.fixing = false;
 			this.linking = null;
 		}
-		// The row it was in may be gone: it is its project's now.
-		this.setFilter({ row: null });
 		await this.startOn(issue, project.path);
 	}
 

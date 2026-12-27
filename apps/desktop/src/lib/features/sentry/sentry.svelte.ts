@@ -136,8 +136,6 @@ export class SentryStore extends SentryBoard {
 		const { server, org, project } = ref;
 		await this.deps.projects.linkSentry(projectPath, { server, org, project });
 		this.linking = null;
-		// The row it was in may be gone: it is its project's now.
-		this.setFilter({ row: null });
 		if (fix) await this.fix(fix);
 	}
 }
