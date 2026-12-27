@@ -26,6 +26,7 @@ import {
 	deniedLine,
 	feedbackDraftLine,
 	KEEPALIVE_PROMPT,
+	leadsJob,
 	modelOption,
 	promptText,
 	queuedPrompt,
@@ -121,6 +122,9 @@ const asyncAgents = new Set<string>();
 // Teammates (a named Agent call) idle after each turn until a message wakes
 // them: each turn's end ends the task, and the next turn's start resumes it.
 const teammates = new Set<string>();
+// SendMessage calls still running, by id: the message's summary, which names the
+// new job of an agent it wakes (`agent.spawn` with `resume`).
+const sentSummaries = new Map<string, string>();
 // Agents whose task this load ended itself: their notification, which comes
 // after, isn't reported again (the oldest are forgotten).
 const endedAgents = new Set<string>();
@@ -853,7 +857,7 @@ export const register: Register = (on) => {
 					type: 'system',
 					subtype: 'task_updated',
 					task_id: task,
-					patch: { status: 'running' },
+					patch: { status: 'running', description: leadsJob(e.text) },
 					uuid: `wbmod-task-wake-${load}-${++askSeq}`
 				});
 			return next(e);
@@ -1412,6 +1416,8 @@ export const register: Register = (on) => {
 		}
 		const main = id && !e.agentId ? id : undefined;
 		if (main) callsRunning.add(main);
+		const { summary } = e as unknown as { summary?: string };
+		if (e.tool === 'SendMessage' && id && summary) sentSummaries.set(id, summary);
 		let result: Awaited<ReturnType<typeof next>>;
 		try {
 			result = await next(e);
@@ -1437,6 +1443,8 @@ export const register: Register = (on) => {
 				toolRows.delete(main);
 			}
 			throw err;
+		} finally {
+			if (id) sentSummaries.delete(id);
 		}
 		const launched = result.result as
 			{ status?: string; agentId?: string; success?: boolean; background?: boolean } | undefined;
@@ -1531,7 +1539,30 @@ export const register: Register = (on) => {
 				subtype: 'task_updated',
 				task_id: task,
 				output_id: result.agentId,
+				name: result.teammateId?.split('@')[0] ?? e.name,
 				uuid: `wbmod-task-out-${task}`
+			});
+		}
+		// A message woke an agent that had finished: its task (the server finds it by
+		// the agent's id) runs again, on the job the message gives it.
+		if (server.current() && e.resume && !e.parentAgentId && result.agentId) {
+			linkAgent(result.agentId, result.agentId);
+			asyncAgents.add(result.agentId);
+			if (e.isTeammate) teammates.add(result.agentId);
+			emit({
+				type: 'system',
+				subtype: 'task_updated',
+				task_id: result.agentId,
+				output_id: result.agentId,
+				subagent_type: e.subagentType,
+				name: e.name,
+				patch: {
+					status: 'running',
+					description: sentSummaries.get(e.tool_use_id) ?? e.description,
+					// A teammate may never end, as a dev server.
+					...(!e.isTeammate && { is_backgrounded: true })
+				},
+				uuid: `wbmod-task-wake-${load}-${++askSeq}`
 			});
 		}
 		return result;

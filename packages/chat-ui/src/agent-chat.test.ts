@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { QUEUED_NUDGE, type ChatTarget, type TranscriptMeta } from '@workbench/types';
+import {
+	QUEUED_NUDGE,
+	type ChatTarget,
+	type TaskInfo,
+	type TranscriptMeta
+} from '@workbench/types';
 import type { AgentApi } from './agent-api';
 import { AgentChat, type PaneProcess } from './agent-chat.svelte';
 import { ChatDraft } from './chat-draft.svelte';
@@ -185,6 +190,41 @@ describe('AgentChat', () => {
 		expect(chat.stoppable).toBe(false);
 		ws.emit({ t: 'update', changes: [], meta: { ...meta(), tasks: [task('agent')] } });
 		expect(chat.stoppable).toBe(true);
+		chat.dispose();
+	});
+
+	it('times a finished agent woken with a new job from its waking', async () => {
+		const { chat, ws } = await connected();
+		const show = (status: TaskInfo['status'], description: string) =>
+			ws.emit({
+				t: 'update',
+				changes: [],
+				meta: {
+					...meta(),
+					tasks: [
+						{
+							id: 't1',
+							kind: 'agent',
+							description,
+							status,
+							background: true,
+							toolUses: 0,
+							tokens: 0,
+							durationMs: 0
+						}
+					]
+				}
+			});
+		vi.setSystemTime(1_000);
+		show('running', 'Paint the wall');
+		vi.setSystemTime(5_000);
+		show('running', 'Paint the wall');
+		show('completed', 'Paint the wall');
+		expect(chat.seenAt.t1).toBe(1_000);
+		vi.setSystemTime(60_000);
+		show('running', 'Sand the floor');
+		expect(chat.seenAt.t1).toBe(60_000);
+		expect(chat.tasks[0].description).toBe('Sand the floor');
 		chat.dispose();
 	});
 

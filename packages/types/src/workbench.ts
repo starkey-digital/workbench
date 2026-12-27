@@ -746,6 +746,9 @@ export interface TaskInfo {
 	/** `agent` for subagents; otherwise the CLI's task type, e.g. `local_bash`. */
 	kind: string;
 	subagentType?: string;
+	/** What messages address the agent by, when it was given a name. */
+	name?: string;
+	/** Its job now: a message that wakes a finished agent gives it a new one. */
 	description: string;
 	status: 'pending' | 'running' | 'completed' | 'failed' | 'stopped' | 'killed' | 'paused';
 	background: boolean;

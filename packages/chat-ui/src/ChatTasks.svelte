@@ -66,7 +66,7 @@
 	}
 
 	function title(task: TaskInfo): string {
-		if (task.kind === 'agent') return task.subagentType ?? 'Agent';
+		if (task.kind === 'agent') return task.name ?? task.subagentType ?? 'Agent';
 		return task.kind === 'local_bash' ? 'Shell' : task.kind.replace(/^local_/, '');
 	}
 </script>
@@ -161,6 +161,9 @@
 							onclick={() => (pickedId = task.id)}
 						>
 							{@render status(task)}
+							{#if task.name}
+								<span class="max-w-2/5 shrink-0 truncate font-medium text-wb-ink">{task.name}</span>
+							{/if}
 							<span class="min-w-0 flex-1 truncate">{task.description || title(task)}</span>
 							<span class="shrink-0 text-[11px] text-wb-ink-soft tabular-nums">{elapsed(task)}</span
 							>
@@ -229,6 +232,9 @@
 	<div class="flex items-center gap-2 text-xs">
 		{@render status(selected)}
 		<span class="min-w-0 truncate font-medium text-wb-ink">{title(selected)}</span>
+		{#if selected.name && selected.subagentType}
+			<span class="shrink-0 text-[10px] text-wb-ink-soft">{selected.subagentType}</span>
+		{/if}
 		{#if selected.background}
 			<span class="shrink-0 text-[10px] text-wb-ink-soft">background</span>
 		{/if}

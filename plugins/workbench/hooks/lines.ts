@@ -271,6 +271,19 @@ export function taskNotification(
 	return id && status ? { id, status: taskStatus(status), summary: tag('summary') } : undefined;
 }
 
+const ENTITIES: Record<string, string> = { apos: "'", quot: '"', lt: '<', gt: '>', amp: '&' };
+
+/**
+ * What a teammate's turn is for, when the lead's messages started it: the newest
+ * one's summary. The CLI keeps the first job's description; the chat's list shows this.
+ */
+export function leadsJob(text: string): string | undefined {
+	const sent = /^<teammate-message teammate_id="team-lead"[^>]*? summary="([^"]+)"/gm;
+	return [...text.matchAll(sent)]
+		.at(-1)?.[1]
+		?.replace(/&(apos|quot|lt|gt|amp);/g, (_, name: string) => ENTITIES[name] ?? '');
+}
+
 /** The keyword that raises a turn's effort (CLI 2.1.311+), as the TUI matches it: a word, not quoted or in a path. */
 export function raisesEffort(text: string): boolean {
 	return /(^|[\s(])ultrathink(?=$|[\s.,!?;:)])/i.test(text);
