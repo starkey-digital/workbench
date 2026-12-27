@@ -274,11 +274,14 @@ export function taskNotification(
 const ENTITIES: Record<string, string> = { apos: "'", quot: '"', lt: '<', gt: '>', amp: '&' };
 
 const JOB_CHARS = 80;
+// The CLI's wrappers around what it delivers itself.
+const WRAPPER =
+	/^<\/?(teammate-message|agent-message|cross-session-message|task-notification|system-reminder|system-note|wake|relay)[\s>]/;
 
-/** A message's first line as a job's label, for one sent without a summary; not a protocol message (JSON). */
+/** A message's first line as a job's label, for one sent without a summary; not a protocol message. */
 export function jobIn(message: string): string | undefined {
 	const line = message.trim().split('\n', 1)[0]?.trim();
-	if (!line || /^(\{|<\/?teammate-message)/.test(line)) return undefined;
+	if (!line || line.startsWith('{') || WRAPPER.test(line)) return undefined;
 	const chars = [...line];
 	return chars.length > JOB_CHARS ? `${chars.slice(0, JOB_CHARS - 1).join('')}…` : line;
 }

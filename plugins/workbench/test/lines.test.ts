@@ -122,6 +122,8 @@ test('a message sent without a summary is labelled by its first line', () => {
 	expect(jobIn('\n Sand it. \nThen sweep.')).toBe('Sand it.');
 	expect(jobIn('x'.repeat(100))).toBe('x'.repeat(79) + '…');
 	expect(jobIn('<Button> loses focus')).toBe('<Button> loses focus');
+	expect(jobIn('<task-notification>\n<task-id>b1</task-id>')).toBeUndefined();
+	expect(jobIn('<agent-message from="a1">\nDone')).toBeUndefined();
 	expect(jobIn('  ')).toBeUndefined();
 });
 
