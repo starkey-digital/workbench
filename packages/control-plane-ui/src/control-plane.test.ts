@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockTransport, type MockTransport } from '@workbench/transport';
 import { ControlPlaneStore } from './control-plane.svelte.ts';
+import type { ProjectConfig } from '@workbench/types';
 
 describe('ControlPlaneStore', () => {
 	let transport: MockTransport;
@@ -15,6 +16,26 @@ describe('ControlPlaneStore', () => {
 		transport.mockInvoke('list_projects', () => [{ name: 'a', path: '/a' }]);
 		await store.loadProjects();
 		expect(store.projects).toEqual([{ name: 'a', path: '/a' }]);
+	});
+
+	it('reads the projects again when an edit was saved after they were asked for', async () => {
+		const [a, b] = [
+			{ name: 'a', path: '/a' },
+			{ name: 'b', path: '/b' }
+		];
+		let answer = (_: ProjectConfig[]) => {};
+		transport.mockInvoke('list_projects', () => new Promise((resolve) => (answer = resolve)));
+		transport.mockInvoke('add_project', () => b);
+		const reading = store.loadProjects();
+		await store.addProject({ name: 'b', path: '/b' } as never);
+		transport.mockInvoke('list_projects', () => [a, b]);
+		answer([a]);
+		expect(await reading).toBe(true);
+		expect(store.projects).toEqual([a, b]);
+
+		transport.mockInvoke('list_projects', () => Promise.reject(new Error('offline')));
+		expect(await store.loadProjects()).toBe(false);
+		expect(store.projects).toEqual([a, b]);
 	});
 
 	it('moves a Sentry project to the project it is linked to', async () => {

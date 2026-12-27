@@ -45,6 +45,8 @@ export class ControlPlaneStore {
 	private worktreeCalls = 0;
 	/** The newest call whose answer counts, by path: an older one can't undo what came after it. */
 	private worktreesAsOf: Record<string, number> = {};
+	/** Project edits saved so far. */
+	private projectEdits = 0;
 	/** Calls started so far, and how many had started when `error` was set. */
 	private runs = 0;
 	private errorAt = 0;
@@ -77,9 +79,19 @@ export class ControlPlaneStore {
 		this.loading = false;
 	}
 
-	async loadProjects() {
+	/** Answers whether the list was read. One asked for before an edit was saved may miss it, so it's read again. */
+	async loadProjects(): Promise<boolean> {
+		const edits = this.projectEdits;
 		const projects = await this.run(() => this.transport.invoke('list_projects', undefined));
-		if (projects) this.projects = projects;
+		if (!projects) return false;
+		if (edits !== this.projectEdits) return this.loadProjects();
+		this.projects = projects;
+		return true;
+	}
+
+	private edited(projects: ProjectConfig[]): void {
+		this.projectEdits += 1;
+		this.projects = projects;
 	}
 
 	/** The project edits throw, so the form that sent one can show why it failed. */
@@ -89,13 +101,13 @@ export class ControlPlaneStore {
 
 	/** `project` saved on the server; a refresh that overlapped may have listed it already. */
 	private added(project: ProjectConfig): ProjectConfig {
-		this.projects = [...this.projects.filter((p) => p.path !== project.path), project];
+		this.edited([...this.projects.filter((p) => p.path !== project.path), project]);
 		return project;
 	}
 
 	async updateProject(edit: ProjectEdit): Promise<ProjectConfig> {
 		const project = await this.transport.invoke('update_project', { edit });
-		this.projects = this.projects.map((p) => (p.path === project.path ? project : p));
+		this.edited(this.projects.map((p) => (p.path === project.path ? project : p)));
 		return project;
 	}
 
@@ -103,14 +115,14 @@ export class ControlPlaneStore {
 	async linkSentry(path: string, { server, org, project }: SentryProjectRef): Promise<void> {
 		const link = { server, org, project };
 		const owner = await this.transport.invoke('link_sentry_project', { path, link });
-		this.projects = claimSentryLinks(this.projects, owner).map((p) =>
-			p.path === owner.path ? owner : p
+		this.edited(
+			claimSentryLinks(this.projects, owner).map((p) => (p.path === owner.path ? owner : p))
 		);
 	}
 
 	async removeProject(path: string): Promise<void> {
 		await this.transport.invoke('remove_project', { path });
-		this.projects = this.projects.filter((p) => p.path !== path);
+		this.edited(this.projects.filter((p) => p.path !== path));
 	}
 
 	/** The subfolders of `path` on the server's machine (its home folder when absent). */

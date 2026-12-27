@@ -99,12 +99,16 @@ export class SentryBoard {
 	async load(): Promise<void> {
 		this.timer ??= setInterval(() => this.tick(), TICK_MS);
 		const accounts = await this.transport.invoke('sentry_accounts', undefined);
-		const known = names(this.accounts.map(accountKey));
+		const known = this.accounts.map(accountKey);
+		const keys = accounts.map(accountKey);
+		const removed = known.some((key) => !keys.includes(key));
+		const added = keys.some((key) => !known.includes(key));
 		this.setAccounts(accounts);
-		// One removed counts too: another account may read the same projects.
-		const same = names(accounts.map(accountKey)).join() === known.join();
-		if (same) this.refreshIfOlder(this.maxAge());
-		else await this.refresh();
+		// The organization or environment picked may have gone with the account.
+		if (removed) this.clearFilters();
+		// One removed is read for too: another account may read the same projects.
+		if (removed || added) await this.refresh();
+		else this.refreshIfOlder(this.maxAge());
 	}
 
 	dispose(): void {

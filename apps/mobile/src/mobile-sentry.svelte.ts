@@ -51,13 +51,14 @@ export class MobileSentry extends SentryBoard {
 
 	/** With the machine's projects: a link made on the desktop since then moves a row. */
 	override async refresh(): Promise<void> {
-		void this.deps.store.loadProjects();
 		await super.refresh();
+		if (this.accounts.length > 0 && !this.error) void this.deps.store.loadProjects();
 	}
 
-	/** Asking for a project was about the issue open then. */
+	/** Leaving an issue ends asking for its project; reading it with another account doesn't. */
 	override select(issue: SentryIssue | null): void {
-		this.linking = null;
+		const asked = this.linking && issueKey(this.linking);
+		this.linking = issue && issueKey(issue) === asked ? issue : null;
 		super.select(issue);
 	}
 
@@ -114,11 +115,16 @@ export class MobileSentry extends SentryBoard {
 		if (this.fixing) return;
 		this.fixing = true;
 		// The desktop may have linked it, or moved its link, since the projects were read.
-		await this.deps.store.loadProjects();
+		const read = await this.deps.store.loadProjects();
 		this.fixing = false;
+		if (!read) {
+			this.deps.notify(`Couldn't start on ${issue.shortId}: the projects couldn't be read`);
+			return;
+		}
 		const project = linkedProject(this.deps.store.projects, issue);
+		const open = this.selected;
 		if (project) await this.startOn(issue, project.path);
-		else if (this.selected && issueKey(this.selected) === issueKey(issue)) this.linking = issue;
+		else if (open && issueKey(open) === issueKey(issue)) this.linking = open;
 	}
 
 	/** Link the project of the issue waiting on it, then fix that issue there. */

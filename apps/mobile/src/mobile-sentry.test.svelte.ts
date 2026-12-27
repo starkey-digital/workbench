@@ -116,6 +116,28 @@ describe('MobileSentry', () => {
 		expect(sentry.failures).toEqual([]);
 	});
 
+	it('drops the filters with an account that is gone', async () => {
+		const other = { ...account, id: 'b' };
+		transport.mockInvoke('sentry_accounts', () => [account, other]);
+		await sentry.load();
+		sentry.setFilter({ org: 'beta' });
+		await sentry.load();
+		expect(sentry.filter.org).toBe('beta');
+		transport.mockInvoke('sentry_accounts', () => [account]);
+		await sentry.load();
+		expect(sentry.filter.org).toBeNull();
+		expect(ids()).toEqual(['1', '2']);
+	});
+
+	it('asks a machine without accounts for nothing more', async () => {
+		const listed = vi.fn(() => saved);
+		transport.mockInvoke('list_projects', listed);
+		transport.mockInvoke('sentry_accounts', () => []);
+		await sentry.load();
+		await vi.advanceTimersByTimeAsync(60 * 60_000);
+		expect(listed).not.toHaveBeenCalled();
+	});
+
 	it('goes Back from a project to the projects, then away', () => {
 		sentry.show();
 		sentry.showProject(sentry.rows[0].key);
@@ -175,6 +197,30 @@ describe('MobileSentry', () => {
 		await sentry.fix(sentry.issues[0]);
 		expect(sentry.linking).toBeNull();
 		expect(start).toHaveBeenCalledWith('/old', expect.any(String), 'Fix it');
+	});
+
+	it('starts nothing when the links could not be read', async () => {
+		saved = [{ ...saved[0], sentryProjects: [link] }, saved[1]];
+		store.projects = saved;
+		transport.mockInvoke('list_projects', () => Promise.reject(new Error('offline')));
+		sentry.select(sentry.issues[0]);
+		await sentry.fix(sentry.issues[0]);
+		expect(start).not.toHaveBeenCalled();
+		expect(sentry.linking).toBeNull();
+		expect(sentry.fixing).toBe(false);
+		expect(notify).toHaveBeenCalledWith(expect.stringContaining("projects couldn't be read"));
+	});
+
+	it('keeps asking for the project when another account reads the issue', async () => {
+		const first = sentry.issues.find((i) => i.id === '1')!;
+		sentry.select(first);
+		await sentry.fix(first);
+		transport.mockInvoke('sentry_overview', () => ({
+			...overview(),
+			issues: [{ ...issue('1'), accountId: 'b' }]
+		}));
+		await sentry.refresh();
+		expect(sentry.linking).toMatchObject({ id: '1', accountId: 'b' });
 	});
 
 	it('stops asking for a project once its issue is left', async () => {
