@@ -61,6 +61,10 @@ fn every_tool_has_a_closed_object_schema() {
     assert_eq!(
         names,
         [
+            "list_projects",
+            "create_project",
+            "add_project",
+            "clone_project",
             "create_worktree",
             "start_worker",
             "list_workers",
@@ -113,7 +117,7 @@ fn a_worker_without_a_session_reports_its_pane() {
 }
 
 #[tokio::test]
-async fn a_sandboxed_coordinator_makes_no_worktree_and_no_codex_worker() {
+async fn a_sandboxed_coordinator_adds_no_project_and_stays_in_its_own() {
     let workspace = crate::workspace::WorkspaceService::default();
     let applied = workspace
         .command(workbench_core::workspace::Command::NewSession {
@@ -137,6 +141,7 @@ async fn a_sandboxed_coordinator_makes_no_worktree_and_no_codex_worker() {
     let tools = super::Tools {
         workspace: workspace.clone(),
         agents: crate::agent::AgentManager::default(),
+        projects: crate::changes::Changes::default(),
         coordinator: applied.pane_id.unwrap(),
         sandboxed: true,
     };
@@ -146,6 +151,22 @@ async fn a_sandboxed_coordinator_makes_no_worktree_and_no_codex_worker() {
         .await
         .unwrap_err();
     assert!(format!("{worktree:#}").contains("sandbox"), "{worktree:#}");
+    let tmp = tempfile::tempdir().unwrap();
+    for (name, arguments) in [
+        (
+            "create_project",
+            json!({ "name": "new", "parent": tmp.path() }),
+        ),
+        ("add_project", json!({ "path": tmp.path() })),
+        (
+            "clone_project",
+            json!({ "url": tmp.path(), "parent": tmp.path(), "folder": "new" }),
+        ),
+    ] {
+        let refused = tools.clone().call(name, arguments).await.unwrap_err();
+        assert!(format!("{refused:#}").contains("sandbox"), "{refused:#}");
+    }
+    assert!(!tmp.path().join("new").exists());
     let codex = tools
         .call("start_worker", json!({ "agent": "codex", "prompt": "go" }))
         .await

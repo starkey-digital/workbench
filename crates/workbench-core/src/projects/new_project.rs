@@ -68,6 +68,27 @@ pub fn create_folder(req: CreateFolderRequest) -> Result<String> {
     Ok(path)
 }
 
+/// `create_folder`, then registers it as a project named after it.
+pub fn create(req: CreateFolderRequest) -> Result<ProjectConfig> {
+    let dest = PathBuf::from(create_folder(req)?);
+    register(&dest, String::new())
+}
+
+/// Registers `dest`, a folder made a moment ago: a failed add leaves nothing
+/// behind to block a retry.
+fn register(dest: &Path, name: String) -> Result<ProjectConfig> {
+    let added = add(ProjectEdit {
+        path: dest.to_string_lossy().into_owned(),
+        name,
+        group: None,
+        claude_account_id: None,
+    });
+    if added.is_err() {
+        let _ = fs::remove_dir_all(dest);
+    }
+    added
+}
+
 /// The folder a clone of `url` gets by default, as `git clone` names it.
 fn repo_folder(url: &str) -> &str {
     let url = url.trim_end_matches(['/', '\\']);
@@ -105,20 +126,12 @@ pub fn clone(req: CloneProjectRequest) -> Result<ProjectConfig> {
         .unwrap_or_else(|| repo_folder(url));
     let dest = new_child(&parent, folder)?;
     fs::create_dir_all(&parent)?;
-    let added = crate::git::clone_repo(url, &dest.to_string_lossy()).and_then(|()| {
-        add(ProjectEdit {
-            path: dest.to_string_lossy().into_owned(),
-            name: req.name.unwrap_or_default(),
-            group: None,
-            claude_account_id: None,
-        })
-    });
-    // `dest` didn't exist before: a killed clone or a failed add leaves nothing behind
-    // to block a retry.
-    if added.is_err() {
+    if let Err(e) = crate::git::clone_repo(url, &dest.to_string_lossy()) {
+        // `dest` didn't exist before: a killed clone leaves nothing behind either.
         let _ = fs::remove_dir_all(&dest);
+        return Err(e);
     }
-    added
+    register(&dest, req.name.unwrap_or_default())
 }
 
 #[cfg(test)]

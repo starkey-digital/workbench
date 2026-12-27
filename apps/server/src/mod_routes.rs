@@ -90,6 +90,7 @@ fn coordinator(state: &AppState, headers: &HeaderMap) -> ApiResult<crate::worker
     Ok(crate::workers::Tools {
         workspace: state.workspace.clone(),
         agents: state.agents.clone(),
+        projects: state.projects.clone(),
         coordinator: pane,
         sandboxed,
     })

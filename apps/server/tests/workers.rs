@@ -1,8 +1,9 @@
 //! The worker tools (`/mod/tools`): a coordinator's terminal token, with the
 //! tools key its `claude` was launched with (its `--settings` file), claimed
 //! once by its plugin, starts, reads, prompts, waits on and stops
-//! workers, reaches no one else's, and a worker starts none of its own. Its own test binary because it sets
-//! process-global env.
+//! workers, reaches no one else's, and a worker starts none of its own. It
+//! also adds projects and starts workers in them. Its own test binary because
+//! it sets process-global env.
 #![cfg(unix)]
 
 mod support;
@@ -94,7 +95,7 @@ impl Agent {
         assert!(link["envKey"].is_null(), "and its terminal's env has none");
         let (status, body) = claim(&url, &token, &key).await;
         assert_eq!(status, 200, "{body}");
-        assert_eq!(body["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(body["tools"].as_array().unwrap().len(), 11);
         let settings = std::fs::read_to_string(field("settings")).unwrap();
         assert!(
             !settings.contains(&key),
@@ -295,6 +296,8 @@ async fn a_coordinator_drives_only_its_own_workers() {
         .await;
     assert!(none.contains("no workers"), "{none}");
 
+    projects_are_added_and_worked_in(&coordinator, &managers, tmp.path()).await;
+
     // A second claim means another process has the key: it's withdrawn.
     assert_eq!(
         claim(&stranger.url, &stranger.token, &stranger.key).await.0,
@@ -304,4 +307,116 @@ async fn a_coordinator_drives_only_its_own_workers() {
         .post_call(&stranger.key, "list_workers", json!({}))
         .await;
     assert_eq!(withdrawn.status(), 403);
+}
+
+async fn projects_are_added_and_worked_in(coordinator: &Agent, managers: &Managers, root: &Path) {
+    let mut changes = managers.projects.subscribe();
+    let parent = root.join("repos");
+    std::fs::create_dir(&parent).unwrap();
+    let new = parent.join("new-app");
+
+    let unknown = coordinator
+        .refused(
+            "start_worker",
+            json!({ "agent": "claude", "prompt": "x", "project_path": new }),
+        )
+        .await;
+    assert!(unknown.contains("not a project"), "{unknown}");
+
+    let made = coordinator
+        .ok(
+            "create_project",
+            json!({ "name": "new-app", "parent": parent }),
+        )
+        .await;
+    assert_eq!(made["name"], "new-app");
+    assert_eq!(made["path"], json!(new));
+    assert!(new.join(".git").is_dir());
+    assert!(
+        changes.has_changed().unwrap(),
+        "the desktop reloads its list"
+    );
+    changes.mark_unchanged();
+    let taken = coordinator
+        .refused(
+            "create_project",
+            json!({ "name": "new-app", "parent": parent }),
+        )
+        .await;
+    assert!(taken.contains("already exists"), "{taken}");
+
+    let started = coordinator
+        .ok(
+            "start_worker",
+            json!({ "agent": "claude", "prompt": "scaffold it", "project_path": new }),
+        )
+        .await;
+    let id = started["id"].as_str().unwrap();
+    let waited = coordinator
+        .ok(
+            "wait_for_workers",
+            json!({ "ids": [id], "timeout_seconds": 30 }),
+        )
+        .await;
+    assert_eq!(waited["workers"][0]["status"], "idle", "{waited}");
+    assert_eq!(waited["workers"][0]["folder"], json!(new));
+    coordinator.ok("stop_worker", json!({ "id": id })).await;
+
+    let git = |args: &[&str]| {
+        let ran = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&new)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+    };
+    git(&["commit", "--allow-empty", "-m", "first"]);
+    let worktree = coordinator
+        .ok(
+            "create_worktree",
+            json!({ "branch": "feat/x", "base": "HEAD", "project_path": new }),
+        )
+        .await;
+    let started = coordinator
+        .ok(
+            "start_worker",
+            json!({ "agent": "claude", "prompt": "go", "project_path": new, "worktree_path": worktree["path"] }),
+        )
+        .await;
+    let id = started["id"].as_str().unwrap();
+    let pane = managers.workspace.panes(|p| p.id == id).remove(0);
+    assert_eq!(Path::new(&pane.project_path), new);
+    // Git lists it with symlinks resolved (macOS's /var).
+    assert_eq!(
+        Path::new(&pane.worktree_path.unwrap()),
+        std::fs::canonicalize(worktree["path"].as_str().unwrap()).unwrap()
+    );
+    coordinator.ok("stop_worker", json!({ "id": id })).await;
+
+    let cloned = coordinator
+        .ok(
+            "clone_project",
+            json!({ "url": new, "parent": parent, "folder": "copy" }),
+        )
+        .await;
+    assert_eq!(cloned["path"], json!(parent.join("copy")));
+    assert!(changes.has_changed().unwrap());
+
+    let existing = root.join("existing");
+    std::fs::create_dir(&existing).unwrap();
+    coordinator
+        .ok(
+            "add_project",
+            json!({ "path": existing, "name": "Existing" }),
+        )
+        .await;
+    let listed = coordinator.ok("list_projects", json!({})).await;
+    let names: Vec<_> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["test", "new-app", "copy", "Existing"]);
 }

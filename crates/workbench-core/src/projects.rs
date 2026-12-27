@@ -184,7 +184,8 @@ fn apply(
     Ok(project)
 }
 
-fn same_folder(a: &str, b: &str) -> bool {
+/// Whether both name one folder, symlinks resolved (git lists worktrees that way).
+pub fn same_folder(a: &str, b: &str) -> bool {
     a == b
         || matches!(
             (std::fs::canonicalize(a), std::fs::canonicalize(b)),
