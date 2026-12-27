@@ -193,8 +193,11 @@ describe('MobileSentry', () => {
 
 	it('starts where the desktop linked it since the projects were read', async () => {
 		saved = [saved[0], { ...saved[1], sentryProjects: [link] }];
+		sentry.showProject(sentry.rows[0].key);
 		sentry.select(sentry.issues[0]);
 		await sentry.fix(sentry.issues[0]);
+		// The row it was picked from is /old's now.
+		expect(ids()).toEqual(['1', '2']);
 		expect(sentry.linking).toBeNull();
 		expect(start).toHaveBeenCalledWith('/old', expect.any(String), 'Fix it');
 	});

@@ -76,9 +76,12 @@ export class SentryBoard {
 	);
 	/** Every unresolved issue read, whatever the filter. */
 	readonly unresolved = $derived(this.overview.issues);
-	readonly issues = $derived.by(() =>
-		filterIssues(this.unresolved, this.workbenchProjects(), this.filter, this.sort)
-	);
+	readonly issues = $derived.by(() => {
+		// A row picked goes when its Sentry project is linked elsewhere: that hides nothing.
+		const row = this.rows.find((r) => r.key === this.filter.row)?.key ?? null;
+		const filter = { ...this.filter, row };
+		return filterIssues(this.unresolved, this.workbenchProjects(), filter, this.sort);
+	});
 	readonly problemCount = $derived(this.unresolved.filter(problemOf).length);
 	readonly orgs = $derived(names(this.projects.map((p) => p.org)));
 	readonly environments = $derived(names(this.projects.flatMap((p) => p.environments)));

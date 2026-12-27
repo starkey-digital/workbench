@@ -45,8 +45,9 @@ export class ControlPlaneStore {
 	private worktreeCalls = 0;
 	/** The newest call whose answer counts, by path: an older one can't undo what came after it. */
 	private worktreesAsOf: Record<string, number> = {};
-	/** Project edits saved so far. */
-	private projectEdits = 0;
+	private projectCalls = 0;
+	/** The newest project read whose answer counts; an edit saved here makes the ones before it too old. */
+	private projectsAsOf = 0;
 	/** Calls started so far, and how many had started when `error` was set. */
 	private runs = 0;
 	private errorAt = 0;
@@ -79,18 +80,19 @@ export class ControlPlaneStore {
 		this.loading = false;
 	}
 
-	/** Answers whether the list was read. One asked for before an edit was saved may miss it, so it's read again. */
+	/** Answers whether the list was read. An answer that is already too old is asked for again. */
 	async loadProjects(): Promise<boolean> {
-		const edits = this.projectEdits;
+		const call = ++this.projectCalls;
 		const projects = await this.run(() => this.transport.invoke('list_projects', undefined));
 		if (!projects) return false;
-		if (edits !== this.projectEdits) return this.loadProjects();
+		if (call <= this.projectsAsOf) return this.loadProjects();
+		this.projectsAsOf = call;
 		this.projects = projects;
 		return true;
 	}
 
 	private edited(projects: ProjectConfig[]): void {
-		this.projectEdits += 1;
+		this.projectsAsOf = this.projectCalls;
 		this.projects = projects;
 	}
 

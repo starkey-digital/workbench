@@ -33,6 +33,14 @@ describe('ControlPlaneStore', () => {
 		expect(await reading).toBe(true);
 		expect(store.projects).toEqual([a, b]);
 
+		transport.mockInvoke('list_projects', () => new Promise((resolve) => (answer = resolve)));
+		const slow = store.loadProjects();
+		transport.mockInvoke('list_projects', () => [a, b]);
+		await store.loadProjects();
+		answer([a]);
+		await slow;
+		expect(store.projects).toEqual([a, b]);
+
 		transport.mockInvoke('list_projects', () => Promise.reject(new Error('offline')));
 		expect(await store.loadProjects()).toBe(false);
 		expect(store.projects).toEqual([a, b]);
