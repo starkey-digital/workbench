@@ -1,11 +1,14 @@
-import type { ProjectConfig } from '$types/workbench';
 import type {
+	ProjectConfig,
+	SentryException,
+	SentryFrame,
 	SentryIssue,
 	SentryOverview,
+	SentryPeriod,
 	SentryProject,
 	SentryProjectRef,
 	SentryTrend
-} from '$types/sentry';
+} from '@workbench/types';
 
 /** Sentry's substatuses that say something changed, worst first. */
 export const PROBLEMS = ['escalating', 'regressed', 'new'] as const;
@@ -19,6 +22,23 @@ export const PROBLEM_TONE: Record<Problem, string> = {
 
 export type IssueKind = 'all' | 'problems' | Problem;
 export type IssueSort = 'lastSeen' | 'events' | 'users';
+
+export const PERIOD_LABELS: Record<SentryPeriod, string> = {
+	'24h': 'Last 24 hours',
+	'14d': 'Last 14 days'
+};
+export const KIND_LABELS: Record<IssueKind, string> = {
+	all: 'All unresolved',
+	problems: 'Changed for the worse',
+	escalating: 'Escalating',
+	regressed: 'Regressed',
+	new: 'New'
+};
+export const SORT_LABELS: Record<IssueSort, string> = {
+	lastSeen: 'Last seen',
+	events: 'Most events',
+	users: 'Most users'
+};
 
 export interface IssueFilter {
 	org: string | null;
@@ -118,10 +138,23 @@ export function rowKey(projects: ProjectConfig[], ref: SentryProjectRef): string
 	return linkedProject(projects, ref)?.path ?? sentryKey(ref);
 }
 
-/** Every project, the ones where something changed first, then the loudest. */
-export function projectRows(overview: SentryOverview, projects: ProjectConfig[]): ProjectRow[] {
-	const sources = groupBy(overview.projects, (p) => rowKey(projects, p));
-	const issues = groupBy(overview.issues, (i) => rowKey(projects, i));
+/** A row's key as the links are now: an unlinked Sentry project may have been linked since. */
+export function currentRow(projects: ProjectConfig[], key: string): string {
+	return projects.find((p) => p.sentryProjects?.some((r) => sentryKey(r) === key))?.path ?? key;
+}
+
+/**
+ * Every project, the ones where something changed first, then the loudest. With
+ * `org`, only that organization's Sentry projects and issues count.
+ */
+export function projectRows(
+	overview: SentryOverview,
+	projects: ProjectConfig[],
+	org: string | null = null
+): ProjectRow[] {
+	const inOrg = (item: SentryProjectRef) => !org || item.org === org;
+	const sources = groupBy(overview.projects.filter(inOrg), (p) => rowKey(projects, p));
+	const issues = groupBy(overview.issues.filter(inOrg), (i) => rowKey(projects, i));
 	return Object.entries(sources)
 		.map(([key, sources]): ProjectRow => {
 			const project = linkedProject(projects, sources[0]);
@@ -157,11 +190,12 @@ export function filterIssues(
 	filter: IssueFilter,
 	sort: IssueSort
 ): SentryIssue[] {
+	const row = filter.row && currentRow(projects, filter.row);
 	return issues
 		.filter(
 			(i) =>
 				(!filter.org || i.org === filter.org) &&
-				(!filter.row || rowKey(projects, i) === filter.row) &&
+				(!row || rowKey(projects, i) === row) &&
 				(filter.kind === 'all' ||
 					(filter.kind === 'problems' ? problemOf(i) !== null : i.substatus === filter.kind))
 		)
@@ -180,4 +214,14 @@ export function compact(count: number): string {
 	return Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(
 		count
 	);
+}
+
+/** A stack without its library frames, unless `all` or it has nothing else. */
+export function visibleFrames(frames: SentryFrame[], all: boolean): SentryFrame[] {
+	return all || !frames.some((f) => f.inApp) ? frames : frames.filter((f) => f.inApp);
+}
+
+/** Whether `visibleFrames` leaves any out of these stacks. */
+export function hidesFrames(exceptions: SentryException[]): boolean {
+	return exceptions.some((e) => visibleFrames(e.frames, false).length < e.frames.length);
 }

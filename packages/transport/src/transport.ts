@@ -38,6 +38,13 @@ import type {
 	ProjectConfig,
 	ProjectEdit,
 	ProjectRefreshRequestedEvent,
+	SentryAccountInfo,
+	SentryIssueDetail,
+	SentryIssueTarget,
+	SentryOverview,
+	SentryPeriod,
+	SentryProjectRef,
+	SentryStatus,
 	WorkspaceCommand,
 	WorkspaceCommandResult,
 	WorktreeInfo
@@ -88,6 +95,22 @@ export interface ControlPlaneCommands {
 	host_update_status: { args: { fresh?: boolean } | void; result: HostUpdateStatus };
 	/** Server only: install the reviewed `version`; the host restarts. 501 from a standalone server. */
 	host_update_install: { args: { version?: string } | void; result: HostUpdateStarted };
+
+	// Sentry, read by the backend with its saved accounts; their tokens stay there.
+	sentry_accounts: { args: void; result: SentryAccountInfo[] };
+	sentry_overview: {
+		args: { period: SentryPeriod; environment: string | null };
+		result: SentryOverview;
+	};
+	sentry_issue: { args: SentryIssueTarget; result: SentryIssueDetail };
+	sentry_set_status: { args: SentryIssueTarget & { status: SentryStatus }; result: void };
+	/** Writes the issue out on that machine; answers the prompt for a session on it. */
+	sentry_fix_prompt: { args: SentryIssueTarget; result: string };
+	/** Server only: link a Sentry project to the project at `path`, off any other; answers the project. */
+	link_sentry_project: {
+		args: { path: string; link: SentryProjectRef };
+		result: ProjectConfig;
+	};
 
 	// The right sidebar (git, GitHub, Scripts). `path` is the folder (a project or
 	// one of its worktrees); a remote client also sends `projectPath` when they differ.

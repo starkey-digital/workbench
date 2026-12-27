@@ -9,6 +9,10 @@
 		".": {
 			"svelte": "./src/index.ts",
 			"default": "./src/index.ts"
+		},
+		"./sentry": {
+			"svelte": "./src/sentry/index.ts",
+			"default": "./src/sentry/index.ts"
 		}
 	},
 	"scripts": {

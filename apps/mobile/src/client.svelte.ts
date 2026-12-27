@@ -22,6 +22,7 @@ import { HomeView } from './home-view.svelte.ts';
 import { findPane, paneEntries, paneTitle, type PaneEntry } from './panes.ts';
 import { PaneScreens } from './pane-screens.svelte.ts';
 import { MobileFiles } from './mobile-files.svelte.ts';
+import { MobileSentry } from './mobile-sentry.svelte.ts';
 import { PairingScan, type QrScanner } from './qr-scan.svelte.ts';
 import { WorkspaceRemote } from './remote.svelte.ts';
 import { verifyServer } from './server-check.ts';
@@ -66,6 +67,8 @@ export class MobileClient {
 	accountId = $state<string | undefined>(undefined);
 	/** The connected host's version and update; null while disconnected. */
 	hostUpdate = $state.raw<HostUpdate | null>(null);
+	/** The connected host's Sentry issues; null while disconnected. */
+	sentry = $state.raw<MobileSentry | null>(null);
 	connecting = $state(false);
 	/** The saved machine a connect is in flight to (null for one not saved yet). */
 	connectingTo = $state<string | null>(null);
@@ -226,6 +229,17 @@ export class MobileClient {
 			this.store = next;
 			this.hostUpdate = new HostUpdate(controlPlane);
 			void this.hostUpdate.check();
+			const live = this.live();
+			this.sentry = new MobileSentry(controlPlane, {
+				store: next,
+				start: async (projectPath, label, prompt) => {
+					if (live()) await this.newSession('claude', { projectPath }, { label, prompt });
+				},
+				notify: (text) => {
+					if (live()) this.notice = text;
+				}
+			});
+			this.loadSentry();
 			const remote = new WorkspaceRemote(controlPlane);
 			this.remote = remote;
 			remote.onChange = () => {
@@ -244,6 +258,11 @@ export class MobileClient {
 		} finally {
 			if (!superseded()) this.endConnecting();
 		}
+	}
+
+	/** Quiet: an older host has no Sentry routes, and one that didn't answer is asked again on wake. */
+	private loadSentry(): void {
+		this.sentry?.load().catch(() => {});
 	}
 
 	/** Each spawn's notice (a prompt the host's shell couldn't take), once. */
@@ -345,6 +364,8 @@ export class MobileClient {
 		this.connection = null;
 		this.controlPlane = null;
 		this.hostUpdate = null;
+		this.sentry?.dispose();
+		this.sentry = null;
 		this.accounts = [];
 		this.defaultAccountName = defaultAccountName(null);
 		this.accountId = undefined;
@@ -382,6 +403,7 @@ export class MobileClient {
 				void this.store?.refresh();
 				void this.hostUpdate?.check();
 				void this.loadAccounts();
+				this.loadSentry();
 			}
 		};
 		document.addEventListener('visibilitychange', wake);
@@ -430,7 +452,7 @@ export class MobileClient {
 	private async newSession(
 		kind: PaneKind,
 		{ projectPath, worktreePath }: Folder,
-		opts: { resume?: string; accountId?: string },
+		opts: { resume?: string; accountId?: string; label?: string; prompt?: string },
 		view?: ClaudeView
 	): Promise<void> {
 		if (!this.remote || !this.screens.begin(kind)) return;
@@ -450,6 +472,8 @@ export class MobileClient {
 				...(branch ? { branch } : {}),
 				kind,
 				...(opts.resume ? { resume: opts.resume } : {}),
+				...(opts.label ? { label: opts.label } : {}),
+				...(opts.prompt ? { prompt: opts.prompt } : {}),
 				...(accountId ? { accountId } : {}),
 				...(kind === 'codex' ? { codexMode: 'appServer' as const } : {})
 			},
@@ -589,11 +613,12 @@ export class MobileClient {
 		this.answerHolds[requestId] = hold;
 	}
 
-	/** Reload the projects, the workspaces and the host's update. */
+	/** Reload the projects, the workspaces, the host's update and its Sentry accounts. */
 	refreshAll(): void {
 		void this.store?.refresh();
 		void this.remote?.refresh();
 		void this.loadAccounts();
 		void this.hostUpdate?.check();
+		this.loadSentry();
 	}
 }

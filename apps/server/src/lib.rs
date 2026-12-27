@@ -18,6 +18,7 @@ pub mod hook_bridge;
 pub mod host;
 pub mod mod_routes;
 pub mod routes;
+pub mod sentry_routes;
 pub mod state;
 pub mod terminal;
 pub mod transfer_routes;

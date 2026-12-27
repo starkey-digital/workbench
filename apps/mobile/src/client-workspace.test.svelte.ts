@@ -173,6 +173,41 @@ describe('MobileClient on a host with the workspace API', () => {
 		]);
 	});
 
+	it('fixes a Sentry issue in its linked project, on the machine it was asked on only', async () => {
+		const link = { server: 'https://sentry.io', org: 'acme', project: 'web' };
+		const { c } = await connected({
+			'/projects': () => jsonResponse([{ name: 'repo', path: '/repo', sentryProjects: [link] }]),
+			'/sentry/accounts': () => jsonResponse([{ id: 'a', name: 'Work', server: link.server }]),
+			'/sentry/overview': () =>
+				jsonResponse({
+					projects: [],
+					issues: [{ ...link, accountId: 'a', id: '7', shortId: 'WEB-7', lastSeen: '', trend: [] }],
+					truncated: [],
+					failures: []
+				}),
+			'/sentry/fix-prompt': () => jsonResponse('Fix WEB-7')
+		});
+		await vi.waitFor(() => expect(c.sentry?.issues).toHaveLength(1));
+		const sentry = c.sentry!;
+		await sentry.fix(sentry.issues[0]);
+		expect(commands).toEqual([
+			{
+				type: 'newSession',
+				kind: 'claude',
+				projectPath: '/repo',
+				projectName: 'repo',
+				label: 'WEB-7',
+				prompt: 'Fix WEB-7'
+			}
+		]);
+
+		const late = sentry.fix(sentry.issues[0]);
+		c.disconnect();
+		await late;
+		expect(commands).toHaveLength(1);
+		expect(c.sentry).toBeNull();
+	});
+
 	it('closes the screen when its pane leaves the snapshot', async () => {
 		const { c } = await connected();
 		snapshot(1, workspace(pane('p1'), pane('p2')));

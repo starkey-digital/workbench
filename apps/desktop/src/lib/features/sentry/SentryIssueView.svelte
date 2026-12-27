@@ -5,8 +5,8 @@
 	import { formatRelativeTime } from '$lib/utils/format';
 	import { openUrl } from '$lib/utils/open-url';
 	import { getSentryStore } from '$stores/context';
-	import type { SentryFrame, SentryIssue } from '$types/sentry';
-	import { compact } from './sentry-view';
+	import type { SentryIssue } from '$types/sentry';
+	import { compact, hidesFrames, visibleFrames } from '@workbench/control-plane-ui/sentry';
 	import SentryFixButton from './SentryFixButton.svelte';
 
 	/** One issue with its latest event; key it by the issue. */
@@ -17,11 +17,7 @@
 
 	/** Library frames are hidden until asked for, unless there is nothing else. */
 	let showLibrary = $state(false);
-	const visible = (frames: SentryFrame[]) =>
-		showLibrary || !frames.some((f) => f.inApp) ? frames : frames.filter((f) => f.inApp);
-	const hasHidden = $derived(
-		detail?.exceptions.some((e) => e.frames.some((f) => f.inApp) && e.frames.some((f) => !f.inApp))
-	);
+	const hasHidden = $derived(!!detail && hidesFrames(detail.exceptions));
 
 	const facts = $derived(
 		detail
@@ -122,7 +118,7 @@
 						{/if}
 					</div>
 					<ol class="mt-1.5 overflow-hidden rounded-md border border-wb-hair">
-						{#each visible(exception.frames) as frame, f (f)}
+						{#each visibleFrames(exception.frames, showLibrary) as frame, f (f)}
 							<li class="border-b border-wb-hair-soft last:border-b-0">
 								<p class="bg-wb-panel2 px-2 py-1 font-mono text-[11px] break-all text-wb-ink-mute">
 									<span class="text-wb-ink">{frame.function || '(anonymous)'}</span>

@@ -4,7 +4,7 @@
 	import { iconButton } from '$features/sidebar/styles';
 	import { getSentryStore } from '$stores/context';
 	import type { SentryProjectRef } from '$types/sentry';
-	import { sentryKey } from './sentry-view';
+	import { sentryKey } from '@workbench/control-plane-ui/sentry';
 
 	/** The Sentry projects a Workbench project is linked to, in its dialog. */
 	let {

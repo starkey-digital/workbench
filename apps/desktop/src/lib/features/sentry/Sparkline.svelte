@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { SentryPeriod, SentryTrend } from '$types/sentry';
-	import { compact } from './sentry-view';
+	import { compact } from '@workbench/control-plane-ui/sentry';
 
 	/** Events per bucket, scaled to this line's own peak. */
 	let { trend, period }: { trend: SentryTrend; period: SentryPeriod } = $props();

@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import type { ProjectConfig } from '$types/workbench';
-import type { SentryIssue, SentryProject } from '$types/sentry';
+import type {
+	ProjectConfig,
+	SentryFrame,
+	SentryIssue,
+	SentryOverview,
+	SentryProject
+} from '@workbench/types';
 import {
 	claimSentryLinks,
 	filterIssues,
+	hidesFrames,
 	keepUnread,
 	names,
 	projectRows,
 	sentryKey,
+	visibleFrames,
 	type IssueFilter
-} from './sentry-view';
+} from './sentry-view.ts';
 
 const server = 'https://sentry.io';
 
@@ -93,6 +100,21 @@ describe('projectRows', () => {
 		expect(projectRows(overview, [shop]).map((r) => r.name)).toEqual(['Shop', 'noisy', 'quiet']);
 	});
 
+	it('counts only the picked organization', () => {
+		const both = { ...shop, sentryProjects: [ref('shop-web'), { ...ref('api'), org: 'beta' }] };
+		const mixed: SentryOverview = {
+			...overview,
+			projects: [source('shop-web'), { ...source('api'), org: 'beta' }],
+			issues: [issue('1', 'api', { org: 'beta', substatus: 'new', events: 4 })]
+		};
+		expect(projectRows(mixed, [both], 'acme')).toMatchObject([
+			{ key: '/shop', detail: 'acme/shop-web', open: 0, events: 0, problemCount: 0 }
+		]);
+		expect(projectRows(mixed, [both], 'beta')).toMatchObject([
+			{ key: '/shop', detail: 'beta/api', open: 1, events: 4, problemCount: 1 }
+		]);
+	});
+
 	it('keeps an unlinked Sentry project on a row of its own', () => {
 		const row = projectRows(overview, []).find((r) => r.name === 'shop-web');
 		expect(row).toMatchObject({ key: sentryKey(ref('shop-web')), path: undefined, open: 1 });
@@ -113,6 +135,9 @@ describe('filterIssues', () => {
 	it('filters by organization, project row and what changed', () => {
 		expect(ids({ org: 'beta' })).toEqual(['other']);
 		expect(ids({ row: '/shop' })).toEqual(['fresh', 'old']);
+		// Picked before it was linked to Shop.
+		expect(ids({ row: sentryKey(ref('shop-web')) })).toEqual(['fresh', 'old']);
+		expect(ids({ row: 'unread' })).toEqual([]);
 		expect(ids({ kind: 'problems' })).toEqual(['fresh', 'other']);
 		expect(ids({ kind: 'new' })).toEqual(['fresh']);
 	});
@@ -184,4 +209,28 @@ describe('claimSentryLinks', () => {
 
 it('names drops repeats and the unnamed environment', () => {
 	expect(names(['prod', '', 'dev', 'prod'])).toEqual(['dev', 'prod']);
+});
+
+describe('visibleFrames', () => {
+	const frame = (name: string, inApp: boolean): SentryFrame => ({
+		function: name,
+		file: '',
+		line: null,
+		inApp,
+		context: []
+	});
+	const own = frame('own', true);
+	const library = frame('library', false);
+
+	it('hides library frames only beside our own', () => {
+		expect(visibleFrames([library, own], false)).toEqual([own]);
+		expect(visibleFrames([library, own], true)).toEqual([library, own]);
+		expect(visibleFrames([library], false)).toEqual([library]);
+	});
+
+	it('says when a stack hides any', () => {
+		const stack = (...frames: SentryFrame[]) => [{ kind: '', value: '', frames }];
+		expect(hidesFrames(stack(library, own))).toBe(true);
+		expect(hidesFrames(stack(library))).toBe(false);
+	});
 });

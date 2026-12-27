@@ -5,6 +5,7 @@ import type {
 	Unsubscribe
 } from './transport.ts';
 import { DEFAULT_TIMEOUT_MS, SLOW_TIMEOUT_MS, withTimeout } from './fetch-timeout.ts';
+import { sentryRequest } from './sentry-routes.ts';
 import { sidebarRequest } from './sidebar-routes.ts';
 import { workspaceMethods, type OpenEventSource } from './workspace.ts';
 
@@ -145,8 +146,8 @@ function toRequest<K extends keyof ControlPlaneCommands>(
 				timeoutMs: SLOW_TIMEOUT_MS
 			};
 		default: {
-			const sidebar = sidebarRequest(String(name), a);
-			if (sidebar) return sidebar;
+			const other = sidebarRequest(String(name), a) ?? sentryRequest(String(name), a);
+			if (other) return other;
 			throw new Error(`HttpTransport: command "${String(name)}" is not supported by the server`);
 		}
 	}

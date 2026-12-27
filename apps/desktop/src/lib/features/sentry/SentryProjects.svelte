@@ -5,23 +5,23 @@
 	import { outlineButton } from '$features/sidebar/styles';
 	import { plural } from '$lib/utils/format';
 	import { getSentryStore } from '$stores/context';
-	import { compact, PROBLEM_TONE, PROBLEMS, type ProjectRow } from './sentry-view';
+	import {
+		compact,
+		PROBLEM_TONE,
+		PROBLEMS,
+		type ProjectRow
+	} from '@workbench/control-plane-ui/sentry';
 	import Sparkline from './Sparkline.svelte';
 
 	const sentry = getSentryStore();
 
-	const rows = $derived(
-		sentry.rows.filter(
-			(r) => !sentry.filter.org || r.sources.some((s) => s.org === sentry.filter.org)
-		)
-	);
-	const busy = $derived(rows.filter((r) => r.open > 0));
-	const quiet = $derived(rows.filter((r) => r.open === 0));
+	const busy = $derived(sentry.shownRows.filter((r) => r.open > 0));
+	const quiet = $derived(sentry.shownRows.filter((r) => r.open === 0));
 	let showQuiet = $state(false);
 </script>
 
 {#snippet projectRow(row: ProjectRow)}
-	{@const picked = sentry.filter.row === row.key}
+	{@const picked = sentry.pickedRow?.key === row.key}
 	<li
 		class={[
 			'flex items-center border-b border-wb-hair-soft pr-3',
