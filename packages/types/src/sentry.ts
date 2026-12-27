@@ -53,6 +53,14 @@ export interface SentryIssue extends SentryProjectRef {
 	trend: SentryTrend;
 }
 
+/** An issue, and the account to read or change it with. */
+export interface SentryIssueTarget {
+	accountId: string;
+	server: string;
+	org: string;
+	issueId: string;
+}
+
 export interface SentryFailure {
 	accountId: string;
 	org: string | null;

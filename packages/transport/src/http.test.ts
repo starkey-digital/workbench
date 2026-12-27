@@ -49,6 +49,34 @@ describe('HttpTransport route mapping', () => {
 		expect(JSON.parse(String(init.body))).toEqual({ id: null });
 	});
 
+	it("maps the Sentry commands to the host's routes", async () => {
+		const f = mockFetch(() => json(null));
+		const t = createHttpTransport({ baseUrl: 'http://host:4317' });
+		const issue = { accountId: 'a', server: 'https://sentry.io', org: 'acme', issueId: '7' };
+		const link = { server: 'https://sentry.io', org: 'acme', project: 'web' };
+		await t.invoke('sentry_accounts', undefined);
+		await t.invoke('sentry_overview', { period: '24h', environment: null });
+		await t.invoke('sentry_overview', { period: '14d', environment: 'production' });
+		await t.invoke('sentry_issue', issue);
+		await t.invoke('sentry_set_status', { ...issue, status: 'resolved' });
+		await t.invoke('sentry_fix_prompt', issue);
+		await t.invoke('link_sentry_project', { path: '/repo', link });
+		const query = 'accountId=a&server=https%3A%2F%2Fsentry.io&org=acme&issueId=7';
+		expect(f.mock.calls.map(([url, init]) => `${init.method} ${url.slice(16)}`)).toEqual([
+			'GET /sentry/accounts',
+			'GET /sentry/overview?period=24h',
+			'GET /sentry/overview?period=14d&environment=production',
+			`GET /sentry/issue?${query}`,
+			'PUT /sentry/status',
+			'POST /sentry/fix-prompt',
+			'PUT /projects/sentry-link'
+		]);
+		const body = (call: number) => JSON.parse(String(f.mock.calls[call][1].body));
+		expect(body(4)).toEqual({ ...issue, status: 'resolved' });
+		expect(body(5)).toEqual(issue);
+		expect(body(6)).toEqual({ path: '/repo', link });
+	});
+
 	it('maps list_projects to GET /projects', async () => {
 		const f = mockFetch(() => json([{ name: 'a', path: '/a' }]));
 		const t = createHttpTransport({ baseUrl: 'http://host:4317' });

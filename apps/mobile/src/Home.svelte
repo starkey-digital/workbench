@@ -2,6 +2,7 @@
 	import { AgentIcon } from '@workbench/ui/agent-icon';
 	import { onMount } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
+	import BugIcon from '@lucide/svelte/icons/bug';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import { shortPath } from '@workbench/chat-ui';
@@ -18,11 +19,16 @@
 	} from './home-format.ts';
 	import { iconButton, primaryButton, secondaryButton } from './controls.ts';
 	import MachinesSheet from './MachinesSheet.svelte';
+	import MenuGroup from './MenuGroup.svelte';
+	import MenuRow from './MenuRow.svelte';
 	import Notice from './Notice.svelte';
 	import { paneTitle } from './panes.ts';
 	import ProjectList from './ProjectList.svelte';
 	import ProjectScreen from './ProjectScreen.svelte';
 	import RunningList from './RunningList.svelte';
+	import { sentrySummary } from './sentry-format.ts';
+	import SentryIssueScreen from './SentryIssueScreen.svelte';
+	import SentryScreen from './SentryScreen.svelte';
 	import SettingsScreen from './SettingsScreen.svelte';
 	import Spinner from './Spinner.svelte';
 
@@ -33,6 +39,7 @@
 	let machinesOpen = $state(false);
 	/** Gone from the host (removed here or anywhere): its screen goes too. */
 	const project = $derived(store.projects.find((p) => p.path === client.home.project));
+	const sentry = $derived(client.sentry);
 	const machineName = $derived(client.machine?.name ?? client.connection?.url ?? '');
 	const hostUpdate = $derived(!!client.hostUpdate?.status?.available);
 	const status = $derived(
@@ -84,7 +91,7 @@
 <!-- Inert while a screen covers it, so focus and screen readers stay on that one. -->
 <div
 	class="screen-fade flex h-full flex-col bg-wb-bg text-wb-ink"
-	inert={!!project || settingsOpen}
+	inert={!!project || settingsOpen || sentry?.open}
 >
 	<header
 		class="flex shrink-0 items-center gap-1.5 border-b border-wb-hair bg-wb-rail pr-1 pl-4"
@@ -209,6 +216,18 @@
 
 		<RunningList {client} {now} {sectionTitle} {runningTasks} />
 
+		{#if sentry && sentry.accounts.length > 0}
+			<MenuGroup>
+				<MenuRow
+					icon={BugIcon}
+					label="Sentry"
+					detail={sentrySummary(sentry)}
+					more
+					onclick={() => sentry.show()}
+				/>
+			</MenuGroup>
+		{/if}
+
 		<ProjectList {client} />
 	</main>
 </div>
@@ -219,6 +238,15 @@
 
 {#if project}
 	<ProjectScreen {client} {project} />
+{/if}
+
+{#if sentry?.open}
+	<SentryScreen {client} {sentry} />
+	{#if sentry.selected}
+		{#key sentry.selected}
+			<SentryIssueScreen {client} {sentry} issue={sentry.selected} />
+		{/key}
+	{/if}
 {/if}
 
 {#if settingsOpen}

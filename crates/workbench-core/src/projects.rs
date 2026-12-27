@@ -7,6 +7,7 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 
+use crate::sentry::types::SentryProjectRef;
 use crate::types::{Folder, FolderListing, ProjectConfig, ProjectEdit, WorkbenchSettings};
 
 pub mod new_project;
@@ -70,6 +71,12 @@ pub fn update(
     crate::config::save_projects(&projects)?;
     then(&before, &after)?;
     Ok(after)
+}
+
+/// Links a Sentry project to the project at `path`, taking it off any other:
+/// each has one owner at most.
+pub fn link_sentry(path: &str, link: SentryProjectRef) -> Result<ProjectConfig> {
+    edit_saved(|projects, _| link_sentry_in(projects, path, link))
 }
 
 /// Unregisters the project at `path` (its folder is untouched), then runs
@@ -141,6 +148,21 @@ fn update_in(
     let before = slot.clone();
     *slot = apply(before.clone(), settings, edit)?;
     Ok((before, slot.clone()))
+}
+
+fn link_sentry_in(
+    projects: &mut [ProjectConfig],
+    path: &str,
+    link: SentryProjectRef,
+) -> Result<ProjectConfig> {
+    let Some(owner) = projects.iter().position(|p| p.path == path) else {
+        return invalid(format!("not a project: {path}"));
+    };
+    for project in projects.iter_mut() {
+        project.sentry_projects.retain(|l| *l != link);
+    }
+    projects[owner].sentry_projects.push(link);
+    Ok(projects[owner].clone())
 }
 
 fn remove_from(projects: &mut Vec<ProjectConfig>, path: &str) -> Result<()> {
@@ -309,7 +331,7 @@ mod tests {
             startup_command: Some("make".into()),
             tasks: vec![],
             claude_account_id: None,
-            sentry_projects: vec![crate::sentry::types::SentryProjectRef {
+            sentry_projects: vec![SentryProjectRef {
                 server: "https://sentry.io".into(),
                 org: "acme".into(),
                 project: "web".into(),
@@ -356,6 +378,28 @@ mod tests {
         change.name = "renamed".into();
         let (_, after) = update_in(&mut projects, &no_accounts, change).unwrap();
         assert_eq!(after.claude_account_id.as_deref(), Some("work"));
+    }
+
+    #[test]
+    fn a_sentry_project_moves_to_the_project_it_is_linked_to() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut projects = vec![];
+        add_to(&mut projects, &settings(), edit(a.path(), "a")).unwrap();
+        add_to(&mut projects, &settings(), edit(b.path(), "b")).unwrap();
+        let link = |project: &str| SentryProjectRef {
+            server: "https://sentry.io".into(),
+            org: "acme".into(),
+            project: project.into(),
+        };
+        let (a, b) = (projects[0].path.clone(), projects[1].path.clone());
+        link_sentry_in(&mut projects, &a, link("web")).unwrap();
+        link_sentry_in(&mut projects, &a, link("api")).unwrap();
+        let after = link_sentry_in(&mut projects, &b, link("web")).unwrap();
+        assert_eq!(after.sentry_projects, vec![link("web")]);
+        assert_eq!(projects[0].sentry_projects, vec![link("api")]);
+
+        assert!(is_invalid(link_sentry_in(&mut projects, "/no", link("web"))));
+        assert_eq!(projects[1].sentry_projects, vec![link("web")]);
     }
 
     #[test]

@@ -6,6 +6,13 @@
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import TrashIcon from '@lucide/svelte/icons/trash-2';
 	import XIcon from '@lucide/svelte/icons/x';
+	import {
+		KIND_LABELS,
+		PERIOD_LABELS,
+		SORT_LABELS,
+		type IssueKind,
+		type IssueSort
+	} from '@workbench/control-plane-ui/sentry';
 	import { Button } from '@workbench/ui/button';
 	import * as Popover from '@workbench/ui/popover';
 	import * as Select from '@workbench/ui/select';
@@ -15,7 +22,6 @@
 	import { formatRelativeTime, plural } from '$lib/utils/format';
 	import { getSentryStore } from '$stores/context';
 	import type { SentryAccountInfo, SentryPeriod } from '$types/sentry';
-	import type { IssueKind, IssueSort } from './sentry-view';
 	import SentryAccountDialog from './SentryAccountDialog.svelte';
 	import SentryIssues from './SentryIssues.svelte';
 	import SentryIssueView from './SentryIssueView.svelte';
@@ -43,19 +49,6 @@
 
 	/** Select values are strings; this one stands for no filter. */
 	const ANY = '*';
-	const PERIODS: Record<SentryPeriod, string> = { '24h': 'Last 24 hours', '14d': 'Last 14 days' };
-	const KINDS: Record<IssueKind, string> = {
-		all: 'All unresolved',
-		problems: 'Changed for the worse',
-		escalating: 'Escalating',
-		regressed: 'Regressed',
-		new: 'New'
-	};
-	const SORTS: Record<IssueSort, string> = {
-		lastSeen: 'Last seen',
-		events: 'Most events',
-		users: 'Most users'
-	};
 </script>
 
 {#snippet picker(
@@ -97,7 +90,9 @@
 		<BugIcon class="size-3.5 text-wb-ink-mute" />
 		<h1 class="mr-2 text-xs font-semibold text-wb-ink">Sentry</h1>
 		{#if sentry.accounts.length > 0}
-			{@render picker('Period', sentry.period, PERIODS, (v) => sentry.setPeriod(v as SentryPeriod))}
+			{@render picker('Period', sentry.period, PERIOD_LABELS, (v) =>
+				sentry.setPeriod(v as SentryPeriod)
+			)}
 			{@render anyOf('All organizations', sentry.orgs, sentry.filter.org, (org) =>
 				sentry.setFilter({ org, row: null })
 			)}
@@ -238,10 +233,15 @@
 							</button>
 						{/if}
 						<div class="flex-1"></div>
-						{@render picker('Which issues', sentry.filter.kind, KINDS, (kind) =>
+						{@render picker('Which issues', sentry.filter.kind, KIND_LABELS, (kind) =>
 							sentry.setFilter({ kind: kind as IssueKind })
 						)}
-						{@render picker('Sort by', sentry.sort, SORTS, (v) => (sentry.sort = v as IssueSort))}
+						{@render picker(
+							'Sort by',
+							sentry.sort,
+							SORT_LABELS,
+							(v) => (sentry.sort = v as IssueSort)
+						)}
 					</div>
 					<SentryIssues />
 				</div>

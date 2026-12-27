@@ -2,7 +2,7 @@
 	import UsersIcon from '@lucide/svelte/icons/users';
 	import { formatRelativeTime, plural } from '$lib/utils/format';
 	import { getSentryStore } from '$stores/context';
-	import { compact, issueKey, PROBLEM_TONE, problemOf } from './sentry-view';
+	import { compact, issueKey, PROBLEM_TONE, problemOf } from '@workbench/control-plane-ui/sentry';
 	import SentryFixButton from './SentryFixButton.svelte';
 	import Sparkline from './Sparkline.svelte';
 

@@ -17,6 +17,21 @@ describe('ControlPlaneStore', () => {
 		expect(store.projects).toEqual([{ name: 'a', path: '/a' }]);
 	});
 
+	it('moves a Sentry project to the project it is linked to', async () => {
+		const link = { server: 'https://sentry.io', org: 'acme', project: 'web' };
+		store.projects = [
+			{ name: 'a', path: '/a', sentryProjects: [link] },
+			{ name: 'b', path: '/b' }
+		];
+		transport.mockInvoke('link_sentry_project', () => ({
+			name: 'b',
+			path: '/b',
+			sentryProjects: [link]
+		}));
+		await store.linkSentry('/b', link);
+		expect(store.projects.map((p) => p.sentryProjects)).toEqual([undefined, [link]]);
+	});
+
 	it('adds, edits and removes one project, keeping the list in step', async () => {
 		store.projects = [{ name: 'a', path: '/a' }];
 		transport.mockInvoke('add_project', (args) => ({ ...(args as { edit: object }).edit }));

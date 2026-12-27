@@ -124,6 +124,7 @@ pub fn router(state: AppState) -> Router {
         )
         .merge(crate::file_routes::router())
         .merge(crate::git_routes::router())
+        .merge(crate::sentry_routes::router())
         .with_state(state)
 }
 

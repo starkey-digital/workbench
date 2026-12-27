@@ -1,11 +1,14 @@
-import type { ProjectConfig } from '$types/workbench';
 import type {
+	ProjectConfig,
+	SentryException,
+	SentryFrame,
 	SentryIssue,
 	SentryOverview,
+	SentryPeriod,
 	SentryProject,
 	SentryProjectRef,
 	SentryTrend
-} from '$types/sentry';
+} from '@workbench/types';
 
 /** Sentry's substatuses that say something changed, worst first. */
 export const PROBLEMS = ['escalating', 'regressed', 'new'] as const;
@@ -19,6 +22,23 @@ export const PROBLEM_TONE: Record<Problem, string> = {
 
 export type IssueKind = 'all' | 'problems' | Problem;
 export type IssueSort = 'lastSeen' | 'events' | 'users';
+
+export const PERIOD_LABELS: Record<SentryPeriod, string> = {
+	'24h': 'Last 24 hours',
+	'14d': 'Last 14 days'
+};
+export const KIND_LABELS: Record<IssueKind, string> = {
+	all: 'All unresolved',
+	problems: 'Changed for the worse',
+	escalating: 'Escalating',
+	regressed: 'Regressed',
+	new: 'New'
+};
+export const SORT_LABELS: Record<IssueSort, string> = {
+	lastSeen: 'Last seen',
+	events: 'Most events',
+	users: 'Most users'
+};
 
 export interface IssueFilter {
 	org: string | null;
@@ -180,4 +200,14 @@ export function compact(count: number): string {
 	return Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(
 		count
 	);
+}
+
+/** A stack without its library frames, unless `all` or it has nothing else. */
+export function visibleFrames(frames: SentryFrame[], all: boolean): SentryFrame[] {
+	return all || !frames.some((f) => f.inApp) ? frames : frames.filter((f) => f.inApp);
+}
+
+/** Whether `visibleFrames` leaves any out of these stacks. */
+export function hidesFrames(exceptions: SentryException[]): boolean {
+	return exceptions.some((e) => visibleFrames(e.frames, false).length < e.frames.length);
 }

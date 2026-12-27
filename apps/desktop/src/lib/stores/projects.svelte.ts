@@ -3,7 +3,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { invoke } from '$lib/transport';
 import type { ProjectConfig } from '$types/workbench';
 import type { SentryProjectRef } from '$types/sentry';
-import { claimSentryLinks, sameSentryProject } from '$features/sentry/sentry-view';
+import { claimSentryLinks, sameSentryProject } from '@workbench/control-plane-ui/sentry';
 import type { WorkspaceStore } from './workspaces.svelte';
 import { log } from '$lib/log';
 

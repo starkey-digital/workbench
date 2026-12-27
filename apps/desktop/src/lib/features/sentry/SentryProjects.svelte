@@ -5,7 +5,12 @@
 	import { outlineButton } from '$features/sidebar/styles';
 	import { plural } from '$lib/utils/format';
 	import { getSentryStore } from '$stores/context';
-	import { compact, PROBLEM_TONE, PROBLEMS, type ProjectRow } from './sentry-view';
+	import {
+		compact,
+		PROBLEM_TONE,
+		PROBLEMS,
+		type ProjectRow
+	} from '@workbench/control-plane-ui/sentry';
 	import Sparkline from './Sparkline.svelte';
 
 	const sentry = getSentryStore();

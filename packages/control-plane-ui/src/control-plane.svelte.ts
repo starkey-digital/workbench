@@ -7,8 +7,10 @@ import type {
 	GitHubRepo,
 	ProjectConfig,
 	ProjectEdit,
+	SentryProjectRef,
 	WorktreeInfo
 } from '@workbench/types';
+import { claimSentryLinks } from './sentry/sentry-view.ts';
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -95,6 +97,15 @@ export class ControlPlaneStore {
 		const project = await this.transport.invoke('update_project', { edit });
 		this.projects = this.projects.map((p) => (p.path === project.path ? project : p));
 		return project;
+	}
+
+	/** Links a Sentry project to the project at `path`, off any other that had it. */
+	async linkSentry(path: string, { server, org, project }: SentryProjectRef): Promise<void> {
+		const link = { server, org, project };
+		const owner = await this.transport.invoke('link_sentry_project', { path, link });
+		this.projects = claimSentryLinks(this.projects, owner).map((p) =>
+			p.path === owner.path ? owner : p
+		);
 	}
 
 	async removeProject(path: string): Promise<void> {

@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { ProjectConfig } from '$types/workbench';
-import type { SentryIssue, SentryProject } from '$types/sentry';
+import type { ProjectConfig, SentryFrame, SentryIssue, SentryProject } from '@workbench/types';
 import {
 	claimSentryLinks,
 	filterIssues,
+	hidesFrames,
 	keepUnread,
 	names,
 	projectRows,
 	sentryKey,
+	visibleFrames,
 	type IssueFilter
-} from './sentry-view';
+} from './sentry-view.ts';
 
 const server = 'https://sentry.io';
 
@@ -184,4 +185,28 @@ describe('claimSentryLinks', () => {
 
 it('names drops repeats and the unnamed environment', () => {
 	expect(names(['prod', '', 'dev', 'prod'])).toEqual(['dev', 'prod']);
+});
+
+describe('visibleFrames', () => {
+	const frame = (name: string, inApp: boolean): SentryFrame => ({
+		function: name,
+		file: '',
+		line: null,
+		inApp,
+		context: []
+	});
+	const own = frame('own', true);
+	const library = frame('library', false);
+
+	it('hides library frames only beside our own', () => {
+		expect(visibleFrames([library, own], false)).toEqual([own]);
+		expect(visibleFrames([library, own], true)).toEqual([library, own]);
+		expect(visibleFrames([library], false)).toEqual([library]);
+	});
+
+	it('says when a stack hides any', () => {
+		const stack = (...frames: SentryFrame[]) => [{ kind: '', value: '', frames }];
+		expect(hidesFrames(stack(library, own))).toBe(true);
+		expect(hidesFrames(stack(library))).toBe(false);
+	});
 });
