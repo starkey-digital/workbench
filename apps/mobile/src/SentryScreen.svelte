@@ -44,7 +44,6 @@
 
 	const busy = $derived(sentry.shownRows.filter((r) => r.open > 0));
 	const quiet = $derived(sentry.shownRows.filter((r) => r.open === 0));
-	const pickedRow = $derived(sentry.rows.find((r) => r.key === sentry.filter.row));
 	const filtered = $derived(
 		!!sentry.filter.org || !!sentry.environment || sentry.filter.kind !== 'all'
 	);
@@ -196,14 +195,14 @@
 						</MenuGroup>
 					{/if}
 				{:else}
-					{#if pickedRow}
+					{#if sentry.pickedRow}
 						<button
 							type="button"
 							class="{secondaryButton} shrink-0 self-start"
-							aria-label="Show every project's issues, not only {pickedRow.name}"
+							aria-label="Show every project's issues, not only {sentry.pickedRow.name}"
 							onclick={() => sentry.setFilter({ row: null })}
 						>
-							<span class="truncate">{pickedRow.name}</span>
+							<span class="truncate">{sentry.pickedRow.name}</span>
 							<XIcon class="size-4.5 shrink-0" />
 						</button>
 					{/if}

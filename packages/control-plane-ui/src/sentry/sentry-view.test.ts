@@ -135,6 +135,9 @@ describe('filterIssues', () => {
 	it('filters by organization, project row and what changed', () => {
 		expect(ids({ org: 'beta' })).toEqual(['other']);
 		expect(ids({ row: '/shop' })).toEqual(['fresh', 'old']);
+		// Picked before it was linked to Shop.
+		expect(ids({ row: sentryKey(ref('shop-web')) })).toEqual(['fresh', 'old']);
+		expect(ids({ row: 'unread' })).toEqual([]);
 		expect(ids({ kind: 'problems' })).toEqual(['fresh', 'other']);
 		expect(ids({ kind: 'new' })).toEqual(['fresh']);
 	});

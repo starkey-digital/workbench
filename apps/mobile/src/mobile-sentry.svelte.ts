@@ -122,11 +122,9 @@ export class MobileSentry extends SentryBoard {
 			return;
 		}
 		const project = linkedProject(this.deps.store.projects, issue);
-		// The open copy may come from another account by now.
-		const open =
-			this.selected && issueKey(this.selected) === issueKey(issue) ? this.selected : null;
-		if (project) await this.startOn(open ?? issue, project.path);
-		else if (open) this.linking = open;
+		const open = this.selected;
+		if (project) await this.startOn(issue, project.path);
+		else if (open && issueKey(open) === issueKey(issue)) this.linking = open;
 	}
 
 	/** Link the project of the issue waiting on it, then fix that issue there. */
@@ -152,7 +150,9 @@ export class MobileSentry extends SentryBoard {
 		if (this.fixing) return;
 		this.fixing = true;
 		try {
-			await this.deps.start(projectPath, issue.shortId, await this.fixPrompt(issue));
+			// A refresh may have read it with another account since.
+			const now = this.unresolved.find((i) => issueKey(i) === issueKey(issue)) ?? issue;
+			await this.deps.start(projectPath, issue.shortId, await this.fixPrompt(now));
 		} catch (e) {
 			this.deps.notify(`Couldn't start on ${issue.shortId}: ${errorText(e)}`);
 		} finally {

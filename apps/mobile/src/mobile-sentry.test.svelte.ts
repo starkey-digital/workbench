@@ -197,6 +197,7 @@ describe('MobileSentry', () => {
 		sentry.select(sentry.issues[0]);
 		await sentry.fix(sentry.issues[0]);
 		// The row it was picked from is /old's now.
+		expect(sentry.pickedRow?.path).toBe('/old');
 		expect(ids()).toEqual(['1', '2']);
 		expect(sentry.linking).toBeNull();
 		expect(start).toHaveBeenCalledWith('/old', expect.any(String), 'Fix it');
@@ -224,6 +225,20 @@ describe('MobileSentry', () => {
 		}));
 		await sentry.refresh();
 		expect(sentry.linking).toMatchObject({ id: '1', accountId: 'b' });
+	});
+
+	it("shows no other project's issues when the picked one can't be read", async () => {
+		sentry.showProject(sentry.rows[0].key);
+		transport.mockInvoke('sentry_overview', () => ({
+			projects: [{ ...overview().projects[0], org: 'beta' }],
+			issues: [{ ...issue('9'), org: 'beta' }],
+			truncated: [],
+			failures: [{ accountId: 'a', org: 'acme', message: 'limited' }]
+		}));
+		sentry.setPeriod('14d');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(sentry.unresolved).toHaveLength(1);
+		expect(ids()).toEqual([]);
 	});
 
 	it('stops asking for a project once its issue is left', async () => {

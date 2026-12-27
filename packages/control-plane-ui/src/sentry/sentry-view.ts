@@ -138,6 +138,11 @@ export function rowKey(projects: ProjectConfig[], ref: SentryProjectRef): string
 	return linkedProject(projects, ref)?.path ?? sentryKey(ref);
 }
 
+/** A row's key as the links are now: an unlinked Sentry project may have been linked since. */
+export function currentRow(projects: ProjectConfig[], key: string): string {
+	return projects.find((p) => p.sentryProjects?.some((r) => sentryKey(r) === key))?.path ?? key;
+}
+
 /**
  * Every project, the ones where something changed first, then the loudest. With
  * `org`, only that organization's Sentry projects and issues count.
@@ -185,11 +190,12 @@ export function filterIssues(
 	filter: IssueFilter,
 	sort: IssueSort
 ): SentryIssue[] {
+	const row = filter.row && currentRow(projects, filter.row);
 	return issues
 		.filter(
 			(i) =>
 				(!filter.org || i.org === filter.org) &&
-				(!filter.row || rowKey(projects, i) === filter.row) &&
+				(!row || rowKey(projects, i) === row) &&
 				(filter.kind === 'all' ||
 					(filter.kind === 'problems' ? problemOf(i) !== null : i.substatus === filter.kind))
 		)

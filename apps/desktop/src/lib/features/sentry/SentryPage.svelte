@@ -31,7 +31,6 @@
 	const sentry = getSentryStore();
 
 	const accountName = (id: string) => sentry.accounts.find((a) => a.id === id)?.name ?? 'Sentry';
-	const pickedRow = $derived(sentry.rows.find((r) => r.key === sentry.filter.row));
 
 	let accountDialog = $state.raw<{ editing: SentryAccountInfo | null } | null>(null);
 	let accountsOpen = $state(false);
@@ -221,14 +220,14 @@
 					>
 						<h2 class={sectionLabel}>Issues</h2>
 						<span class="font-mono text-[11px] text-wb-ink-soft">{sentry.issues.length}</span>
-						{#if pickedRow}
+						{#if sentry.pickedRow}
 							<button
 								type="button"
 								class={outlineButton}
 								aria-label="Show every project's issues"
 								onclick={() => sentry.setFilter({ row: null })}
 							>
-								{pickedRow.name}
+								{sentry.pickedRow.name}
 								<XIcon class="size-3" />
 							</button>
 						{/if}

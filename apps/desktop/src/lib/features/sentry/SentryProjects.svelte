@@ -21,7 +21,7 @@
 </script>
 
 {#snippet projectRow(row: ProjectRow)}
-	{@const picked = sentry.filter.row === row.key}
+	{@const picked = sentry.pickedRow?.key === row.key}
 	<li
 		class={[
 			'flex items-center border-b border-wb-hair-soft pr-3',
