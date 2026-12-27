@@ -124,7 +124,7 @@ test('a message without a summary names the job by its first line', async () => 
 	expect(tasks()).toMatchObject([
 		{
 			task_id: 'a9',
-			patch: { status: 'running', description: 'Oil the hinge', is_backgrounded: false }
+			patch: { status: 'running', description: 'Oil the hinge', is_backgrounded: true }
 		}
 	]);
 });

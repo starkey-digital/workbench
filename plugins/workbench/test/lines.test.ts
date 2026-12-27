@@ -121,6 +121,7 @@ test('a message sent without a summary is labelled by its first line', () => {
 	);
 	expect(jobIn('\n Sand it. \nThen sweep.')).toBe('Sand it.');
 	expect(jobIn('x'.repeat(100))).toBe('x'.repeat(79) + '…');
+	expect(jobIn('<Button> loses focus')).toBe('<Button> loses focus');
 	expect(jobIn('  ')).toBeUndefined();
 });
 

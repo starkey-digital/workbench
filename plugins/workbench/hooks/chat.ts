@@ -1569,9 +1569,9 @@ export const register: Register = (on) => {
 							: (sentSummaries.get(e.tool_use_id) ??
 								jobIn(e.prompt) ??
 								(known ? undefined : e.description)),
-					// Its end starts a main-thread turn only if that thread woke it, and a
+					// It outlives the turn, so its asks and Stop must too, whoever woke it. A
 					// teammate may never end, as a dev server.
-					is_backgrounded: !e.isTeammate && !e.parentAgentId
+					is_backgrounded: !e.isTeammate
 				},
 				uuid: `wbmod-task-wake-${load}-${++askSeq}`
 			});
