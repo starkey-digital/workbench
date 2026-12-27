@@ -349,7 +349,7 @@ impl Tools {
         let folder = given(a.worktree_path.as_deref()).or(given(a.project_path.as_deref()));
         let (worktree_path, branch) = match folder {
             None => (me.worktree_path.clone(), None),
-            Some(path) if other.is_none() && workbench_core::workspace::same_path(path, own) => {
+            Some(path) if other.is_none() && workbench_core::projects::same_folder(path, own) => {
                 (me.worktree_path.clone(), None)
             }
             // On Linux the sandbox's limits are fixed at launch: a worktree

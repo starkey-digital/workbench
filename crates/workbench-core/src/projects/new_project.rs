@@ -21,6 +21,13 @@ pub fn parent_folder(parent: Option<&str>) -> Result<PathBuf> {
     }
 }
 
+fn unused(dest: &Path) -> Result<()> {
+    if dest.symlink_metadata().is_ok() {
+        return invalid(format!("{} already exists on this host", dest.display()));
+    }
+    Ok(())
+}
+
 /// `parent/name` for a folder that doesn't exist yet and isn't a project: `name`
 /// must be one plain folder name.
 pub fn new_child(parent: &Path, name: &str) -> Result<PathBuf> {
@@ -28,9 +35,7 @@ pub fn new_child(parent: &Path, name: &str) -> Result<PathBuf> {
         return invalid(format!("not a folder name: {name}"));
     };
     let dest = parent.join(plain);
-    if dest.symlink_metadata().is_ok() {
-        return invalid(format!("{} already exists on this host", dest.display()));
-    }
+    unused(&dest)?;
     if is_registered(&dest.to_string_lossy())? {
         return invalid(format!("{} is already a project here", dest.display()));
     }
@@ -76,8 +81,9 @@ pub(crate) fn staged(
     let staging = parent.join(format!(".workbench-{}", &id[..8]));
     fs::create_dir(&staging)?;
     let placed = fill(&staging).and_then(|()| {
-        // Again: a rename replaces an empty folder made since.
-        new_child(parent, folder)?;
+        // Again: a rename replaces an empty folder made since (one made between
+        // these two lines still is; one with files in it never).
+        unused(&dest)?;
         Ok(fs::rename(&staging, &dest)?)
     });
     if let Err(e) = placed {
