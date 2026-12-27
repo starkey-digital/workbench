@@ -1530,9 +1530,9 @@ export const register: Register = (on) => {
 		// that agent's conversation).
 		const parentTask = e.parentAgentId ? agentTasks.get(e.parentAgentId) : undefined;
 		// One woken by a message has its own task if the main thread started it or wakes it.
-		const woken =
-			e.resume &&
-			(!e.parentAgentId || endedAgents.has(e.resume.agentId) || teammates.has(e.resume.agentId));
+		const known =
+			!!e.resume && (endedAgents.has(e.resume.agentId) || teammates.has(e.resume.agentId));
+		const woken = e.resume && (!e.parentAgentId || known);
 		if (parentTask && result.agentId && !woken) agentTasks.set(result.agentId, parentTask);
 		// The spawn names its Agent call; only the main thread's calls are tasks.
 		const task = runningAgents.has(e.tool_use_id) ? e.tool_use_id : undefined;
@@ -1562,9 +1562,16 @@ export const register: Register = (on) => {
 				name: e.name,
 				patch: {
 					status: 'running',
-					description: sentSummaries.get(e.tool_use_id) ?? jobIn(e.prompt),
-					// A teammate may never end, as a dev server.
-					...(!e.isTeammate && { is_backgrounded: true })
+					// A peer's message gives a teammate no new job (`leadsJob`).
+					description:
+						e.isTeammate && e.parentAgentId
+							? undefined
+							: (sentSummaries.get(e.tool_use_id) ??
+								jobIn(e.prompt) ??
+								(known ? undefined : e.description)),
+					// Its end starts a main-thread turn only if that thread woke it, and a
+					// teammate may never end, as a dev server.
+					is_backgrounded: !e.isTeammate && !e.parentAgentId
 				},
 				uuid: `wbmod-task-wake-${load}-${++askSeq}`
 			});

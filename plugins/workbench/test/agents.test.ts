@@ -105,6 +105,11 @@ test('a teammate woken by the lead shows its name and new job', async () => {
 		{ status: 'running', description: 'New job: sand the floor' },
 		{ status: 'running' }
 	]);
+
+	// Brought back from disk by another teammate's message: no new job either.
+	const resume = { agentId };
+	await spawn({ ...e, prompt: 'Hi', isTeammate: true, parentAgentId: 'aland', resume }, agentId);
+	expect(tasks()[0]?.patch).toEqual({ status: 'running', is_backgrounded: false });
 });
 
 test('a message without a summary names the job by its first line', async () => {
@@ -117,8 +122,17 @@ test('a message without a summary names the job by its first line', async () => 
 	// Another agent wakes it: it has a task of its own.
 	await spawn({ ...wake, prompt: 'Oil the hinge', parentAgentId: 'a1' }, 'a9');
 	expect(tasks()).toMatchObject([
-		{ task_id: 'a9', patch: { status: 'running', description: 'Oil the hinge' } }
+		{
+			task_id: 'a9',
+			patch: { status: 'running', description: 'Oil the hinge', is_backgrounded: false }
+		}
 	]);
+});
+
+test('an agent with no task yet, woken with no job named, shows its own description', async () => {
+	const e = { tool_use_id: 'x', description: 'Read a file', prompt: '{"file":"a.ts"}' };
+	await spawn({ ...e, resume: { agentId: 'a8' } }, 'a8');
+	expect(tasks()[0]).toMatchObject({ patch: { description: 'Read a file' } });
 });
 
 test("an agent a subagent started and wakes stays part of that subagent's task", async () => {

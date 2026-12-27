@@ -275,10 +275,10 @@ const ENTITIES: Record<string, string> = { apos: "'", quot: '"', lt: '<', gt: '>
 
 const JOB_CHARS = 80;
 
-/** A message's first line as a job's label, for one sent without a summary; not a protocol message (JSON). */
+/** A message's first line as a job's label, for one sent without a summary; not markup or a protocol message (JSON). */
 export function jobIn(message: string): string | undefined {
 	const line = message.trim().split('\n', 1)[0]?.trim();
-	if (!line || line.startsWith('{')) return undefined;
+	if (!line || /^[{<]/.test(line)) return undefined;
 	const chars = [...line];
 	return chars.length > JOB_CHARS ? `${chars.slice(0, JOB_CHARS - 1).join('')}…` : line;
 }
@@ -289,7 +289,7 @@ export function jobIn(message: string): string | undefined {
  * the chat's list shows this.
  */
 export function leadsJob(text: string): string | undefined {
-	const sent = /^<teammate-message teammate_id="team-lead"([^>]*)>\n?([^\n]*)/gm;
+	const sent = /^<teammate-message teammate_id="team-lead"([^>]*)>\s*([^\n]*)/gm;
 	return [...text.matchAll(sent)]
 		.map(
 			([, attributes = '', body = '']) =>
