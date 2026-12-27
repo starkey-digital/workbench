@@ -70,6 +70,10 @@ export class SentryBoard {
 	readonly failures = $derived(this.overview.failures);
 	readonly truncated = $derived(this.overview.truncated);
 	readonly rows = $derived.by(() => projectRows(this.overview, this.workbenchProjects()));
+	/** The rows of the organization picked, with only its issues counted. */
+	readonly shownRows = $derived.by(() =>
+		projectRows(this.overview, this.workbenchProjects(), this.filter.org)
+	);
 	/** Every unresolved issue read, whatever the filter. */
 	readonly unresolved = $derived(this.overview.issues);
 	readonly issues = $derived.by(() =>
@@ -91,13 +95,15 @@ export class SentryBoard {
 		this.workbenchProjects = workbenchProjects;
 	}
 
-	/** Reads the accounts, then the overview when one is new or it is old. Again any time. */
+	/** Reads the accounts, then the overview when they changed or it is old. Again any time. */
 	async load(): Promise<void> {
 		this.timer ??= setInterval(() => this.tick(), TICK_MS);
 		const accounts = await this.transport.invoke('sentry_accounts', undefined);
-		const known = this.accounts.map(accountKey);
+		const known = names(this.accounts.map(accountKey));
 		this.setAccounts(accounts);
-		if (accounts.every((a) => known.includes(accountKey(a)))) this.refreshIfOlder(this.maxAge());
+		// One removed counts too: another account may read the same projects.
+		const same = names(accounts.map(accountKey)).join() === known.join();
+		if (same) this.refreshIfOlder(this.maxAge());
 		else await this.refresh();
 	}
 
@@ -188,7 +194,8 @@ export class SentryBoard {
 		this.overview = {
 			...this.overview,
 			projects: this.overview.projects.filter(others),
-			issues: this.overview.issues.filter(others)
+			issues: this.overview.issues.filter(others),
+			failures: this.overview.failures.filter(others)
 		};
 		if (this.selected?.accountId === accountId) this.select(null);
 	}

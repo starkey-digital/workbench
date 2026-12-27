@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ControlPlaneStore } from '@workbench/control-plane-ui';
 import { createMockTransport, type MockTransport } from '@workbench/transport';
-import type { SentryIssue, SentryOverview } from '@workbench/types';
+import type { ProjectConfig, SentryIssue, SentryOverview } from '@workbench/types';
 import { MobileSentry, UNDO_MS } from './mobile-sentry.svelte.ts';
 import { sentrySummary } from './sentry-format.ts';
 
@@ -38,6 +38,8 @@ describe('MobileSentry', () => {
 	let store: ControlPlaneStore;
 	let sentry: MobileSentry;
 	let overviews: number;
+	/** The projects as the machine has them. */
+	let saved: ProjectConfig[];
 	const start = vi.fn(async () => {});
 	const notify = vi.fn();
 
@@ -56,11 +58,14 @@ describe('MobileSentry', () => {
 		});
 		transport.mockInvoke('sentry_set_status', () => undefined);
 		transport.mockInvoke('sentry_fix_prompt', () => 'Fix it');
-		store = new ControlPlaneStore(transport);
-		store.projects = [
+		transport.mockInvoke('sentry_issue', () => new Promise<never>(() => {}));
+		saved = [
 			{ name: 'App', path: '/app' },
 			{ name: 'Old', path: '/old', sentryProjects: [{ ...link, project: 'api' }] }
 		];
+		transport.mockInvoke('list_projects', () => saved);
+		store = new ControlPlaneStore(transport);
+		store.projects = saved;
 		sentry = new MobileSentry(transport, { store, start, notify });
 		await sentry.load();
 	});
@@ -88,6 +93,27 @@ describe('MobileSentry', () => {
 		transport.mockInvoke('sentry_accounts', () => []);
 		await sentry.load();
 		expect(ids()).toEqual([]);
+		expect(sentry.fetchedAt).toBeNull();
+	});
+
+	it('reads the projects a removed account shared with another one again', async () => {
+		const other = { ...account, id: 'b' };
+		transport.mockInvoke('sentry_accounts', () => [account, other]);
+		transport.mockInvoke('sentry_overview', () => ({
+			...overview(),
+			failures: [{ accountId: 'a', org: 'locked', message: 'no scope' }]
+		}));
+		await sentry.load();
+		expect(sentry.failures).toHaveLength(1);
+
+		transport.mockInvoke('sentry_accounts', () => [other]);
+		transport.mockInvoke('sentry_overview', () => ({
+			...overview(),
+			issues: [{ ...issue('1'), accountId: 'b' }]
+		}));
+		await sentry.load();
+		expect(sentry.issues.map((i) => i.accountId)).toEqual(['b']);
+		expect(sentry.failures).toEqual([]);
 	});
 
 	it('goes Back from a project to the projects, then away', () => {
@@ -122,12 +148,13 @@ describe('MobileSentry', () => {
 	});
 
 	it('asks for an unlinked project once, then starts there', async () => {
-		const linked = vi.fn((args: unknown) => ({
-			...store.projects[0],
-			sentryProjects: [(args as { link: object }).link]
-		}));
+		const linked = vi.fn(() => {
+			saved = [{ ...saved[0], sentryProjects: [link] }, saved[1]];
+			return saved[0];
+		});
 		transport.mockInvoke('link_sentry_project', linked);
 		const first = sentry.issues.find((i) => i.id === '1')!;
+		sentry.select(first);
 		await sentry.fix(first);
 		expect(start).not.toHaveBeenCalled();
 		expect(sentry.linking).toBe(first);
@@ -142,8 +169,32 @@ describe('MobileSentry', () => {
 		expect(sentry.fixing).toBe(false);
 	});
 
+	it('starts where the desktop linked it since the projects were read', async () => {
+		saved = [saved[0], { ...saved[1], sentryProjects: [link] }];
+		sentry.select(sentry.issues[0]);
+		await sentry.fix(sentry.issues[0]);
+		expect(sentry.linking).toBeNull();
+		expect(start).toHaveBeenCalledWith('/old', expect.any(String), 'Fix it');
+	});
+
+	it('stops asking for a project once its issue is left', async () => {
+		const [first, second] = sentry.issues;
+		sentry.select(first);
+		await sentry.fix(first);
+		expect(sentry.linking).toBe(first);
+		sentry.select(null);
+		expect(sentry.linking).toBeNull();
+
+		sentry.select(first);
+		const late = sentry.fix(first);
+		sentry.select(second);
+		await late;
+		expect(sentry.linking).toBeNull();
+	});
+
 	it('starts nothing when the link fails', async () => {
 		transport.mockInvoke('link_sentry_project', () => Promise.reject(new Error('offline')));
+		sentry.select(sentry.issues[0]);
 		await sentry.fix(sentry.issues[0]);
 		await sentry.link(store.projects[0]);
 		expect(start).not.toHaveBeenCalled();

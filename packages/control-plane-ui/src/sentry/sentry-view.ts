@@ -138,10 +138,18 @@ export function rowKey(projects: ProjectConfig[], ref: SentryProjectRef): string
 	return linkedProject(projects, ref)?.path ?? sentryKey(ref);
 }
 
-/** Every project, the ones where something changed first, then the loudest. */
-export function projectRows(overview: SentryOverview, projects: ProjectConfig[]): ProjectRow[] {
-	const sources = groupBy(overview.projects, (p) => rowKey(projects, p));
-	const issues = groupBy(overview.issues, (i) => rowKey(projects, i));
+/**
+ * Every project, the ones where something changed first, then the loudest. With
+ * `org`, only that organization's Sentry projects and issues count.
+ */
+export function projectRows(
+	overview: SentryOverview,
+	projects: ProjectConfig[],
+	org: string | null = null
+): ProjectRow[] {
+	const inOrg = (item: SentryProjectRef) => !org || item.org === org;
+	const sources = groupBy(overview.projects.filter(inOrg), (p) => rowKey(projects, p));
+	const issues = groupBy(overview.issues.filter(inOrg), (i) => rowKey(projects, i));
 	return Object.entries(sources)
 		.map(([key, sources]): ProjectRow => {
 			const project = linkedProject(projects, sources[0]);

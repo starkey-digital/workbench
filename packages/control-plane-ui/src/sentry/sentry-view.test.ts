@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { ProjectConfig, SentryFrame, SentryIssue, SentryProject } from '@workbench/types';
+import type {
+	ProjectConfig,
+	SentryFrame,
+	SentryIssue,
+	SentryOverview,
+	SentryProject
+} from '@workbench/types';
 import {
 	claimSentryLinks,
 	filterIssues,
@@ -92,6 +98,21 @@ describe('projectRows', () => {
 
 	it('puts what got worse above what is only loud, and quiet projects last', () => {
 		expect(projectRows(overview, [shop]).map((r) => r.name)).toEqual(['Shop', 'noisy', 'quiet']);
+	});
+
+	it('counts only the picked organization', () => {
+		const both = { ...shop, sentryProjects: [ref('shop-web'), { ...ref('api'), org: 'beta' }] };
+		const mixed: SentryOverview = {
+			...overview,
+			projects: [source('shop-web'), { ...source('api'), org: 'beta' }],
+			issues: [issue('1', 'api', { org: 'beta', substatus: 'new', events: 4 })]
+		};
+		expect(projectRows(mixed, [both], 'acme')).toMatchObject([
+			{ key: '/shop', detail: 'acme/shop-web', open: 0, events: 0, problemCount: 0 }
+		]);
+		expect(projectRows(mixed, [both], 'beta')).toMatchObject([
+			{ key: '/shop', detail: 'beta/api', open: 1, events: 4, problemCount: 1 }
+		]);
 	});
 
 	it('keeps an unlinked Sentry project on a row of its own', () => {

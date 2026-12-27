@@ -42,13 +42,8 @@
 	let showQuiet = $state(false);
 	let filtering = $state(false);
 
-	const rows = $derived(
-		sentry.rows.filter(
-			(r) => !sentry.filter.org || r.sources.some((s) => s.org === sentry.filter.org)
-		)
-	);
-	const busy = $derived(rows.filter((r) => r.open > 0));
-	const quiet = $derived(rows.filter((r) => r.open === 0));
+	const busy = $derived(sentry.shownRows.filter((r) => r.open > 0));
+	const quiet = $derived(sentry.shownRows.filter((r) => r.open === 0));
 	const pickedRow = $derived(sentry.rows.find((r) => r.key === sentry.filter.row));
 	const filtered = $derived(
 		!!sentry.filter.org || !!sentry.environment || sentry.filter.kind !== 'all'

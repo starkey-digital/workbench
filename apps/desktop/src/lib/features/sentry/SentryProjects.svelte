@@ -15,13 +15,8 @@
 
 	const sentry = getSentryStore();
 
-	const rows = $derived(
-		sentry.rows.filter(
-			(r) => !sentry.filter.org || r.sources.some((s) => s.org === sentry.filter.org)
-		)
-	);
-	const busy = $derived(rows.filter((r) => r.open > 0));
-	const quiet = $derived(rows.filter((r) => r.open === 0));
+	const busy = $derived(sentry.shownRows.filter((r) => r.open > 0));
+	const quiet = $derived(sentry.shownRows.filter((r) => r.open === 0));
 	let showQuiet = $state(false);
 </script>
 

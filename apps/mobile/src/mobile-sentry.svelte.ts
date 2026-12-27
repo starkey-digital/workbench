@@ -1,6 +1,7 @@
 import type { ControlPlaneStore } from '@workbench/control-plane-ui';
 import {
 	HIDDEN_MAX_AGE_MS,
+	issueKey,
 	linkedProject,
 	SentryBoard,
 	SHOWN_MAX_AGE_MS
@@ -13,7 +14,7 @@ import { errorText } from './error-text.ts';
 export const UNDO_MS = 6000;
 
 type Deps = {
-	store: Pick<ControlPlaneStore, 'projects' | 'linkSentry'>;
+	store: Pick<ControlPlaneStore, 'projects' | 'loadProjects' | 'linkSentry'>;
 	/** Starts Claude in a project's folder with a first message. */
 	start: (projectPath: string, label: string, prompt: string) => Promise<void>;
 	/** Says why something failed, on whichever screen is up. */
@@ -46,6 +47,18 @@ export class MobileSentry extends SentryBoard {
 	protected override maxAge(): number {
 		if (document.hidden) return Infinity;
 		return this.open ? SHOWN_MAX_AGE_MS : HIDDEN_MAX_AGE_MS;
+	}
+
+	/** With the machine's projects: a link made on the desktop since then moves a row. */
+	override async refresh(): Promise<void> {
+		void this.deps.store.loadProjects();
+		await super.refresh();
+	}
+
+	/** Asking for a project was about the issue open then. */
+	override select(issue: SentryIssue | null): void {
+		this.linking = null;
+		super.select(issue);
 	}
 
 	show(): void {
@@ -98,9 +111,14 @@ export class MobileSentry extends SentryBoard {
 
 	/** Start Claude on the issue in its linked project; asks for the project when it has none. */
 	async fix(issue: SentryIssue): Promise<void> {
+		if (this.fixing) return;
+		this.fixing = true;
+		// The desktop may have linked it, or moved its link, since the projects were read.
+		await this.deps.store.loadProjects();
+		this.fixing = false;
 		const project = linkedProject(this.deps.store.projects, issue);
 		if (project) await this.startOn(issue, project.path);
-		else this.linking = issue;
+		else if (this.selected && issueKey(this.selected) === issueKey(issue)) this.linking = issue;
 	}
 
 	/** Link the project of the issue waiting on it, then fix that issue there. */
